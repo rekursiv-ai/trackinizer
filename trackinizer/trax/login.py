@@ -1,10 +1,10 @@
 """Sign in to a server from a terminal: show a code, a person approves it in a browser.
 
 ``login`` asks the server for a device code, prints where to enter it, and polls until
-the person approves. The key it gets is saved as a profile named for the server, and
-made the current profile only when trax had none. ``trax profile NAME login URL`` runs
-it; a daemon runs it with the host it is about to connect, whose one-use
-enrollment token the same approval returns.
+the person approves; it then prints the account that approved. The key it gets is
+saved as a profile named for the server, and made the current profile only when trax
+had none. ``trax profile NAME login URL`` runs it; a daemon runs it with the host it
+is about to connect, whose one-use enrollment token the same approval returns.
 """
 
 from __future__ import annotations
@@ -75,7 +75,9 @@ def login(
 
     The profile is named for the server (``trackinizer.example`` for
     ``https://trackinizer.example``) unless ``profile`` names it. It becomes the current
-    profile only when trax has none: no pinned profile and no ``default`` one.
+    profile only when trax has none: no pinned profile and no ``default`` one. Once the
+    key is saved it prints the account that approved, whose key it is and as whom this
+    computer now acts, before any caller acts with it.
 
     Args:
       url: The server's URL.
@@ -130,6 +132,8 @@ def login(
     )
     if unpinned:
         switch_profile(name)
+    # Whoever approves the code first gets the key, and the host it names: say whose.
+    echo(f"approved by {issued.email}: this computer now acts as {issued.email}")
     return LoginResult(
         profile=name,
         role=issued.role,
