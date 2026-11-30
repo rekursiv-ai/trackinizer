@@ -1154,6 +1154,105 @@ async def test_a_stop_revokes_the_key_of_the_process_it_stopped_not_its_successo
     assert await world.key_live(second.process_id)
 
 
+def _resumed(host: str) -> str:
+    """Return the line a session's agent is told once it attaches on another host."""
+    return f'<session-resumed host="{host}">\nprocess resumed\n</session-resumed>'
+
+
+async def _attach(world: _World, serve: ServeSession, session_id: uuid.UUID) -> _Peer:
+    """Attach the process ``serve`` starts, and return once the relay holds it."""
+    viewer = world.relay.lines(session_id, allowed=_always)
+    _ = await anext(viewer)
+    peer = world.process(
+        {"Authorization": f"Bearer {serve.token}"},
+        session_id,
+        hello=Hello(process_id=serve.process_id, version="1", host=serve.spec.host),
+    )
+    while not (
+        isinstance(line := await asyncio.wait_for(anext(viewer), 5), ProcessLine)
+        and line.process.state == "attached"
+    ):
+        pass
+    return peer
+
+
+async def _told(peer: _Peer) -> list[str]:
+    """Return the words of each line the process was sent, until none comes."""
+    said: list[str] = []
+    while True:
+        try:
+            sent = await asyncio.wait_for(peer.input(), 0.05)
+        except TimeoutError:
+            return said
+        assert (sent.kind, sent.author) == ("UserMessage", "ada@x.y")
+        said.append(from_plain(sent.payload, dict[str, str])["content"])
+
+
+@pytest.mark.parametrize("stopped_first", [False, True], ids=["moved live", "moved"])
+async def test_a_start_on_another_host_tells_its_agent_once_it_attaches(
+    world: _World,
+    *,
+    stopped_first: bool,
+) -> None:
+    """Told by the server, as the person who moved it waits on its word: the agent
+    that asked for the move is gone by then, and its command with it.
+    """
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    den = await world.host("den", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    first = await _attach(world, await world.served(lab), session_id)
+    if stopped_first:
+        path = SESSION_PROCESS_PATH.format(session_id=session_id)
+        assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+
+    _ = await world.start(headers, session_id, host="den")
+    moved = await _attach(world, await world.served(den), session_id)
+
+    # The process it moved from is told nothing: it is stopped.
+    assert await first.close_code() == CLOSE_ENDED
+    assert await _told(moved) == [_resumed("den")]
+
+
+async def test_a_start_that_replaced_one_that_never_came_up_is_told_its_own_host_alone(
+    world: _World,
+) -> None:
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    _ = await world.host("den", owner="ada@x.y", facts=_RUNS)
+    attic = await world.host("attic", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    _ = await _attach(world, await world.served(lab), session_id)
+    # Den never takes its start: the next start replaces it.
+    _ = await world.start(headers, session_id, host="den")
+
+    _ = await world.start(headers, session_id, host="attic")
+    peer = await _attach(world, await world.served(attic), session_id)
+
+    assert await _told(peer) == [_resumed("attic")]
+
+
+async def test_a_first_start_and_a_restart_on_the_same_host_tell_the_agent_nothing(
+    world: _World,
+) -> None:
+    """Its agent waits for the person's next line, as a resumed agent always has."""
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    first = await _attach(world, await world.served(lab), session_id)
+    path = SESSION_PROCESS_PATH.format(session_id=session_id)
+    assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+
+    _ = await world.start(headers, session_id, host="lab")
+    again = await _attach(world, await world.served(lab), session_id)
+
+    assert await first.close_code() == CLOSE_ENDED
+    assert await _told(again) == []
+
+
 async def test_an_admins_start_mints_a_writer_key_that_reaches_only_its_process_calls(
     world: _World,
 ) -> None:
