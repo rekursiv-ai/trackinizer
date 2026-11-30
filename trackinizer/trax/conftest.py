@@ -1044,16 +1044,9 @@ class FakeClient:
         self.calls.append(("session_end", (session_id, body), {}))
         return SessionEndResponse(id=session_id)
 
-    def terminal_hosts(
-        self,
-        *,
-        canvas: uuid.UUID | None = None,
-        owner: str | None = None,
-    ) -> TerminalHosts:
+    def terminal_hosts(self, *, canvas: uuid.UUID | None = None) -> TerminalHosts:
         """Terminal hosts."""
         asked: dict[str, object] = {"canvas": canvas}
-        if owner is not None:
-            asked["owner"] = owner
         self.calls.append(("terminal_hosts", (), asked))
         return TerminalHosts(hosts=[])
 

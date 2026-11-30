@@ -11,10 +11,10 @@ opening key always passes, whatever the audience, so a key whose owner lost ``st
 still run the session it opened; its account must read it too. Only the transcript is
 gated: a hidden session still has an open envelope, and the rows it files stay open.
 
-The configured assistant acts for the person it answers, the ``asker`` it names, on
+The configured assistant reads for the person it answers, the ``asker`` it names, on
 that person's rights and none of its own, and the server finds them in its own
-tables. It relays input only for a writer whose account holds the target session,
-even when its own key opened that session. It reads a session for an asker into the
+tables. It sends no input for anyone: input, like a host, is reached only with the
+account's own credentials. It reads a session for an asker into the
 chat it answers them in, the ``chat`` it names, when the asker reads both. What it reads
 lands in the chat, so every destination reader must be allowed to read it; a
 ``staff`` session only once the chat is ``staff`` too
@@ -127,11 +127,11 @@ async def resolve_asker(
     email: str | None,
     chat: uuid.UUID | None = None,
 ) -> Asker | None:
-    """Find the user the assistant says it acts for, if the caller is the assistant.
+    """Find the user the assistant says it reads for, if the caller is the assistant.
 
-    The assistant is trusted to say whom it speaks or reads for, and no further: what
-    that user may do the server reads from its own tables. Anyone else's naming an
-    asker is ignored, since it gives them nothing.
+    The assistant is trusted to say whom it reads for, and no further: what that user
+    may read the server reads from its own tables. Anyone else's naming an asker is
+    ignored, since it gives them nothing.
 
     Args:
       request: The request, which carries the store and the configuration.
@@ -264,16 +264,16 @@ async def require_session_access(
     """Refuse a caller who may not do ``mode`` to this session.
 
     Input requires the session's account or opening key; transcript visibility,
-    organisation membership and admin status grant no input rights. When the
-    assistant names an asker, only a writer whose account holds the session passes.
-    A post asks the same, but of a science chat, which takes a line from whoever may
-    post into it (:func:`~trackinizer.server.api.private.chat_sessions.require_poster`).
+    organisation membership and admin status grant no input rights, and neither does
+    an asker. A post asks the same, but of a science chat, which takes a line from
+    whoever may post into it
+    (:func:`~trackinizer.server.api.private.chat_sessions.require_poster`).
     Reading asks the database's transcript rule, with the opening key exempt; writing
     asks it of the session's account, for the reason input does. A science chat's own
     rules (:mod:`~trackinizer.server.api.private.chat_sessions`) narrow a reader's
     writes instead.
 
-    The configured assistant acts for an ``asker`` on the asker's rights alone: it
+    The configured assistant reads for an ``asker`` on the asker's rights alone: it
     reads a session for one only if they read it.
 
     Args:
@@ -281,9 +281,9 @@ async def require_session_access(
       identity: Authenticated caller and the audiences it reads.
       session: Target session with its audience and opening key.
       mode: What the caller is about to do.
-      asker: The user the assistant reads or sends this input for, as the server
-        finds them (:func:`resolve_asker`); ``None`` when none was named. It lends
-        nothing to a caller that is not the assistant.
+      asker: The user the assistant reads this for, as the server finds them
+        (:func:`resolve_asker`); ``None`` when none was named. It lends nothing to a
+        caller that is not the assistant, nor to any input.
 
     Raises:
       HTTPException: 403 ``session_audience``: the caller may not do ``mode`` there,
@@ -293,7 +293,7 @@ async def require_session_access(
     assistant = get_assistant(request)
     lender = asker if is_the_assistant(identity, assistant) else None
     if mode in {"input", "post"}:
-        _require_input(identity, session=session, asker=lender)
+        _require_input(identity, session=session)
         return
     if mode == "read" and lender is not None:
         await _require_asker_reads(
@@ -631,20 +631,10 @@ def _holds(identity: AuthIdentity, *, account: str) -> bool:
     return account.lower() == identity.email.lower()
 
 
-def _require_input(
-    identity: AuthIdentity,
-    *,
-    session: AgentSession,
-    asker: Asker | None,
-) -> None:
-    """Allow input only from the account, its delegated writer, or the opening key."""
+def _require_input(identity: AuthIdentity, *, session: AgentSession) -> None:
+    """Allow input only from the account or the opening key."""
     # Reading a transcript grants no control of the host that consumes its input.
-    if asker is not None:
-        if asker.role in {"writer", "admin"} and (
-            asker.email.lower() == session.account.lower()
-        ):
-            return
-    elif _opened_by(identity, session.opened_by_api_key_id) or _holds(
+    if _opened_by(identity, session.opened_by_api_key_id) or _holds(
         identity,
         account=session.account,
     ):

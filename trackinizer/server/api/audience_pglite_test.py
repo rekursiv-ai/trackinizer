@@ -96,9 +96,6 @@ VIEWER: Final = _principal("vi@open.example", "viewer", OPEN)
 CAMPAIGN: Final = _principal("cam@staff.example", "writer", OPEN)
 ASSISTANT: Final = _principal("scout@example.com", "writer", OPEN)
 ALL: Final = (STAFF_USER, WRITER, VIEWER, CAMPAIGN, ASSISTANT)
-# The configuration under which the server itself finds the staff user to be staff, as
-# it must for an asker the assistant names.
-_SERVING_STAFF: Final[Config] = replace(ASSISTANT_CONFIG, staff=(STAFF_USER.email,))
 
 
 def _as(principal: _Principal) -> None:
@@ -373,13 +370,11 @@ async def test_staff_edits_and_purges_a_staff_session_by_id(
     assert (edited.status_code, purged.status_code) == (200, 200)
 
 
-async def test_staff_visibility_does_not_grant_the_assistants_asker_input(
+async def test_staff_visibility_does_not_grant_the_assistant_input(
     pglite_route_client: _Client,
     hidden: _Hidden,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The opening key sends input; the assistant's asker only reads the session."""
-    patch_state(monkeypatch, "config", _SERVING_STAFF)
+    """The opening key sends input; the assistant sends none, for itself or anyone."""
     client, _ = pglite_route_client
     answers = {}
     for name, principal in (
@@ -390,8 +385,6 @@ async def test_staff_visibility_does_not_grant_the_assistants_asker_input(
     ):
         _as(principal)
         body = {"actor": "lead", "room": "ops", "text": "hi"}
-        if name == "assistant":
-            body["asker"] = STAFF_USER.email
         answers[name] = (await client.post("/api/messages", json=body)).status_code
 
     assert answers == {"writer": 403, "viewer": 403, "staff": 200, "assistant": 403}
@@ -419,9 +412,7 @@ async def test_a_message_to_a_staff_actor_is_refused_whole_and_sends_nothing(
 async def test_only_the_opening_key_messages_this_staff_actor(
     pglite_route_client: _Client,
     hidden: _Hidden,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    patch_state(monkeypatch, "config", _SERVING_STAFF)
     client, _ = pglite_route_client
 
     delivered: list[object] = []
@@ -429,12 +420,7 @@ async def test_only_the_opening_key_messages_this_staff_actor(
         _as(principal)
         sent = await client.post(
             "/api/messages",
-            json={
-                "actor": "lead",
-                "room": "ops",
-                "text": "hi",
-                **({"asker": STAFF_USER.email} if principal is ASSISTANT else {}),
-            },
+            json={"actor": "lead", "room": "ops", "text": "hi"},
         )
         if principal is ASSISTANT:
             assert sent.status_code == 403, sent.text

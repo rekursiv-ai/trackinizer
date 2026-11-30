@@ -32,7 +32,6 @@ async def test_bare_multiroom_send_refuses_without_sending(
     )
     resolve = AsyncMock(return_value=[(session_id, ("z", "a"))])
     monkeypatch.setattr(store, "resolve_live_sessions", resolve)
-    monkeypatch.setattr(sessions_routes, "resolve_asker", AsyncMock(return_value=None))
     with pytest.raises(HTTPException) as refused:
         await sessions_routes.send_message_route(
             SendMessage(actor="runner", text="hello"),

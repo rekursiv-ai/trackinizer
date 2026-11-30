@@ -95,7 +95,7 @@ class ToolConnection:
     host_id: UUID
     agent: ToolSocket
     asker: str
-    """The person the assistant opened this tool connection for."""
+    """The account whose own key or browser opened this tool connection."""
 
     api_key_id: UUID | None
     """The key that opened it; ``None`` for the asker's own browser, signed in."""
@@ -223,7 +223,7 @@ class ToolRelay:
         Args:
           host_id: The host the agent asks for.
           agent: The agent's socket.
-          asker: The person the assistant opens it for.
+          asker: The account whose own key or browser opens it.
           api_key_id: The key that opens it; ``None`` for the asker's own browser,
             signed in.
           inbound: Checks what the agent sends.

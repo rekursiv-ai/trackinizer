@@ -110,7 +110,7 @@ def _rule(monkeypatch: pytest.MonkeyPatch, access: ToolAccess) -> AsyncMock:
     return rule
 
 
-_AGENT: Final = TOOLS_WS_PATH.format(name="gx10") + "?asker=Ada@x.y"
+_AGENT: Final = TOOLS_WS_PATH.format(name="gx10")
 
 
 _DAEMON: Final = HOST_TOOLS_MUX_PATH.format(host_id=_HOST) + f"?instance={_INSTANCE}"
@@ -209,22 +209,22 @@ def test_the_agents_socket_is_refused_saying_which_check_of_the_rule_failed(
     ]
     assert rule.await_args is not None
     assert rule.await_args.kwargs == {
-        "assistant": None,
         "api_key_id": _KEY,
-        "asker": "ada@x.y",
+        "asker": "kim@x.y",
         "host": "gx10",
     }
 
 
-def test_an_agent_naming_nobody_asks_for_its_keys_own_account(
+def test_an_agent_naming_another_person_still_asks_for_its_keys_own_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """No key acts for whom it names: Kim's key reaches Ada's host no more by naming her."""
     app = _app(monkeypatch, _relay())
     rule = _rule(monkeypatch, ToolAccess(host_id=None, failed="host"))
 
     with (
         TestClient(app) as client,
-        client.websocket_connect(TOOLS_WS_PATH.format(name="gx10")) as agent,
+        client.websocket_connect(_AGENT + "?asker=Ada@x.y") as agent,
     ):
         assert _closed(agent)[0] == wire_terminals.CLOSE_REFUSED
 
@@ -245,7 +245,7 @@ def _browser(monkeypatch: pytest.MonkeyPatch, email: str = "Ada@x.y") -> None:
     )
 
 
-@pytest.mark.parametrize("asker", ["", "?asker=ADA@x.y"])
+@pytest.mark.parametrize("asker", ["", "?asker=Bob@x.y"])
 def test_a_persons_browser_from_this_servers_pages_asks_for_its_own_hosts(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -267,7 +267,6 @@ def test_a_persons_browser_from_this_servers_pages_asks_for_its_own_hosts(
 
     assert rule.await_args is not None
     assert rule.await_args.kwargs == {
-        "assistant": None,
         "api_key_id": "browser",
         "asker": "ada@x.y",
         "host": "gx10",
@@ -371,12 +370,11 @@ async def _answer(ask: Callable[[], Awaitable[bool]]) -> bool:
     [
         "another_origin",
         "no_origin",
-        "naming_another_asker",
         "a_service_account",
         "sign_in_off",
     ],
 )
-def test_a_browser_not_on_this_servers_pages_or_not_for_its_own_hosts_is_refused(
+def test_a_browser_not_on_this_servers_pages_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     caller: str,
@@ -392,14 +390,10 @@ def test_a_browser_not_on_this_servers_pages_or_not_for_its_own_hosts_is_refused
         "another_origin": {"origin": "http://elsewhere.test"},
         "no_origin": dict[str, str](),
     }.get(caller, _OWN_PAGE)
-    asker = "?asker=Bob@x.y" if caller == "naming_another_asker" else ""
 
     with (
         TestClient(app) as client,
-        client.websocket_connect(
-            TOOLS_WS_PATH.format(name="gx10") + asker,
-            headers=headers,
-        ) as browser,
+        client.websocket_connect(_AGENT, headers=headers) as browser,
     ):
         assert _closed(browser) == (
             wire_terminals.CLOSE_REFUSED,

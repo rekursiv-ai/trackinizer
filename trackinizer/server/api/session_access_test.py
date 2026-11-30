@@ -2,7 +2,7 @@
 
 A session is read and written by the key that opened it and by a caller the
 transcript test lets read it. Input requires its account or opening key; the assistant
-may relay input for a writer of that account, and read for a user who reads it.
+relays input for no one, and reads for a user who reads it.
 """
 
 from __future__ import annotations
@@ -60,8 +60,6 @@ from trackinizer.types.inquiries import AgentSession
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from fastapi import Request
 
     from trackinizer.lib.postgres import DatabaseEngine
@@ -218,87 +216,38 @@ async def test_a_delegated_read_keeps_the_asker_chat_and_caller(
 
 
 class TestTheAssistantsAsker:
-    """The assistant relays input only for a writer whose account holds the session.
-
-    Naming an asker restricts the assistant to that user's rights, even when it opened
-    the target session or can read its transcript.
-    """
+    """The assistant relays input for no one: an asker lends it no right but a read."""
 
     _session = AgentSession(audience="staff", account="owner@example.com")
     _scout = make_caller("open", email="scout@example.com")
 
-    async def _refused_read(
-        self,
-        asker: Asker | None,
-        *,
-        answers: Sequence[object],
-        session: AgentSession | None = None,
-    ) -> bool:
-        return await access_refused(
-            self._scout,
-            session or self._session,
-            "input",
-            assistant=SCOUT,
-            asker=asker,
-            answers=answers,
-        )
-
-    @pytest.mark.asyncio
-    async def test_it_refuses_an_asker_who_only_reads_the_session(self) -> None:
-        assert await self._refused_read(make_asker("open", "staff"), answers=[])
-
-    @pytest.mark.asyncio
-    async def test_it_relays_for_the_user_whose_session_it_is_without_asking(
-        self,
-    ) -> None:
-        """A tester steers the campaign attributed to them, though it is staff's to read."""
-        asker = make_asker("open", email="owner@example.com")
-
-        assert not await self._refused_read(asker, answers=[])
-
-    @pytest.mark.asyncio
-    async def test_it_refuses_an_asker_who_neither_reads_nor_owns_the_session(
-        self,
-    ) -> None:
-        stranger = make_asker("open", email="stranger@example.com")
-
-        assert await self._refused_read(stranger, answers=[])
-
-    @pytest.mark.asyncio
-    async def test_it_refuses_a_send_that_names_no_asker(self) -> None:
-        assert await self._refused_read(None, answers=[])
-
     @pytest.mark.parametrize(
         "asker",
         [
-            pytest.param(make_asker("open", "staff", role="viewer"), id="reads it"),
-            pytest.param(
-                make_asker("open", role="viewer", email="owner@example.com"),
-                id="owns it",
+            pytest.param(None, id="no one"),
+            pytest.param(make_asker("open", "staff"), id="a reader"),
+            pytest.param(make_asker("open", email="stranger@example.com"), id="other"),
+            *(
+                pytest.param(
+                    make_asker("open", "staff", role=role, email="owner@example.com"),
+                    id=f"its {role} owner",
+                )
+                for role in ("viewer", "writer", "admin")
             ),
         ],
     )
+    @pytest.mark.parametrize("mode", ["input", "post"])
     @pytest.mark.asyncio
-    async def test_it_refuses_an_asker_who_may_not_write(self, asker: Asker) -> None:
-        assert await self._refused_read(asker, answers=[])
-
-    @pytest.mark.parametrize("role", ["writer", "admin"])
-    @pytest.mark.asyncio
-    async def test_a_writer_or_an_admin_asker_may_write(self, role: Role) -> None:
-        asker = make_asker("open", "staff", role=role, email="owner@example.com")
-
-        assert not await self._refused_read(asker, answers=[])
-
-    @pytest.mark.asyncio
-    async def test_an_asker_lends_its_rights_to_no_sender_but_the_assistant(
+    async def test_it_sends_nothing_whoever_it_names(
         self,
+        asker: Asker | None,
+        mode: SessionAccess,
     ) -> None:
-        asker = make_asker("open", "staff", email="owner@example.com")
-
+        """Not even for the session's own writer: input is reached with their own key."""
         assert await access_refused(
-            make_caller("open", email="other@example.com"),
+            self._scout,
             self._session,
-            "input",
+            mode,
             assistant=SCOUT,
             asker=asker,
         )
@@ -334,29 +283,6 @@ class TestTheAssistantsAsker:
             AgentSession(audience=audience),
             "input",
             assistant=SCOUT,
-        )
-
-    @pytest.mark.parametrize(
-        "asker",
-        [
-            make_asker("open", "staff"),
-            make_asker("open", role="viewer", email="owner@example.com"),
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_a_named_asker_cannot_borrow_the_assistants_opening_key(
-        self,
-        asker: Asker,
-    ) -> None:
-        caller = replace(self._scout, api_key_id=OPENER)
-        session = replace(self._session, opened_by_api_key_id=OPENER)
-
-        assert await access_refused(
-            caller,
-            session,
-            "input",
-            assistant=SCOUT,
-            asker=asker,
         )
 
 

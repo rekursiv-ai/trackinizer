@@ -30,7 +30,6 @@ from trackinizer.server.api import terminal_routes
 from trackinizer.server.api.app import app
 from trackinizer.server.api.conftest import make_test_identity, patch_state
 from trackinizer.server.api.replays import Replays
-from trackinizer.server.api.session_identity import Asker
 from trackinizer.server.config import Config
 from trackinizer.server.terminals import (
     Opening,
@@ -567,38 +566,20 @@ async def test_an_open_refuses_nonhuman_and_foreign_browser_requests(
     assert refused.value.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "mode",
-    ["human", "key", "foreign", "viewer", "writer", "disabled"],
-)
-async def test_host_owner_refuses_unattested_names_and_viewers(
+@pytest.mark.parametrize("mode", ["human", "key", "disabled"])
+async def test_the_hosts_listed_are_the_callers_own_and_none_without_sign_in(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
 ) -> None:
     request = _browser_request(monkeypatch)
     caller = _IDENTITY if mode == "key" else replace(_IDENTITY, api_key_id=None)
-    found = Asker(
-        email="ada@example.com",
-        role="viewer" if mode == "viewer" else "writer",
-        read_audiences=frozenset(),
-    )
-    monkeypatch.setattr(
-        terminal_routes,
-        "resolve_asker",
-        AsyncMock(return_value=found if mode in {"viewer", "writer"} else None),
-    )
     patch_state(monkeypatch, "config", Config(auth_disabled=mode == "disabled"))
-    owner = None if mode in {"human", "key", "disabled"} else found.email
-    if mode in {"human", "key", "writer"}:
-        assert await terminal_routes._hosts_owner(
-            request,
-            caller,
-            owner=owner,
-        ) == (found.email if mode == "writer" else caller.email)
-    else:
+    if mode == "disabled":
         with pytest.raises(HTTPException) as refused:
-            await terminal_routes._hosts_owner(request, caller, owner=owner)
+            terminal_routes._hosts_owner(request, caller)
         assert refused.value.status_code == 403
+    else:
+        assert terminal_routes._hosts_owner(request, caller) == caller.email
 
 
 class _WebPeer:

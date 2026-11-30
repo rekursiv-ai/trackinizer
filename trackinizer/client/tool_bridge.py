@@ -9,7 +9,7 @@ tool connection use one bridge.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final, Protocol, override
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 import asyncio
 import contextlib
@@ -87,17 +87,14 @@ async def dial_tools(
     *,
     api_key: str,
     host: str,
-    asker: str | None = None,
     limit: int,
 ) -> Streams:
     """Open the agent's socket of ``host``'s tool connection, as streams.
 
     Args:
         url: The server's ``http://`` or ``https://`` base URL.
-        api_key: Sent as a bearer token.
+        api_key: Sent as a bearer token; it reaches its own account's host alone.
         host: The host whose tools to reach.
-        asker: The email the assistant opens the tool connection for; ``None`` for
-            the key's own account.
         limit: The longest line the reader takes: the agent's own, as a ``Read`` of a
             large image needs; the relay caps only the lines it reads, the agent's.
 
@@ -117,10 +114,9 @@ async def dial_tools(
     # pragma: no mutate start -- quote() never escapes letters, so a letters safe= is alike.
     path = TOOLS_WS_PATH.format(name=quote(host, safe=""))
     # pragma: no mutate end
-    query = "" if asker is None else f"?{urlencode({'asker': asker})}"
     try:
         socket_ = await connect(
-            f"{base.replace('http', 'ws', 1)}{path}{query}",
+            f"{base.replace('http', 'ws', 1)}{path}",
             additional_headers={"Authorization": f"Bearer {api_key}"},
             max_size=None,
             ping_interval=20,

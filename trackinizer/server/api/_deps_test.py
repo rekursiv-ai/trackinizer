@@ -463,10 +463,7 @@ def _pipe(*, instance: UUID | None = None) -> ToolConnection:
     )
 
 
-_KB = Assistant(actor="scout", email="kb@example.com")
-
-
-def _app_with_assistant(
+def _app_with_rule(
     monkeypatch: pytest.MonkeyPatch,
     failed: Check | None = None,
     *,
@@ -475,7 +472,6 @@ def _app_with_assistant(
     """Return an app on ``conn`` whose rule fails ``failed``, and the rule as asked."""
     app = FastAPI()
     app.state.store, _engine = make_store(conn)
-    app.state.config = Config(assistant=_KB)
     rule = AsyncMock(return_value=ToolAccess(host_id=uuid4(), failed=failed))
     monkeypatch.setattr(_deps, "tool_access", rule)
     return app, rule
@@ -485,7 +481,7 @@ def _app_with_assistant(
 async def test_the_connection_relay_is_made_once_and_asks_if_a_connection_still_qualifies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app, rule = _app_with_assistant(monkeypatch)
+    app, rule = _app_with_rule(monkeypatch)
 
     relay = tool_relay(app)
 
@@ -688,7 +684,7 @@ async def test_the_sweep_asks_the_browser_form_of_a_connection_a_browser_opened(
     monkeypatch: pytest.MonkeyPatch,
     failed: Check | None,
 ) -> None:
-    app, rule = _app_with_assistant(monkeypatch, failed)
+    app, rule = _app_with_rule(monkeypatch, failed)
     connection = dataclasses.replace(
         _pipe(instance=uuid4()),
         api_key_id=None,
@@ -713,7 +709,7 @@ async def test_the_sweep_asks_a_browser_no_longer_signed_in_as_one_with_no_key(
     signed_in: AsyncMock | None,
 ) -> None:
     """The rule then fails ``key``, as for a revoked key."""
-    app, rule = _app_with_assistant(monkeypatch, "key")
+    app, rule = _app_with_rule(monkeypatch, "key")
     connection = dataclasses.replace(
         _pipe(instance=uuid4()),
         api_key_id=None,
@@ -727,24 +723,11 @@ async def test_the_sweep_asks_a_browser_no_longer_signed_in_as_one_with_no_key(
 
 
 @pytest.mark.asyncio
-async def test_without_an_assistant_the_sweep_asks_the_rule_of_the_keys_own_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app, rule = _app_with_assistant(monkeypatch)
-    app.state.config = Config()
-
-    assert await _deps._connection_alive(_pipe(), app=app) is True
-
-    assert rule.await_args is not None
-    assert rule.await_args.kwargs["assistant"] is None
-
-
-@pytest.mark.asyncio
 async def test_the_sweep_asks_the_rule_of_a_connections_key_asker_host_and_instance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     conn = make_conn()
-    app, rule = _app_with_assistant(monkeypatch, conn=conn)
+    app, rule = _app_with_rule(monkeypatch, conn=conn)
     connection = _pipe(instance=uuid4())
 
     assert await _deps._connection_alive(connection, app=app) is True
@@ -752,7 +735,6 @@ async def test_the_sweep_asks_the_rule_of_a_connections_key_asker_host_and_insta
     assert rule.await_args is not None
     assert rule.await_args.args == (conn,)
     assert rule.await_args.kwargs == {
-        "assistant": _KB,
         "api_key_id": connection.api_key_id,
         "asker": connection.asker,
         "host": connection.host_id,
@@ -767,7 +749,7 @@ async def test_a_connection_no_longer_allowed_warns_once_naming_the_check_it_fai
     caplog: pytest.LogCaptureFixture,
     failed: Check | None,
 ) -> None:
-    app, _ = _app_with_assistant(monkeypatch, failed)
+    app, _ = _app_with_rule(monkeypatch, failed)
     connection = _pipe()
 
     assert await _deps._connection_alive(connection, app=app) is (failed is None)

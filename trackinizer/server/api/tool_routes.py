@@ -1,8 +1,8 @@
 """Authenticated WebSockets for tool clients and each host's shared daemon mux.
 
-A writer's or admin's key opens a tool connection to a host of its own account;
-the configured assistant may act for an attested writer or admin who owns the host.
-A writer or admin may also open one from this server's own pages. The host must
+A writer's or admin's key opens a tool connection to a host of its own account, and no
+other: no key names another person to act for. A writer or admin may also open one
+from this server's own pages. The host must
 report ``tools: true`` and have a connected tools mux. Each sweep asks the
 ``tool_access`` rule again.
 
@@ -30,7 +30,6 @@ from fastapi import APIRouter, HTTPException, WebSocket
 from trackinizer.server import auth
 from trackinizer.server.api._deps import (
     auth_is_disabled,
-    get_assistant,
     get_tool_line_bytes,
     get_tool_relay,
 )
@@ -78,19 +77,13 @@ _logger = logging.getLogger(__name__)
 
 
 @router.websocket(TOOLS_WS_PATH)
-async def tools_agent_socket(
-    websocket: WebSocket,
-    name: str,
-    asker: str | None = None,
-) -> None:
-    """Relay an agent's tool calls to the asker's host, until either socket drops.
+async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
+    """Relay an agent's tool calls to its account's host, until either socket drops.
 
-    A writer's or admin's key opens this for a host of its own account; the
-    configured assistant's names an attested writer or admin ``asker`` who owns the
-    host. A person's own browser opens it for a host of their own: signed in, from
-    this server's pages, as no service account, naming no other ``asker``. The host
-    must not be revoked, be confirmed by its owner, report ``tools: true``, and
-    have a connected daemon mux.
+    A writer's or admin's key opens this for a host of its own account. A person's own
+    browser opens it for a host of their own: signed in, from this server's pages, as
+    no service account. The host must not be revoked, be confirmed by its owner,
+    report ``tools: true``, and have a connected daemon mux.
 
     Each ``Call`` the agent sends is logged as the gate judges it, before it is
     forwarded; a line that cannot be read ends the tool connection.
@@ -99,8 +92,6 @@ async def tools_agent_socket(
       websocket: The agent's socket; it carries the key as a bearer, or a browser's
         session cookie and ``Origin``.
       name: The host's name.
-      asker: The person the assistant acts for; any other key is its own, and a
-        browser names its own or none.
 
     """
     await websocket.accept()
@@ -119,7 +110,6 @@ async def tools_agent_socket(
     if identity.api_key_id is None and not _own_browser(
         websocket,
         email=identity.email,
-        asker=asker,
     ):
         await _refuse(
             socket,
@@ -129,13 +119,10 @@ async def tools_agent_socket(
             host=name,
         )
         return
-    assistant = get_assistant(websocket)
-    # A key that names nobody acts for its own account, as a browser does.
-    owner = (identity.email if asker is None else asker).lower()
+    owner = identity.email.lower()
     async with request_engine(websocket).acquire() as conn:
         access = await tool_access(
             conn,
-            assistant=assistant,
             api_key_id="browser"
             if identity.api_key_id is None
             else identity.api_key_id,
@@ -193,13 +180,12 @@ async def tools_agent_socket(
         # Before the first await: the sweep may ask it from then on.
         connection.signed_in = partial(_still_signed_in, websocket, asker=owner)
     _logger.info(
-        "tool connection opened: connection=%s host=%s host_id=%s asker=%s key=%s assistant=%s",
+        "tool connection opened: connection=%s host=%s host_id=%s asker=%s key=%s",
         connection.id,
         name,
         host_id,
         owner,
         "browser" if api_key_id is None else api_key_id,
-        "-" if assistant is None else assistant.actor,
     )
     await relay.serve_agent(connection, partial(_read_bytes, socket))
 
@@ -256,12 +242,10 @@ async def tools_daemon_mux(
             )
 
 
-# The assistant is trusted to say whom it acts for, as for a chat's settings, and the
-# server reads that person's role itself. Any other key, and a browser, acts for its own
-# account alone: a tool runs as the host's user, which only that user's key or browser, or
-# the assistant acting for them, may ask for, as only they may open a terminal there. A
-# refusal of who is asking says no more than the forbidden one; one of the host says
-# what to do about it.
+# A key, and a browser, acts for its own account alone: a tool runs as the host's user,
+# which only that user's own key or browser may ask for, as only they may open a
+# terminal there. A refusal of who is asking says no more than the forbidden one; one of
+# the host says what to do about it.
 _FORBIDDEN: Final = "tools are not available here"
 _REFUSED: Final[Mapping[Check, str]] = {
     "host": "no host {name} of yours",
@@ -390,15 +374,13 @@ def _close_reason(error: HTTPException | NotFoundError) -> str:
 
 # A browser sends its session cookie with every page's socket, so only this server's own
 # pages may open one, as for a terminal; with authentication off every caller is one admin.
-# A key may name another asker, which the rule checks; a browser names its own or none.
 # Whether its account may write is the rule's ``asker`` check, read fresh from the users.
-def _own_browser(websocket: WebSocket, *, email: str, asker: str | None) -> bool:
+def _own_browser(websocket: WebSocket, *, email: str) -> bool:
     """Whether a caller with no key is a person's browser, from this server's pages."""
     return (
         not auth_is_disabled(websocket)
         and is_strictly_same_origin(websocket)
         and not is_service_address(email)
-        and (asker is None or asker.lower() == email.lower())
     )
 
 
@@ -410,8 +392,8 @@ async def _still_signed_in(websocket: WebSocket, *, asker: str) -> bool:
         identity = await auth.request_user(websocket)
     except HTTPException:
         return False
-    return identity.api_key_id is None and _own_browser(
-        websocket,
-        email=identity.email,
-        asker=asker,
+    return (
+        identity.api_key_id is None
+        and identity.email.lower() == asker
+        and _own_browser(websocket, email=identity.email)
     )

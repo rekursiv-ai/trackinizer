@@ -31,9 +31,6 @@ from trackinizer.wire.json_types import JSON, UtcDatetime
 _MAX_MESSAGE_CHARS: Final = 16_384
 """Upper bound on a message body: what one send puts in front of an agent."""
 
-_MAX_ACCOUNT_CHARS: Final = 254
-"""Upper bound on an account email, which RFC 5321 caps at 254 characters."""
-
 
 # Every textual identity/scope field on these bodies (``cli``, ``actor``,
 # ``cli_session_id``, ``room``) is matched or stored verbatim, so a whitespace-only
@@ -668,14 +665,6 @@ class SendMessage(BaseModel):
     text: str = Field(min_length=1, max_length=_MAX_MESSAGE_CHARS)
     """The message body to inject into each matched session."""
 
-    asker: str | None = Field(default=None, max_length=_MAX_ACCOUNT_CHARS)
-    """The account of the user the configured assistant sends this message for.
-
-    The server lets the assistant relay input only for a writer whose account holds
-    the session, even if the assistant itself opened or reads it. Any other sender's
-    ``asker`` is ignored.
-    """
-
     from_session: uuid.UUID | None = None
     """The session whose agent sends it: only a key that session's agent process holds
     its socket with may name it."""
@@ -690,7 +679,6 @@ class SendMessage(BaseModel):
         "actor",
         "room",
         "text",
-        "asker",
         "from_label",
         mode="after",
     )(staticmethod(_reject_blank))
