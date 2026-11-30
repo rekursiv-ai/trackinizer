@@ -262,14 +262,14 @@ that chat.
   than one is ready; × on its tab closes it and ends its shell.
 - In a terminal, Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes one, and
   Ctrl+Shift+PageDown and Ctrl+Shift+PageUp switch tabs. **Your settings** →
-  Appearance → "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal
+  Terminal → "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal
   tabs" adds the short forms. Chrome keeps those in a plain tab and gives them
   to the page only in the installed app.
 - Every key typed in a terminal goes to the shell, the app's shortcuts
   included, but Ctrl+`, which opens another terminal: click outside the
   terminal to use ⌘K or Ctrl+\\.
 - ⤢ makes a terminal fill the canvas, and ⤡ restores it. **Your settings** →
-  Appearance → Terminal font size sets its text size.
+  Terminal → Font size sets its text size.
 - The assistant can open a Terminal tile on a host it names; the terminal
   then says "Opened at NAME's request."
 
