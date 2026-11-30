@@ -82,14 +82,19 @@ class _Time:
         self.now += seconds
 
 
-def _approved(*, role: str = "writer", host_token: str = "") -> DeviceToken:
+def _approved(
+    *,
+    role: str = "writer",
+    host_token: str = "",
+    email: str = "jp@example.com",
+) -> DeviceToken:
     return DeviceToken(
         status="approved",
         issued=IssuedKey.model_validate(
             {
                 "api_key": _KEY,
                 "role": role,
-                "email": "jp@example.com",
+                "email": email,
                 "host_token": host_token,
             },
         ),
@@ -302,6 +307,15 @@ def test_a_pinned_profile_stays_current(monkeypatch: pytest.MonkeyPatch) -> None
     _log_in(_Server([_approved()]), _Time())
 
     assert current_profile() == "lab"
+
+
+def test_a_login_names_the_account_whose_approval_it_took(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Whoever approves the code first owns the key, so the person must see whose."""
+    _log_in(_Server([_approved(email="mallory@example.com")]), _Time())
+
+    assert "mallory@example.com" in capsys.readouterr().out
 
 
 def test_a_login_that_names_a_host_returns_its_enrollment_token() -> None:
