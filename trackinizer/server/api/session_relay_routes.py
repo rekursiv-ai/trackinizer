@@ -385,6 +385,23 @@ async def start_process_route(
         # Another start won while this one minted: its key would serve nothing.
         await _revoke(get_store(request), process_id=process_id)
         return process
+    # Held until it attaches, as any line is. Its agent answers it: the person who moved
+    # the session waits on its word, and the agent that asked for the move has been
+    # stopped, with any command of its own that would have said so. Chat draws the line
+    # as a rule naming the host (``RESUMED`` in ``chat/kinds.ts``).
+    if current is not None and current.host != place.host:
+        _ = relay.send_input(
+            session_id,
+            NewInput(
+                kind="UserMessage",
+                payload={
+                    "py/object": "UserMessage",
+                    "content": f'<session-resumed host="{place.host}">\n'
+                    "process resumed\n</session-resumed>",
+                },
+            ),
+            author=identity.email,
+        )
     _ = get_later(request).run(
         OFFLINE_AFTER_SEC,
         partial(
