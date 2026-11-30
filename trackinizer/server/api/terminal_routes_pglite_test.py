@@ -455,10 +455,11 @@ async def test_the_listing_names_every_live_terminal_of_the_canvas_with_its_surf
     assert (other["hosts"], other["terminals"]) == ([], [])
 
 
-async def test_the_assistant_lists_the_hosts_of_the_person_it_answers(
+async def test_naming_an_owner_lists_the_callers_own_hosts_alone(
     world: TerminalWorld,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Not even the assistant's key lists the hosts of the person it names."""
     monkeypatch.setitem(
         app.state._state,
         "config",
@@ -470,67 +471,20 @@ async def test_the_assistant_lists_the_hosts_of_the_person_it_answers(
     )
     ada = await world.person("ada@x.y")
     bob = await world.person("bob@x.y")
-    _ = await world.person("vic@x.y", role="viewer")
     assistant = {
         "Authorization": f"Bearer {await world.key(await world.person('kb@x.y'))}",
     }
     cookie = world.cookie(ada)
     await world.join(cookie, name="laptop")
     await world.join(cookie, name="gx10")
-    await world.wait()
-    canvas, _ = await world.canvas(ada)
-    path = wire_terminals.TERMINAL_HOSTS_PATH
+    named = f"{wire_terminals.TERMINAL_HOSTS_PATH}?owner=ada@x.y"
+    callers = (assistant, world.browser(world.cookie(bob)), world.browser(cookie))
 
-    def owned(email: str) -> str:
-        return f"{path}?owner={email}&canvas={canvas}"
+    listed = [
+        _names(await world.call("GET", named, headers=headers)) for headers in callers
+    ]
 
-    for_ada = await world.call("GET", owned("ada@x.y"), headers=assistant)
-    for_bob = await world.call("GET", owned("bob@x.y"), headers=assistant)
-    for_viewer = await world.call("GET", owned("vic@x.y"), headers=assistant)
-    as_itself = await world.call("GET", path, headers=assistant)
-    ada_names_herself = await world.call(
-        "GET",
-        owned("ada@x.y"),
-        headers=world.browser(cookie),
-    )
-    bob_names_ada = await world.call(
-        "GET",
-        owned("ada@x.y"),
-        headers=world.browser(world.cookie(bob)),
-    )
-
-    assert for_ada.status_code == 200, for_ada.text
-    assert from_plain(for_ada.json(), dict[str, object]) == {
-        "hosts": [
-            {
-                "name": "gx10",
-                "status": "online",
-                "terminal_ready": True,
-                "confirmed": True,
-                "clis": [],
-                "runs": [],
-                "daemon_outdated": False,
-                "tools": False,
-            },
-            {
-                "name": "laptop",
-                "status": "online",
-                "terminal_ready": False,
-                "confirmed": True,
-                "clis": [],
-                "runs": [],
-                "daemon_outdated": False,
-                "tools": False,
-            },
-        ],
-        "terminals": [],
-    }
-    assert from_plain(for_bob.json(), dict[str, object])["hosts"] == []
-    # A key names no owner to list its own account's hosts: the assistant owns none.
-    assert (as_itself.status_code, _names(as_itself)) == (200, [])
-    refused = (for_viewer, ada_names_herself, bob_names_ada)
-    assert [each.status_code for each in refused] == [403] * 3
-    assert {refusal_detail_code(each) for each in refused} == {"terminal_forbidden"}
+    assert listed == [[], [], ["gx10", "laptop"]]
 
 
 async def test_a_writers_key_lists_and_follows_its_own_accounts_hosts_alone(
@@ -552,19 +506,16 @@ async def test_a_writers_key_lists_and_follows_its_own_accounts_hosts_alone(
     as_bob = await world.call("GET", hosts, headers=bobs)
 
     assert listed.status_code == 200, listed.text
-    assert _names(listed) == ["laptop"]
+    assert _names(listed) == _names(naming_bob) == ["laptop"]
     assert version.status_code == 200, version.text
-    assert (naming_bob.status_code, refusal_detail_code(naming_bob)) == (
-        403,
-        "terminal_forbidden",
-    )
     assert _names(as_bob) == []
 
 
-async def test_the_assistant_waits_on_the_listing_of_the_person_it_answers(
+async def test_a_wait_holds_on_the_callers_own_listing_whoever_it_names(
     world: TerminalWorld,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Ada's join wakes her own wait; the assistant's key naming her follows its own."""
     monkeypatch.setitem(
         app.state._state,
         "config",
@@ -575,121 +526,32 @@ async def test_the_assistant_waits_on_the_listing_of_the_person_it_answers(
         ),
     )
     ada = await world.person("ada@x.y")
-    bob = await world.person("bob@x.y")
-    _ = await world.person("vic@x.y", role="viewer")
     assistant = {
         "Authorization": f"Bearer {await world.key(await world.person('kb@x.y'))}",
     }
-    path = wire_terminals.TERMINAL_HOSTS_CHANGES_PATH
+    browser = world.browser(world.cookie(ada))
+    path = f"{wire_terminals.TERMINAL_HOSTS_CHANGES_PATH}?owner=ada@x.y"
 
-    async def version(owner: str, query: str = "") -> int:
-        answer = await world.call(
-            "GET",
-            f"{path}?owner={owner}{query}",
-            headers=assistant,
-        )
+    async def version(headers: Mapping[str, str], query: str = "") -> int:
+        answer = await world.call("GET", f"{path}{query}", headers=headers)
         assert answer.status_code == 200, answer.text
         return HostsVersion.model_validate(answer.json()).version
 
-    now = await version("ada@x.y")
-    bob_now = await version("bob@x.y")
-    held = asyncio.ensure_future(version("ada@x.y", f"&since={now}"))
+    now, kb_now = await version(browser), await version(assistant)
+    held = asyncio.ensure_future(version(browser, f"&since={now}"))
     await asyncio.sleep(0.05)  # house-ignore[sleep] -- Proves the poll waits.
     assert not held.done()
     await world.join(world.cookie(ada), name="laptop")
     async with asyncio.timeout(5):
         woken = await held
     # A join writes the host more than once; the first write woke the wait.
-    joined = await version("ada@x.y")
-    unchanged = await version("ada@x.y", f"&since={joined}&wait_sec=0.01")
-    for_bob = await version("bob@x.y", f"&since={bob_now}&wait_sec=0.01")
-    refused = [
-        await world.call("GET", f"{path}?owner=vic@x.y", headers=assistant),
-        await world.call(
-            "GET",
-            f"{path}?owner=ada@x.y",
-            headers=world.browser(world.cookie(bob)),
-        ),
-    ]
-    own = await world.call("GET", path, headers=world.browser(world.cookie(ada)))
-    itself = await world.call("GET", path, headers=assistant)
+    joined = await version(browser)
+    unchanged = await version(browser, f"&since={joined}&wait_sec=0.01")
+    for_kb = await version(assistant, f"&since={kb_now}&wait_sec=0.01")
 
     assert woken != now
     assert unchanged == joined
-    assert for_bob == bob_now
-    assert [each.status_code for each in refused] == [403] * 2
-    assert {refusal_detail_code(each) for each in refused} == {"terminal_forbidden"}
-    assert HostsVersion.model_validate(own.json()).version == joined
-    assert itself.status_code == 200
-
-
-async def test_a_box_the_assistant_enrolls_for_a_person_opens_a_terminal_for_that_person_alone(
-    world: TerminalWorld,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setitem(
-        app.state._state,
-        "config",
-        Config(
-            session_secret=TERMINAL_SESSION_KEY,
-            session_max_age_seconds=600,
-            assistant=Assistant(actor="kb", email="kb@x.y"),
-        ),
-    )
-    ada = await world.person("ada@x.y")
-    bob = await world.person("bob@x.y")
-    assistant = {
-        "Authorization": f"Bearer {await world.key(await world.person('kb@x.y'))}",
-    }
-    enrolled = await world.call(
-        "POST",
-        ENROLL_PATH,
-        headers=assistant,
-        body={"name": "box-1a2b3c4d", "asker": "ada@x.y"},
-    )
-    joined = await world.call(
-        "POST",
-        JOIN_PATH,
-        headers={},
-        body={
-            "name": "box-1a2b3c4d",
-            "token": from_plain(enrolled.json(), dict[str, str])["token"],
-            "instance": str(TERMINAL_INSTANCE),
-            "daemon_version": "t",
-            "facts": {"terminal": True},
-        },
-    )
-    world.host_id = uuid.UUID(
-        from_plain(joined.json(), dict[str, str])["host_id"],
-    )
-    world.credential = from_plain(joined.json(), dict[str, str])["credential"]
-    await world.wait()
-    listing = wire_terminals.TERMINAL_HOSTS_PATH
-    ada_sees = await world.call(
-        "GET",
-        listing,
-        headers=world.browser(world.cookie(ada)),
-    )
-    bob_sees = await world.call(
-        "GET",
-        listing,
-        headers=world.browser(world.cookie(bob)),
-    )
-    ada_opens = await world.open(world.cookie(ada), host="box-1a2b3c4d")
-    bob_opens = await world.open(world.cookie(bob), host="box-1a2b3c4d")
-
-    assert enrolled.status_code == 201, enrolled.text
-    assert from_plain(enrolled.json(), dict[str, str])["owner"] == "ada@x.y"
-    assert joined.status_code == 201, joined.text
-    assert [
-        (each["name"], each["terminal_ready"], each["confirmed"])
-        for each in from_plain(ada_sees.json(), dict[str, list[dict[str, object]]])[
-            "hosts"
-        ]
-    ] == [("box-1a2b3c4d", True, True)]
-    assert from_plain(bob_sees.json(), dict[str, object])["hosts"] == []
-    assert ada_opens.status_code == 201, ada_opens.text
-    assert bob_opens.status_code == 404
+    assert for_kb == kb_now
 
 
 async def test_the_assistant_opens_no_terminal_for_anyone(

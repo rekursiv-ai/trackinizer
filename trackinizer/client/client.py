@@ -2467,21 +2467,14 @@ class Client:
             ),
         )
 
-    def terminal_hosts(
-        self,
-        *,
-        canvas: uuid.UUID | None = None,
-        owner: str | None = None,
-    ) -> TerminalHosts:
+    def terminal_hosts(self, *, canvas: uuid.UUID | None = None) -> TerminalHosts:
         """List the caller's hosts, and the live terminals of one canvas.
 
-        The server answers for the signed-in owner only: an API key is refused,
-        unless it is the configured assistant's, which names the ``owner``.
+        The server answers for the caller's own account alone, by its browser or a
+        writer's key.
 
         Args:
           canvas: The canvas whose live terminals to list; ``None`` lists none.
-          owner: The person whose hosts the assistant lists; ``None`` for the
-            caller's own.
 
         Returns:
           hosts: The caller's hosts, each with whether it can take a terminal
@@ -2489,28 +2482,16 @@ class Client:
 
         """
         where = wire_terminals.TERMINAL_HOSTS_PATH
-        response = self._request(
-            "GET",
-            where,
-            params={"canvas": canvas, "owner": owner},
-        )
+        response = self._request("GET", where, params={"canvas": canvas})
         return _validate_model(wire_terminals.TerminalHosts, response, where)
 
-    def hosts_version(
-        self,
-        *,
-        since: int | None,
-        wait_sec: float,
-        owner: str | None = None,
-    ) -> HostsVersion:
+    def hosts_version(self, *, since: int | None, wait_sec: float) -> HostsVersion:
         """Hold up to ``wait_sec`` for the version of the host list to move.
 
         Args:
           since: The version held; ``None`` answers at once.
           wait_sec: How long the server may hold the request; the read timeout
             exceeds it, or the client would abort the very wait it asked for.
-          owner: The person whose hosts the assistant follows; ``None`` for the
-            caller's own.
 
         Returns:
           version: The version now; ``since`` only when the hold ran out.
@@ -2520,7 +2501,7 @@ class Client:
         response = self._request(
             "GET",
             where,
-            params={"owner": owner, "since": since, "wait_sec": wait_sec},
+            params={"since": since, "wait_sec": wait_sec},
             retry_attempts=1,
             timeout=wire_sessions.held_read_timeout(wait_sec),
         )
@@ -3322,8 +3303,7 @@ class Client:
             self._pending_reads.pop(pending, None)
         return result
 
-    # Only the fields it names: an older server forbids one it does not know, and this
-    # client never names an asker.
+    # Only the fields it names: an older server forbids one it does not know.
     def _posted_message(
         self,
         message: wire_sessions.SendMessage,

@@ -678,13 +678,9 @@ attach take its opening key, or its account where that account reads it, and ans
 the same 403 otherwise, an admin's included; `DELETE /api/inquiries/<uuid>` and a field
 edit of the row need the audience. Sending a message (`POST /api/messages`) takes
 the session's opening key or account, whatever else the
-caller reads. The configured assistant (`--assistant`) relays a user's line only for an
-`asker`, an optional field of both bodies naming the user's account email. It passes
-on that user's rights, not its own, and the server reads them from its own tables: the
-asker must be an active user and a writer or admin whose account holds the session,
-whatever key they use. A send that names no asker, or one who does not qualify, is 403
-`session_audience`. A session the assistant's own key opened needs no asker, and another
-sender's `asker` is ignored. `POST /api/messages` is refused whole when any session
+caller reads. No sender relays a line for another person, the configured assistant
+(`--assistant`) included: a person's line reaches their session with their own
+credentials alone. `POST /api/messages` is refused whole when any session
 its actor names is hidden from the sender: nothing is sent to the others.
 
 A session opens into the audience its key is pinned to (`open_into`, see section
@@ -978,8 +974,8 @@ canvas (`wire_canvas_keys.py`). Anyone signed in may ask, since an id grants
 nothing; no such canvas is 404, and a key two canvases share is 409.
 
 **The assistant.** The server's `--assistant ACTOR=EMAIL`, or
-`$TRACKINIZER_ASSISTANT`, names one assistant: the account `EMAIL`, whose keys act
-for an `asker`, and whose live AgentSession with the granted actor `ACTOR` (or
+`$TRACKINIZER_ASSISTANT`, names one assistant: the account `EMAIL`, whose keys read
+for an `asker` (and reach no one's host, input or message), and whose live AgentSession with the granted actor `ACTOR` (or
 `ACTOR#N`, the suffix the server adds once a name has been used) is its service
 session. Every key of that account acts as the assistant, so `EMAIL` must be a
 service account's (`NAME@service.invalid`): the server refuses to start with a
@@ -1361,9 +1357,9 @@ offers only what is installed, and `tools`, whether its facts say it serves tool
 
 `GET /api/terminals/hosts/changes` answers `{version}`, the version of that listing,
 the moment it is not `since`, else when it moves, else after `wait_sec` (at most 25)
-with `since` again; without `since` it answers at once. Who may call it, and name an
-`owner`, is as for the listing. A follower lists, waits here, and lists again when the
-version moves. It moves when a write to the owner's hosts commits: an enroll, a
+with `since` again; without `since` it answers at once. Who may call it is as for the
+listing: each caller follows its own account's hosts. A follower lists, waits here,
+and lists again when the version moves. It moves when a write to the owner's hosts commits: an enroll, a
 join, a heartbeat that reports new facts or releases the host, a confirm, a run's
 folder, a revoke, a delete, and a device approval that enrolls one. Whether a host
 reads online changes by time, and moves nothing. The versions are this server
@@ -1433,16 +1429,16 @@ inside the shell records its own session, placed in the canvas, as it does anywh
 #### Tool connections
 
 ```
-WS     /api/hosts/<name>/tools/ws?asker=<email>
+WS     /api/hosts/<name>/tools/ws
 GET    /api/hosts/<uuid>/tools/wait?instance=<uuid>&wait_sec=25
 WS     /api/hosts/<uuid>/tools/<uuid>/ws?instance=<uuid>
 ```
 
 How an agent reaches the tools of a connected host. A writer's or admin's own key opens
-the first socket for a host of its own account; the configured assistant's key opens it
-naming an active writer or admin who owns the host. A writer's or admin's own browser
+the first socket for a host of its own account, and no other key does: no key names
+another person to act for. A writer's or admin's own browser
 opens it too, for a host of their own, signed in from this server's pages (its `Origin`,
-as for a terminal), naming no other `asker`: a file explorer reads the host's files with
+as for a terminal): a file explorer reads the host's files with
 its tools, each read a call the server logs. Its `Hello` carries no token. The host must
 not be revoked, be confirmed and report `tools: true`; how lately it was heard from
 is not asked, as its host's dial-back says whether it is up. The daemon holds the wait,
@@ -1451,7 +1447,7 @@ credential within 20 seconds. A host holds 16 connections at once. The server re
 frames of at most 64 KiB and keeps no buffer, so either socket dropping ends the connection, and
 the agent reconnects with a new one. The server asks the whole rule again every 60
 seconds, with whether the attached host is still the host's current instance, and
-ends a connection it no longer holds for: a revoked key or a disabled or demoted asker loses
+ends a connection it no longer holds for: a revoked key or a disabled or demoted account loses
 the host within that time, a browser's as a key's. The dial-back, the connections a host holds and the sweep's
 interval are the server's settings (`Config.tool_dial_back_sec`,
 `tool_connections_per_host`, `tool_sweep_sec`); the numbers here are their defaults.
@@ -1483,7 +1479,7 @@ the type of its failure and its size.
 
 | Level | Line | Fields |
 |---|---|---|
-| INFO | `tool connection opened:` | `connection host host_id asker key assistant` |
+| INFO | `tool connection opened:` | `connection host host_id asker key` |
 | INFO | `tool call:` | `at connection asker agent session host tool call_id argument_bytes verdict` |
 | INFO | `tool connection ended:` | `connection host_id by code reason cause duration_sec` |
 | WARNING | `tool connection refused:` | `socket machine code reason`: a socket refused as it opened, its connections all held included |

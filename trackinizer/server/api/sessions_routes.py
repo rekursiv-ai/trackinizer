@@ -31,7 +31,6 @@ from trackinizer.server.api.session_access import (
     require_attributable,
     require_session_access,
     require_session_write_access,
-    resolve_asker,
 )
 from trackinizer.server.api.session_identity import (
     request_principal,
@@ -243,10 +242,9 @@ async def send_message_route(
 
     Policy: only the session's account or opening key may send input; a science
     chat takes a message from whoever may post a line into it, as
-    ``POST .../inputs`` does. The configured
-    assistant may relay for a writer ``asker`` whose account holds the session, on
-    that user's rights alone. Reading a session, sharing an organisation or being
-    an admin grants no input rights. Same-account cross-agent messaging remains.
+    ``POST .../inputs`` does. No sender relays for another person. Reading a
+    session, sharing an organisation or being an admin grants no input rights.
+    Same-account cross-agent messaging remains.
     When any live session the target resolves to is one the sender may not message,
     the whole send is 403 ``session_audience`` and nothing is sent, so a send never
     reports a delivery that did not happen; one to a remote agent the agent policy
@@ -266,8 +264,7 @@ async def send_message_route(
     once the session is live -- still delivers instead of replaying nothing.
 
     Args:
-      body: The target, the text, the user the assistant sends it for, and an
-        agent's own session, label and booking.
+      body: The target, the text, and an agent's own session, label and booking.
       request: Starlette request object.
       identity: Authenticated user (sender is attested, not from body).
 
@@ -278,8 +275,6 @@ async def send_message_route(
     store = get_store(request)
     relay = get_session_relay(request)
     author = await _author(request, identity, body=body)
-    # Once for every session the name reaches: the asker's rights do not vary by session.
-    asker = await resolve_asker(request, identity, email=body.asker)
     targets: list[UUID] = []
     for session_id in await _sessions(request, body):
         # Re-check liveness immediately before building the target: ``resolve``
@@ -294,7 +289,6 @@ async def send_message_route(
                 identity,
                 session=cast(AgentSession, session),
                 mode="post",
-                asker=asker,
             )
         if session is None or cast(AgentSession, session).ended is not None:
             continue

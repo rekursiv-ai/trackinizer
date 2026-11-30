@@ -1,7 +1,7 @@
-"""Wire contract for tool connections: an assistant's tool calls on a connected computer.
+"""Wire contract for tool connections: an agent's tool calls on a connected computer.
 
-The configured assistant reaches the tools of a computer its asker connected over a
-tool connection the server pairs from two sockets:
+An agent reaches the tools of a computer its own account connected over a tool
+connection the server pairs from two sockets:
 
 - The agent opens a websocket on :data:`TOOLS_WS_PATH`.
 - A mux daemon registers one outbound websocket at :data:`HOST_TOOLS_MUX_PATH`.
@@ -51,7 +51,7 @@ __all__ = [
 ]
 
 TOOLS_WS_PATH: Final = "/api/hosts/{name}/tools/ws"
-"""``?asker=EMAIL``: the agent's socket of a tool connection."""
+"""The agent's socket of a tool connection, to a host of its key's own account."""
 
 HOST_TOOLS_WAIT_PATH: Final = "/api/hosts/{host_id}/tools/wait"
 """``GET ?instance=ID``, held up to :data:`WAIT_MAX_SEC`: the daemon's next

@@ -287,99 +287,16 @@ def test_a_writer_enrolls_a_host_that_is_new_as_their_own_personal_one(
     assert upsert.args[1:] == ("laptop", TEST_USER_EMAIL, "personal", False)
 
 
-def _assistant(monkeypatch: pytest.MonkeyPatch, *, email: str) -> None:
-    monkeypatch.setitem(
-        app.state._state,
-        "config",
-        Config(
-            session_secret="s" * 32,
-            session_max_age_seconds=600,
-            assistant=Assistant(actor="kb", email=email),
-        ),
-    )
-
-
-def test_the_assistant_enrolls_a_host_for_its_asker_as_their_confirmed_personal_one(
+def test_not_even_the_assistant_enrolls_a_host_for_a_person_it_names(
     route_client: tuple[TestClient, Store, FakeEngine],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _, engine = route_client
-    _assistant(monkeypatch, email=TEST_USER_EMAIL)
-    asker = {"email": "ada@x.y", "role": "writer", "hosted_domain": None}
-    set_field_row(engine.conn, {"id": _HOST_ID, "owner": "ada@x.y"})
-    engine.conn.fetchrow.side_effect = [asker, {"id": _HOST_ID, "owner": "ada@x.y"}]
-    engine.conn.fetchval.side_effect = [_BEAT]
-
-    response = client.post(
-        ENROLL_PATH,
-        json={"name": "box-1a2b3c4d", "asker": "ada@x.y"},
-    )
-
-    assert response.status_code == 201, response.text
-    assert from_plain(response.json(), dict[str, str])["owner"] == "ada@x.y"
-    upsert = engine.conn.fetchrow.call_args
-    assert upsert is not None
-    assert upsert.args[1:] == ("box-1a2b3c4d", "ada@x.y", "personal", True)
-    insert = engine.conn.fetchval.call_args
-    assert insert is not None
-    assert insert.args[4] == "ada@x.y"
-
-
-@pytest.mark.parametrize(
-    "asker",
-    [
-        None,
-        {"email": "vic@x.y", "role": "viewer", "hosted_domain": None},
-    ],
-    ids=["unknown", "viewer"],
-)
-def test_an_asker_who_is_unknown_or_cannot_write_gets_no_host(
-    route_client: tuple[TestClient, Store, FakeEngine],
-    monkeypatch: pytest.MonkeyPatch,
-    asker: dict[str, object] | None,
-) -> None:
-    client, _, engine = route_client
-    _assistant(monkeypatch, email=TEST_USER_EMAIL)
-    engine.conn.fetchrow.side_effect = [asker]
-
-    response = client.post(
-        ENROLL_PATH,
-        json={"name": "box-1a2b3c4d", "asker": "vic@x.y"},
-    )
-
-    assert response.status_code == 403
-    engine.conn.fetchval.assert_not_called()
-    assert engine.conn.fetchrow.call_count == 1
-
-
-def test_an_asker_named_by_anyone_but_the_assistant_is_refused_unread(
-    route_client: tuple[TestClient, Store, FakeEngine],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    client, _, engine = route_client
-    _assistant(monkeypatch, email="kb@x.y")
-
-    response = client.post(
-        ENROLL_PATH,
-        json={"name": "box-1a2b3c4d", "asker": "ada@x.y"},
-    )
-
-    assert response.status_code == 403
-    _assert_untouched(engine)
-
-
-def test_without_auth_no_asker_is_believed_and_none_is_read(
-    route_client: tuple[TestClient, Store, FakeEngine],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    """Its token would join the key holder's computer among Ada's confirmed hosts."""
     client, _, engine = route_client
     monkeypatch.setitem(
         app.state._state,
         "config",
-        Config(
-            auth_disabled=True,
-            assistant=Assistant(actor="kb", email=TEST_USER_EMAIL),
-        ),
+        Config(assistant=Assistant(actor="kb", email=TEST_USER_EMAIL)),
     )
 
     response = client.post(
@@ -387,7 +304,7 @@ def test_without_auth_no_asker_is_believed_and_none_is_read(
         json={"name": "box-1a2b3c4d", "asker": "ada@x.y"},
     )
 
-    assert response.status_code == 403
+    assert response.status_code == 422, response.text
     _assert_untouched(engine)
 
 

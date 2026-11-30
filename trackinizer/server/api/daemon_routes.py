@@ -22,7 +22,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from treekle import from_plain
 
 from trackinizer.server.api._deps import (
-    auth_is_disabled,
     get_remote_agent_services,
     get_session_relay,
     get_store,
@@ -36,7 +35,6 @@ from trackinizer.server.api.hosts_routes import (
     absent_host,
     refuse_reserved,
 )
-from trackinizer.server.api.session_access import resolve_asker
 from trackinizer.server.auth import (
     AuthIdentity,
     require_role,
@@ -125,14 +123,11 @@ async def enroll_host_route(
     that is new, which becomes theirs with the role ``personal`` and stays unconfirmed
     until they confirm it in the web app, or one that is already theirs. A remote
     agent service the configuration names, by its name and its account, is confirmed
-    as it enrolls: a service account has no web app to confirm it in.
-
-    The configured assistant may name an ``asker``, a writer or admin it answers. The
-    host is then the asker's: personal, confirmed, and theirs to open a terminal on,
-    and the token joins only for them. The assistant owns nothing it enrolls.
+    as it enrolls: a service account has no web app to confirm it in. No caller
+    enrolls a host for another person.
 
     Args:
-      body: The host's name, and the asker when the assistant enrolls for one.
+      body: The host's name.
       request: Request carrying the database engine.
       response: Response, marked ``no-store`` because it carries a secret.
       identity: Writer principal, recorded as who enrolled the host.
@@ -143,14 +138,12 @@ async def enroll_host_route(
     Raises:
       ValidationError: The name is reserved.
       HostOwnedError: An admin names a host another person owns.
-      HTTPException: 403 when a writer names a host that is not theirs, or anyone
-        but the assistant names an asker, or the asker is no active writer.
+      HTTPException: 403 when a writer names a host that is not theirs.
 
     """
     refuse_reserved(body.name)
-    asker = await _enrolled_asker(request, identity, asker=body.asker)
-    who = identity.email if asker is None else asker
-    admin = asker is None and identity.role == "admin"
+    who = identity.email
+    admin = identity.role == "admin"
     service = any(
         (each.name, each.account) == (body.name, who)
         for each in get_remote_agent_services(request)
@@ -161,7 +154,7 @@ async def enroll_host_route(
             name=body.name,
             email=who,
             admin=admin,
-            confirmed=asker is not None or admin or service,
+            confirmed=admin or service,
         )
         minted, expires_at = await issue_enrollment(
             conn,
@@ -489,8 +482,7 @@ async def claim_host(
     one with no role, and confirms it. Anyone else registers a new one as their own
     ``personal`` host, and may enroll only one that is already theirs. It is
     confirmed when ``confirmed`` is true, which defaults to ``admin``: a person who has
-    seen the host's name approve it, the assistant enrolling for its asker, or a
-    remote agent service the configuration names.
+    seen the host's name approve it, or a remote agent service the configuration names.
     The caller opens the transaction, so a refusal keeps nothing.
 
     Args:
@@ -589,31 +581,6 @@ async def issue_enrollment(
         ENROLL_TTL_SEC,
     )
     return minted, from_plain(expires_at, datetime)
-
-
-# The assistant is trusted to say whom it answers, as for a chat's settings, and the
-# server reads that person's role itself. Anyone else naming an asker is refused, not
-# ignored: a host enrolled for the wrong person would be theirs to open a shell on.
-async def _enrolled_asker(
-    request: Request,
-    identity: AuthIdentity,
-    *,
-    asker: str | None,
-) -> str | None:
-    """Return the account the assistant enrolls for, or ``None`` when it names none."""
-    if asker is None:
-        return None
-    if auth_is_disabled(request):
-        raise _no_asker()
-    found = await resolve_asker(request, identity, email=asker)
-    if found is None or found.role not in {"writer", "admin"}:
-        raise _no_asker()
-    return found.email
-
-
-def _no_asker() -> HTTPException:
-    """Return the one 403 of every asker that may not have a host enrolled."""
-    return HTTPException(status_code=403, detail="asker not accepted")
 
 
 async def _token_is_usable(conn: Conn, *, parsed: ParsedSecret, name: str) -> bool:

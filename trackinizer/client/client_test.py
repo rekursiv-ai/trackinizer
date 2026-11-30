@@ -2676,7 +2676,7 @@ class TestSessionMethods:
         assert reads == [42.0]
 
     def test_send_message_sends_the_body_an_older_server_accepts(self) -> None:
-        """A server that predates ``asker`` forbids a field it does not know."""
+        """An older server forbids a field it does not know."""
         bodies: list[object] = []
 
         def handler(request: httpx2.Request) -> httpx2.Response:
@@ -3586,16 +3586,13 @@ class TestTerminalMethods:
             _install_mock_transport(client, handler)
             named = client.terminal_hosts(canvas=canvas)
             bare = client.terminal_hosts()
-            asked = client.terminal_hosts(owner="ada@x.y")
 
         assert [(r.method, r.url.path) for r in seen] == [
             ("GET", TERMINAL_HOSTS_PATH),
-        ] * 3
+        ] * 2
         assert seen[0].url.params["canvas"] == str(canvas)
-        assert "canvas" not in seen[1].url.params
-        assert "owner" not in seen[1].url.params
-        assert seen[2].url.params["owner"] == "ada@x.y"
-        assert asked.hosts[0].tools is False
+        assert dict(seen[1].url.params) == {}
+        assert bare.hosts[0].tools is False
         assert [(m.name, m.terminal_ready, m.clis) for m in named.hosts] == [
             ("gx10", True, ["claude", "codex"]),
         ]
@@ -3612,13 +3609,13 @@ class TestTerminalMethods:
 
         with Client("https://server", api_key=_CREDENTIAL) as client:
             _install_mock_transport(client, handler)
-            first = client.hosts_version(owner="ada@x.y", since=None, wait_sec=25)
+            first = client.hosts_version(since=None, wait_sec=25)
             held = client.hosts_version(since=7, wait_sec=25)
 
         assert [(r.method, r.url.path) for r in seen] == [
             ("GET", TERMINAL_HOSTS_CHANGES_PATH),
         ] * 2
-        assert dict(seen[0].url.params) == {"owner": "ada@x.y", "wait_sec": "25"}
+        assert dict(seen[0].url.params) == {"wait_sec": "25"}
         assert dict(seen[1].url.params) == {"since": "7", "wait_sec": "25"}
         assert (_read_timeout(seen[1]) or 0) > 25
         assert (first, held) == (HostsVersion(version=8), HostsVersion(version=8))

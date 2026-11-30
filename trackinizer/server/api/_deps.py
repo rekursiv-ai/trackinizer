@@ -354,7 +354,7 @@ def get_assistant(request: HTTPConnection) -> Assistant | None:
       result: The configured assistant, if any.
 
     """
-    return _assistant(cast("FastAPI", request.app))
+    return _config(cast("FastAPI", request.app)).assistant
 
 
 def auth_is_disabled(request: HTTPConnection) -> bool:
@@ -578,11 +578,6 @@ class _App(Protocol):
     state: _State
 
 
-def _assistant(app: FastAPI) -> Assistant | None:
-    """Return the app's configured assistant; none without a Config."""
-    return _config(app).assistant
-
-
 # An app the lifespan has not started, as in a route test, has no Config of its own.
 def _config(app: FastAPI) -> Config:
     """Return the app's Config, or the default one when it holds none."""
@@ -620,7 +615,6 @@ async def _connection_alive(connection: ToolConnection, *, app: FastAPI) -> bool
     async with cast("_State", app.state).store.engine.acquire() as conn:
         access = await tool_access(
             conn,
-            assistant=_assistant(app),
             api_key_id=api_key_id,
             asker=connection.asker,
             host=connection.host_id,

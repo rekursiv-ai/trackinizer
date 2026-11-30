@@ -1,15 +1,14 @@
-"""The assistant reaches a session it cannot read only for an asker who may.
+"""The assistant reads a session it cannot read only for an asker who may.
 
 The configured assistant reads ``open`` only, so a ``staff`` session is beyond it. It
-may still be sent a line the assistant relays for a signed-in user, on that user's
-rights and none of its own: the user must be a writer whose account holds the
-session. Each send test goes through the real route, by name, and reads what reached
-the session's agent process. The assistant reads a session's
-transcript for a user into the chat it answers them in, through each route that reads
-one by id, exactly when the user reads both; a ``staff`` session only once the chat
-is ``staff`` too, so no member who lacks staff reads what it read, which only the
-chat's starter makes it; and any other only when everyone who reads the chat reads
-it. The server is one organisation, as alpha is, unless a test says otherwise.
+sends a line for no one, not even the user whose session it is: input is reached with
+that user's own credentials alone. Each send test goes through the real route, by
+name, and reads what reached the session's agent process. The assistant reads a
+session's transcript for a user into the chat it answers them in, through each route
+that reads one by id, exactly when the user reads both; a ``staff`` session only once
+the chat is ``staff`` too, so no member who lacks staff reads what it read, which only
+the chat's starter makes it; and any other only when everyone who reads the chat
+reads it. The server is one organisation, as alpha is, unless a test says otherwise.
 """
 
 from __future__ import annotations
@@ -81,14 +80,13 @@ class _Live:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Served:
-    """The real routes over four live sessions, and who may send to them."""
+    """The real routes over three live sessions, and who may send to them."""
 
     http: httpx2.AsyncClient
     store: Store
     relay: ServingRelay
     others: _Live
     wes_own: _Live
-    vi_own: _Live
     public: _Live
 
     @classmethod
@@ -229,7 +227,7 @@ async def served(
     pglite_route_client: tuple[httpx2.AsyncClient, Store],
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[_Served]:
-    """Serve with the assistant and the staff configured, over four live sessions."""
+    """Serve with the assistant and the staff configured, over three live sessions."""
     client, store = pglite_route_client
     patch_state(monkeypatch, "config", _CONFIG)
     relay = ServingRelay()
@@ -260,12 +258,6 @@ async def served(
             account=_OPEN_WRITER,
             audience="staff",
         ),
-        vi_own=await _live(
-            store,
-            actor="vi-run",
-            account=_OPEN_VIEWER,
-            audience="staff",
-        ),
         public=await _live(
             store,
             actor="pub",
@@ -294,91 +286,20 @@ async def test_it_is_refused_a_staff_session_when_it_names_no_asker(
     assert served.queued(served.others) == 0
 
 
-async def test_it_refuses_an_asker_who_only_holds_the_audience(
+async def test_it_relays_for_no_one_not_even_the_user_whose_session_it_is(
     served: _Served,
 ) -> None:
+    """Wes's run is reached with Wes's own credentials alone: a send naming him is refused."""
     served.act_as(_ASSISTANT)
 
-    refused = await served.send(served.others, asker=_STAFF)
+    named = await served.send(served.wes_own, asker=_OPEN_WRITER)
+    as_itself = await served.send(served.wes_own)
 
-    assert refused.status_code == 403, refused.text
-    assert served.queued(served.others) == 0
-
-
-async def test_an_admin_asker_does_not_control_someone_elses_session(
-    served: _Served,
-) -> None:
-    served.act_as(_ASSISTANT)
-
-    refused = await served.send(served.others, asker=_STAFF_ADMIN)
-
-    assert refused.status_code == 403, refused.text
-    assert served.queued(served.others) == 0
-
-
-async def test_it_relays_for_the_user_whose_session_it_is(
-    served: _Served,
-) -> None:
-    """An open writer steers the staff session attributed to them, and no one else's."""
-    served.act_as(_ASSISTANT)
-
-    own = await served.send(served.wes_own, asker=_OPEN_WRITER)
-    others = await served.send(served.others, asker=_OPEN_WRITER)
-
-    assert own.status_code == 200, own.text
-    assert served.queued(served.wes_own) == 1
-    assert _refusal(others) == {
+    assert named.status_code == 422, named.text
+    assert _refusal(as_itself) == {
         "detail": {"code": "session_audience", "audience": "staff"},
     }
-    assert served.queued(served.others) == 0
-
-
-@pytest.mark.parametrize(
-    ("asker", "session"),
-    [
-        pytest.param("gone@staff.example", "others", id="an account the server lacks"),
-        pytest.param(_DISABLED, "others", id="a disabled account"),
-        pytest.param(_STAFF_VIEWER, "others", id="a viewer who holds the audience"),
-        pytest.param(_OPEN_VIEWER, "vi_own", id="a viewer whose session it is"),
-    ],
-)
-async def test_it_is_refused_for_an_asker_who_may_not_write_there(
-    served: _Served,
-    asker: str,
-    session: str,
-) -> None:
-    served.act_as(_ASSISTANT)
-    target = {"others": served.others, "vi_own": served.vi_own}[session]
-
-    refused = await served.send(target, asker=asker)
-
-    assert _refusal(refused) == {
-        "detail": {"code": "session_audience", "audience": "staff"},
-    }
-    assert served.queued(target) == 0
-
-
-async def test_it_finds_the_asker_whatever_the_case_it_writes_the_account_in(
-    served: _Served,
-) -> None:
-    served.act_as(_ASSISTANT)
-
-    sent = await served.send(served.wes_own, asker=_OPEN_WRITER.upper())
-
-    assert sent.status_code == 200, sent.text
-
-
-async def test_naming_an_asker_gives_another_sender_nothing(
-    served: _Served,
-) -> None:
-    served.act_as(_OPEN_WRITER)
-
-    refused = await served.send(served.others, asker=_STAFF)
-
-    assert _refusal(refused) == {
-        "detail": {"code": "session_audience", "audience": "staff"},
-    }
-    assert served.queued(served.others) == 0
+    assert served.queued(served.wes_own) == 0
 
 
 async def test_reading_an_open_session_grants_the_assistant_no_input_rights(
@@ -390,17 +311,6 @@ async def test_reading_an_open_session_grants_the_assistant_no_input_rights(
 
     assert refused.status_code == 403, refused.text
     assert served.queued(served.public) == 0
-
-
-async def test_a_blank_asker_is_not_a_request(
-    served: _Served,
-) -> None:
-    served.act_as(_ASSISTANT)
-
-    refused = await served.send(served.others, asker="  ")
-
-    assert refused.status_code == 422, refused.text
-    assert served.queued(served.others) == 0
 
 
 @pytest.mark.parametrize("asker", [_STAFF, _STAFF_VIEWER])
