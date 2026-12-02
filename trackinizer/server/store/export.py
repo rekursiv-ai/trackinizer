@@ -96,6 +96,10 @@ table has one, so rows written since the last export land at the end of the
 next one instead of reshuffling it."""
 
 _SKIPPED_COLUMNS: Final[Mapping[str, frozenset[str]]] = {
+    # When a session last took a turn, which its triggers derive from its records. A
+    # session's row is exported to readers its transcript is withheld from, and the
+    # time would tell them when it was last spoken in.
+    "inquiries": frozenset({"last_turn_at"}),
     # A ``tsvector`` the database derives from ``text``; the text is exported.
     "session_records": frozenset({"search"}),
 }

@@ -114,11 +114,16 @@ async def test_store_preserves_selected_rows_external_references() -> None:
 
 @pytest.mark.asyncio
 async def test_the_catalog_drops_derived_columns_and_decodes_json_ones() -> None:
-    """``search`` is skipped wherever it falls; a ``json`` column arrives decoded."""
+    """Derived columns are neither read nor exported; a ``json`` column arrives decoded."""
     store, engine = make_store()
     catalog = [
         {"table_name": "inquiries", "column_name": "id", "data_type": "uuid"},
         {"table_name": "inquiries", "column_name": "meta", "data_type": "json"},
+        {
+            "table_name": "inquiries",
+            "column_name": "last_turn_at",
+            "data_type": "timestamp with time zone",
+        },
         {
             "table_name": "session_records",
             "column_name": "session_id",
@@ -129,7 +134,7 @@ async def test_the_catalog_drops_derived_columns_and_decodes_json_ones() -> None
         {"table_name": "session_records", "column_name": "idx", "data_type": "int"},
     ]
     rows = {
-        "inquiries": [{"id": "i", "meta": '{"k":1}'}],
+        "inquiries": [{"id": "i", "meta": '{"k":1}', "last_turn_at": "t"}],
         "session_records": [{"session_id": "i", "text": "t", "idx": 0}],
     }
     engine.conn.fetch.side_effect = [
@@ -147,6 +152,11 @@ async def test_the_catalog_drops_derived_columns_and_decodes_json_ones() -> None
     tables = dict(graph.tables)
     assert tables["inquiries"] == ({"id": "i", "meta": {"k": 1}},)
     assert tables["session_records"] == ({"session_id": "i", "text": "t", "idx": 0},)
+    assert not [
+        sql
+        for sql in executed_sql(engine.conn)
+        if '"last_turn_at"' in sql or '"search"' in sql
+    ]
 
 
 @pytest.mark.asyncio
