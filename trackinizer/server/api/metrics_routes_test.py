@@ -354,10 +354,7 @@ async def test_rank_takes_ids_or_filters_and_refuses_filters_sql_cannot_run(
         {"query": {}},
         {"experiment_ids": [str(eid)], "filters": label, "query": {}},
         {"filters": [{"field": "bogus", "op": "is", "value": "x"}], "query": {}},
-        {
-            "filters": [{"field": "judgement", "op": "is", "value": "x"}],
-            "query": {},
-        },
+        {"filters": [{"field": "judgement", "op": "is", "value": "x"}], "query": {}},
         {"filters": [{"field": "title", "op": "re", "value": "["}], "query": {}},
         {"experiment_ids": [str(eid)], "query": {"offset": -1}},
     )
@@ -426,10 +423,7 @@ async def test_rank_filter_with_no_sql_form_is_a_bad_request(
     await _experiment(store, [MetricPoint(key="score", step=0, value=1.0)])
     ranked = await client.post(
         METRIC_RANK_PATH,
-        json={
-            "filters": [{"field": "config", "op": "is", "value": "x"}],
-            "query": {},
-        },
+        json={"filters": [{"field": "config", "op": "is", "value": "x"}], "query": {}},
     )
     assert ranked.status_code == 400, ranked.text
     assert "has no SQL form" in ranked.text

@@ -693,11 +693,7 @@ async def test_the_conversation_feed_keeps_what_the_facets_count(
     assert len(await integ_store.read_feed(scope=talker)) == len(turns)
     # Asked for by one name, the kind is read under each its rows are stored by.
     of_kind = await integ_store.read_feed(
-        scope=FeedScope(
-            reader=_ANYONE,
-            actors=("talker",),
-            kinds=("AgentMessage",),
-        ),
+        scope=FeedScope(reader=_ANYONE, actors=("talker",), kinds=("AgentMessage",)),
     )
     assert [event.seq for event in of_kind] == [3, 4, 8, 9, 12, 13]
     assert {event.kind for event in of_kind} == {"AgentMessage"}
@@ -845,10 +841,7 @@ async def test_a_histogram_without_since_starts_at_the_first_record(
     await _records(
         integ_store,
         session,
-        [
-            ("ToolCall", _T0 + 5.5 * hour, "{}"),
-            ("ToolCall", _T0 + 6.2 * hour, "{}"),
-        ],
+        [("ToolCall", _T0 + 5.5 * hour, "{}"), ("ToolCall", _T0 + 6.2 * hour, "{}")],
     )
 
     histogram = await integ_store.read_feed_histogram(
@@ -1164,12 +1157,7 @@ async def test_facets_order_sessions_newest_first_and_kinds_by_count() -> None:
     ]
     engine.conn.fetch.side_effect = [
         [
-            {
-                "session_id": session_id,
-                "records": 1,
-                "conversation": 0,
-                "last": last,
-            }
+            {"session_id": session_id, "records": 1, "conversation": 0, "last": last}
             for session_id, last in sessions
         ]
         + [

@@ -77,11 +77,7 @@ __all__ = [
 
 # The provider a part's format names, as a person would name it in the conversation:
 # the assistant's own parts are the bot's; a host's sagent run is ``sagent``.
-_PROVIDER_OF_FORMAT: Final = {
-    "assistant": "bot",
-    "claude": "claude",
-    "codex": "codex",
-}
+_PROVIDER_OF_FORMAT: Final = {"assistant": "bot", "claude": "claude", "codex": "codex"}
 
 # The kind of a switch marker, which is a SystemMessage in the neutral conversation.
 _SWITCH: Final = "trax_provider_switch"
@@ -263,10 +259,7 @@ def read_segments(client: PartReader, session_id: UUID) -> list[Segment]:
         records, _ = read_part(client, session_id, part.part, plaintext_only=True)
         segments.append(
             Segment(
-                part=part.part,
-                name=part.name,
-                format=part.format,
-                records=records,
+                part=part.part, name=part.name, format=part.format, records=records
             ),
         )
     return segments
@@ -658,8 +651,7 @@ def _projected(
         if record.call_id in typed_calls or (own and record.call_id in names):
             return [
                 replace(
-                    record,
-                    extra=immutable({"is_error": failed} if failed else {}),
+                    record, extra=immutable({"is_error": failed} if failed else {})
                 ),
             ]
         name = names.get(record.call_id, "a tool")
@@ -711,10 +703,7 @@ def _folded(records: Sequence[SessionRecord]) -> list[SessionRecord]:
         previous = out[-1] if out else None
         if (isinstance(record, UserMessage) and isinstance(previous, UserMessage)) or (
             isinstance(record, AssistantMessage)
-            and isinstance(
-                previous,
-                AssistantMessage,
-            )
+            and isinstance(previous, AssistantMessage)
         ):
             out[-1] = replace(
                 previous,

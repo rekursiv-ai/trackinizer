@@ -157,10 +157,7 @@ class _PartialEdgeStore(_StubEdgeStore):
         super().__init__()
         self.calls = 0
 
-    async def session_authz(
-        self,
-        target_id: uuid.UUID,
-    ) -> tuple[str, uuid.UUID | None]:
+    async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
         return await _non_session_authz(target_id)
 
@@ -194,10 +191,7 @@ class _ConflictEdgeStore(_StubEdgeStore):
     author-written message must reach the batch caller verbatim.
     """
 
-    async def session_authz(
-        self,
-        target_id: uuid.UUID,
-    ) -> tuple[str, uuid.UUID | None]:
+    async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
         return await _non_session_authz(target_id)
 
@@ -226,10 +220,7 @@ class _LeakyEdgeStore(_StubEdgeStore):
     reach the wire.
     """
 
-    async def session_authz(
-        self,
-        target_id: uuid.UUID,
-    ) -> tuple[str, uuid.UUID | None]:
+    async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
         return await _non_session_authz(target_id)
 
@@ -281,10 +272,7 @@ class TestCreate:
     ) -> None:
         client, _store, engine = route_client
         engine.conn.fetchval.side_effect = [None, "Issue", "Issue", False, new_uuid()]
-        r = client.post(
-            f"/api/edges/{new_uuid()}/narrows/{new_uuid()}",
-            json={},
-        )
+        r = client.post(f"/api/edges/{new_uuid()}/narrows/{new_uuid()}", json={})
         body = json_loads(r.content, dict[str, object])
         assert r.status_code == 200
         assert "change_id" in body
@@ -330,10 +318,7 @@ class TestBatch:
             },
         )
         assert r.status_code == 200
-        assert r.json() == {
-            "ok": True,
-            "items": [{"ok": True}, {"ok": True}],
-        }
+        assert r.json() == {"ok": True, "items": [{"ok": True}, {"ok": True}]}
 
     def test_create_edge_batch_reports_partial_success(
         self,
@@ -444,10 +429,7 @@ class TestBatch:
 
 
 class TestRead:
-    def test_get_edge(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
+    def test_get_edge(self, route_client: tuple[TestClient, Store, FakeEngine]) -> None:
         client, _store, engine = route_client
         from_id, to_id = new_uuid(), new_uuid()
         set_field_row(

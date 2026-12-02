@@ -33,11 +33,7 @@ from trackinizer.server.api.conftest import (
 )
 from trackinizer.server.api.device_limits import CodeRequests, WrongEntries
 from trackinizer.server.config import Config
-from trackinizer.wire.wire_daemon import (
-    ENROLLMENT_PREFIX,
-    JOIN_PATH,
-    JoinResponse,
-)
+from trackinizer.wire.wire_daemon import ENROLLMENT_PREFIX, JOIN_PATH, JoinResponse
 from trackinizer.wire.wire_device import (
     DEVICE_APPROVE_PATH,
     DEVICE_CODE_PATH,
@@ -63,10 +59,7 @@ if TYPE_CHECKING:
     from trackinizer.server.store.core import Store
 
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 
 _HERE: Final = {"Origin": "http://testserver"}
@@ -85,9 +78,7 @@ class _Clock:
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
-async def _accounts(
-    pglite_route_client: tuple[httpx2.AsyncClient, Store],
-) -> None:
+async def _accounts(pglite_route_client: tuple[httpx2.AsyncClient, Store]) -> None:
     """Seed the account the fixture's identity stands for, and a second person."""
     _, store = pglite_route_client
     async with store.engine.acquire() as conn:
@@ -165,11 +156,7 @@ async def _decide(
     path: str = DEVICE_APPROVE_PATH,
     headers: dict[str, str] = _HERE,
 ) -> httpx2.Response:
-    return await client.post(
-        path,
-        json={"user_code": code.user_code},
-        headers=headers,
-    )
+    return await client.post(path, json={"user_code": code.user_code}, headers=headers)
 
 
 async def _approved_key(
@@ -528,11 +515,7 @@ async def test_a_server_with_authentication_off_hands_out_no_codes(
             "",
             "https://trackinizer.example/hub/auth/device",
         ),
-        (
-            "https://trackinizer.example",
-            "",
-            "https://trackinizer.example/auth/device",
-        ),
+        ("https://trackinizer.example", "", "https://trackinizer.example/auth/device"),
         (
             "https://trackinizer.example/hub/",
             "",
@@ -725,9 +708,7 @@ async def test_a_service_account_decides_nothing(
     client, store = pglite_route_client
     await _approver(store)
     code = await _code(client)
-    install_identity(
-        make_test_identity(email="bot@service.invalid", api_key_id=None),
-    )
+    install_identity(make_test_identity(email="bot@service.invalid", api_key_id=None))
 
     assert (await _decide(client, code)).status_code == 403
 
@@ -914,11 +895,7 @@ async def test_a_host_another_person_owns_is_refused_and_the_code_stays_open(
         )
         status = await conn.fetchval("SELECT status FROM device_logins")
     assert host is not None
-    assert (host["owner"], host["confirmed_at"], status) == (
-        "mal@x.y",
-        None,
-        "pending",
-    )
+    assert (host["owner"], host["confirmed_at"], status) == ("mal@x.y", None, "pending")
 
 
 async def test_a_viewer_cannot_approve_a_login_that_names_a_host(

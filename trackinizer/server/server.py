@@ -190,15 +190,8 @@ def _parse_args(
         default=os.environ.get("TRACKINIZER_DSN", ""),
         help="Postgres DSN (when --engine pg).",
     )
-    parser.add_argument(
-        "--host",
-        default="127.0.0.1",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=8765,
-    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
     # Server idle must exceed the upstream proxy's idle timeout so the
     # proxy owns eviction; otherwise it holds dead sockets and surfaces
     # non-idempotent POSTs as 502. 240s = 2x caddy's 2m default.
@@ -212,11 +205,7 @@ def _parse_args(
             "(caddy default 120s) so the proxy controls eviction (default: 240)."
         ),
     )
-    parser.add_argument(
-        "--web",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-    )
+    parser.add_argument("--web", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument(
         "--static-dir",
         type=Path,

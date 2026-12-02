@@ -33,21 +33,13 @@ from trackinizer.server.values import vetted_sql
 from trackinizer.types.errors import ConflictError, NotFoundError
 from trackinizer.wire.column_shapes import sql_template
 from trackinizer.wire.filters import VALUELESS_FILTER_OPS, canonical_filter_field
-from trackinizer.wire.routes import (
-    DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
-)
+from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from trackinizer.wire.row_filter import reject_inadmissible
 from trackinizer.wire.wire_metrics import MetricPoint
-from trackinizer.wire.wire_metrics_query import (
-    MetricMaskClause,
-    coerce_metric_operand,
-)
+from trackinizer.wire.wire_metrics_query import MetricMaskClause, coerce_metric_operand
 
 
-__all__ = [
-    "_MetricsMixin",
-]
+__all__ = ["_MetricsMixin"]
 
 
 # The six ``FilterOp`` comparators a metric axis supports, mapped to their SQL
@@ -72,11 +64,7 @@ comparators; ``metrics_test`` fails on an op in one but not the other."""
 # text, ``step`` as bigint (the storage column), ``value`` as float8. Casting
 # the parameter (not the column) keeps the predicate index-eligible on the
 # ``(experiment_id, key, step)`` PK.
-_AXIS_CAST: Final[dict[str, str]] = {
-    "key": "text",
-    "step": "bigint",
-    "value": "float8",
-}
+_AXIS_CAST: Final[dict[str, str]] = {"key": "text", "step": "bigint", "value": "float8"}
 
 
 class _MetricsMixin(_StoreShared):

@@ -152,10 +152,7 @@ async def test_a_host_the_caller_does_not_own_or_that_is_offline_is_not_found(
 
 
 async def test_facts_list_the_clis_and_none_without_a_list() -> None:
-    assert terminal_routes._host_clis({"clis": ["claude", "git"]}) == [
-        "claude",
-        "git",
-    ]
+    assert terminal_routes._host_clis({"clis": ["claude", "git"]}) == ["claude", "git"]
     assert terminal_routes._host_clis({"os": "linux", "cpus": 20}) == []
 
 
@@ -326,11 +323,7 @@ async def test_open_route_queues_once_and_mints_fresh_replay_tickets(
     relay = TerminalRelay(alive=_alive, ice_servers=("stun:trax.test:3478",))
     patch_state(monkeypatch, "terminals", relay)
     await relay.wait(_HOST, instance=_INSTANCE, wait_sec=0)
-    monkeypatch.setattr(
-        terminal_routes,
-        "_owned_host",
-        AsyncMock(return_value=_HOST),
-    )
+    monkeypatch.setattr(terminal_routes, "_owned_host", AsyncMock(return_value=_HOST))
     body = OpenTerminal(host="gx10", rows=2, cols=3, surface="chat")
     human = replace(_IDENTITY, api_key_id=None)
     first = await terminal_routes.open_terminal_route(body, request, human)
@@ -366,11 +359,7 @@ async def test_open_route_reports_readiness_and_rate_refusals(
     if failure == "limit":
         for _ in range(wire_terminals.MAX_OPENS_PER_MIN_PER_USER):
             relay.open(_opening())
-    monkeypatch.setattr(
-        terminal_routes,
-        "_owned_host",
-        AsyncMock(return_value=_HOST),
-    )
+    monkeypatch.setattr(terminal_routes, "_owned_host", AsyncMock(return_value=_HOST))
     body = OpenTerminal(host="gx10", rows=2, cols=3)
     with pytest.raises(HTTPException) as refused:
         await terminal_routes.open_terminal_route(
@@ -381,10 +370,7 @@ async def test_open_route_reports_readiness_and_rate_refusals(
     assert refused.value.status_code == (429 if failure == "limit" else 409)
     assert (
         from_plain(refused.value.detail, dict[str, str])["code"]
-        == {
-            "offline": "terminal_not_enabled",
-            "limit": "terminal_limit",
-        }[failure]
+        == {"offline": "terminal_not_enabled", "limit": "terminal_limit"}[failure]
     )
 
 
@@ -458,11 +444,7 @@ async def test_confirm_updates_only_the_browser_owners_host(
     human = replace(_IDENTITY, api_key_id=None)
     if exists:
         assert (
-            await terminal_routes.confirm_terminal_host_route(
-                "gx10",
-                request,
-                human,
-            )
+            await terminal_routes.confirm_terminal_host_route("gx10", request, human)
             is None
         )
     else:
@@ -607,10 +589,7 @@ class _WebPeer:
             {
                 "type": "websocket",
                 "app": app,
-                "headers": [
-                    (b"host", b"trax.test"),
-                    (b"origin", b"https://trax.test"),
-                ],
+                "headers": [(b"host", b"trax.test"), (b"origin", b"https://trax.test")],
             },
             self.receive,
             self.send,

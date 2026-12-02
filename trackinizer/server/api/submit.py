@@ -14,16 +14,9 @@ from pydantic import ValidationError
 
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.locks import referenced_ids, require_writable
-from trackinizer.server.api.session_access import (
-    granted_audience,
-    require_attributable,
-)
+from trackinizer.server.api.session_access import granted_audience, require_attributable
 from trackinizer.server.api.session_identity import request_principal
-from trackinizer.server.auth import (
-    AuthIdentity,
-    assert_account_active,
-    require_role,
-)
+from trackinizer.server.auth import AuthIdentity, assert_account_active, require_role
 from trackinizer.wire.bodies import (
     SubmitAccessGroup,
     SubmitAgentSession,
@@ -198,10 +191,7 @@ async def submit_route(
 def _require_admin_to_set_modified(identity: AuthIdentity, *bodies: SubmitBase) -> None:
     """Refuse ``modified`` from any caller but an admin, with 403."""
     if identity.role != "admin" and any(body.modified is not None for body in bodies):
-        raise HTTPException(
-            status_code=403,
-            detail="Only an admin may set modified.",
-        )
+        raise HTTPException(status_code=403, detail="Only an admin may set modified.")
 
 
 # The default is the authenticated ``identity.email`` -- never the spoofable ``actor``

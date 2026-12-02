@@ -684,23 +684,11 @@ class TestSubmitDispatch:
             (SubmitIssue(title="i", account="a@example.com"), "submit_issue"),
             (SubmitArtifact(title="a", account="a@example.com"), "submit_artifact"),
             (SubmitPaper(title="p", account="a@example.com"), "submit_paper"),
-            (
-                SubmitExperiment(title="e", account="a@example.com"),
-                "submit_experiment",
-            ),
+            (SubmitExperiment(title="e", account="a@example.com"), "submit_experiment"),
             (SubmitBelief(title="b", account="a@example.com"), "submit_belief"),
-            (
-                SubmitCodeChange(title="c", account="a@example.com"),
-                "submit_codechange",
-            ),
-            (
-                SubmitWebResult(title="w", account="a@example.com"),
-                "submit_webresult",
-            ),
-            (
-                SubmitWebSearch(title="s", account="a@example.com"),
-                "submit_websearch",
-            ),
+            (SubmitCodeChange(title="c", account="a@example.com"), "submit_codechange"),
+            (SubmitWebResult(title="w", account="a@example.com"), "submit_webresult"),
+            (SubmitWebSearch(title="s", account="a@example.com"), "submit_websearch"),
             (
                 SubmitAccessGroup(title="g", account="a@example.com"),
                 "submit_accessgroup",
@@ -741,11 +729,7 @@ class TestSubmitDispatch:
     async def test_rejects_the_abstract_base(self) -> None:
         store, _engine = make_store()
         with pytest.raises(TypeError, match="SubmitBase"):
-            await store.submit(
-                SubmitBase(title="base"),
-                api_key_id=None,
-                actor="me",
-            )
+            await store.submit(SubmitBase(title="base"), api_key_id=None, actor="me")
 
     @pytest.mark.asyncio
     async def test_a_session_is_opened_into_the_audience_it_is_given(
@@ -1014,12 +998,7 @@ _SUBMIT_CALLS = [
     ),
     pytest.param(
         "submit_belief",
-        SubmitBelief(
-            title="b",
-            account="a@e.com",
-            judgement="proven",
-            confidence=0.5,
-        ),
+        SubmitBelief(title="b", account="a@e.com", judgement="proven", confidence=0.5),
         "Belief",
         {"belief_judgement": "proven", "belief_confidence": 0.5},
         {},
@@ -1043,12 +1022,7 @@ _SUBMIT_CALLS = [
     ),
     pytest.param(
         "submit_websearch",
-        SubmitWebSearch(
-            title="s",
-            account="a@e.com",
-            query="q",
-            provider="exa",
-        ),
+        SubmitWebSearch(title="s", account="a@e.com", query="q", provider="exa"),
         "WebSearch",
         {"websearch_query": "q", "websearch_provider": "exa"},
         {},
@@ -1586,9 +1560,7 @@ class TestSubmitReplayAndDefaults:
 
         await store.submit_issue(
             SubmitIssue(
-                title="i",
-                issue_kind=["bug", "task", "bug"],
-                account="a@e.com",
+                title="i", issue_kind=["bug", "task", "bug"], account="a@e.com"
             ),
         )
 
@@ -1648,12 +1620,7 @@ class TestSubmitBatch:
         await store.submit_batch(
             [SubmitIssue(title="a"), SubmitIssue(title="b")],
             edges=[
-                BatchEdge(
-                    from_index=0,
-                    to_index=1,
-                    edge_kind="proves",
-                    valence=0.4,
-                ),
+                BatchEdge(from_index=0, to_index=1, edge_kind="proves", valence=0.4),
             ],
             api_key_id=key,
             actor="alice",
@@ -1733,9 +1700,7 @@ class TestSubmitBatch:
         assert "COMMIT" not in verbs
 
     @pytest.mark.asyncio
-    async def test_probes_reuse_held_connection_without_reentrant_acquire(
-        self,
-    ) -> None:
+    async def test_probes_reuse_held_connection_without_reentrant_acquire(self) -> None:
         """Per-item idempotency probes run on the held conn, never re-acquire.
 
         ``FakeEngine.acquire`` rejects a reentrant acquire (modeling the

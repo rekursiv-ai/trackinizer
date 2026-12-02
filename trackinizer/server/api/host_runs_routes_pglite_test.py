@@ -153,9 +153,7 @@ class _Relay(SessionRelay):
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
-async def _owner_account(
-    pglite_route_client: tuple[httpx2.AsyncClient, Store],
-) -> None:
+async def _owner_account(pglite_route_client: tuple[httpx2.AsyncClient, Store]) -> None:
     """Seed the admin the fixture acts as, who owns the hosts it enrolls, and eve."""
     _, store = pglite_route_client
     async with store.engine.acquire() as conn:

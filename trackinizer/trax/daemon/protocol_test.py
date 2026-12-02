@@ -456,11 +456,7 @@ class TestSourceVersionCoverage:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         with monkeypatch.context() as patch:
-            patch.setattr(
-                os,
-                "stat",
-                partial(_grown_stat, os.stat, grown=outside_path),
-            )
+            patch.setattr(os, "stat", partial(_grown_stat, os.stat, grown=outside_path))
             assert daemon_source_version() != daemon_source_version_baseline
 
     def test_covers_modules_outside_the_root(self, tmp_path: Path) -> None:
@@ -676,10 +672,7 @@ class TestImportPurity:
 
     @pytest.mark.parametrize(
         "module",
-        [
-            "trackinizer.trax.daemon.protocol",
-            "trackinizer.trax.daemon.client",
-        ],
+        ["trackinizer.trax.daemon.protocol", "trackinizer.trax.daemon.client"],
     )
     def test_import_pulls_in_nothing_expensive(self, module: str) -> None:
         # ``dataclasses`` is here for cost, not layering: it pulls ``inspect``

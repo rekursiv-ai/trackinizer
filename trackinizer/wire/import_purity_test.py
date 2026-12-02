@@ -30,19 +30,9 @@ _BASE = "trackinizer"
 # base, so these are the package names (``server`` covers every
 # server-only module -- store, api, web, notify, auth, primitives, ...;
 # ``trax`` covers the CLI). Second-level module names would be inert.
-_FORBIDDEN_INTERNAL: frozenset[str] = frozenset(
-    {
-        "server",
-        "trax",
-    },
-)
+_FORBIDDEN_INTERNAL: frozenset[str] = frozenset({"server", "trax"})
 _FORBIDDEN_THIRD_PARTY: frozenset[str] = frozenset(
-    {
-        "fastapi",
-        "asyncpg",
-        "uvicorn",
-        "starlette",
-    },
+    {"fastapi", "asyncpg", "uvicorn", "starlette"},
 )
 
 # ``client`` legitimately uses httpx2; ``wire`` and ``types`` do not, but

@@ -47,10 +47,7 @@ class TestAuthLogout:
 
     def test_allows_same_origin_logout(self, client: TestClient) -> None:
         # A same-origin Origin header is the web app's sign-out and must succeed.
-        response = client.post(
-            "/auth/logout",
-            headers={"Origin": "https://testserver"},
-        )
+        response = client.post("/auth/logout", headers={"Origin": "https://testserver"})
         assert response.status_code == 302
         assert response.headers["location"] == "/"
 
@@ -61,10 +58,7 @@ class TestAuthLogout:
         # Behind a TLS-terminating proxy the app sees scheme=http while the
         # browser's Origin is https. The check compares HOST only, so an http
         # Origin on the same host as this https client is allowed too.
-        response = client.post(
-            "/auth/logout",
-            headers={"Origin": "http://testserver"},
-        )
+        response = client.post("/auth/logout", headers={"Origin": "http://testserver"})
         assert response.status_code == 302, "same host, other scheme -> allow"
 
     def test_allows_logout_without_origin_header(self, client: TestClient) -> None:

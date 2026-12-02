@@ -65,11 +65,7 @@ from trackinizer.server.audience import (
 )
 from trackinizer.server.notify import tx
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
-from trackinizer.server.store.read import (
-    _lower_filter,
-    _ReadMixin,
-    unprotected_history,
-)
+from trackinizer.server.store.read import _lower_filter, _ReadMixin, unprotected_history
 from trackinizer.server.values import vetted_sql
 from trackinizer.wire.filters import Filter
 from trackinizer.wire.row_filter import reject_inadmissible
@@ -83,10 +79,7 @@ if TYPE_CHECKING:
     from trackinizer.server.access_policy import Principal
 
 
-__all__ = [
-    "GraphExport",
-    "_ExportMixin",
-]
+__all__ = ["GraphExport", "_ExportMixin"]
 
 
 _ORDER_BY: Final[Mapping[str, str]] = {
@@ -426,11 +419,7 @@ async def _read_table(
     # gains is gated without an edit here.
     if any(name == "session_id" for name, _ in columns):
         conditions.append(
-            hidden_exists_sql(
-                f"{table}.session_id",
-                params=params,
-                reader=reader,
-            ),
+            hidden_exists_sql(f"{table}.session_id", params=params, reader=reader),
         )
     where = vetted_sql(" WHERE ", " AND ".join(conditions)) if conditions else ""
     records = await conn.fetch(

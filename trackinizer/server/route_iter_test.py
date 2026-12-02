@@ -89,9 +89,7 @@ def test_api_routes_are_the_http_leaves_with_what_their_includes_add() -> None:
     assert leaves["/api/guarded"].route.endpoint is _ok
     assert [
         each.dependency for each in leaves["/api/guarded"].include_dependencies
-    ] == [
-        _ok,
-    ]
+    ] == [_ok]
     assert leaves["/health"].include_dependencies == ()
 
 

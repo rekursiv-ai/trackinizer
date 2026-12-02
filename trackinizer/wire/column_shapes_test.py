@@ -186,10 +186,7 @@ class TestEveryShapeMatchesTheDeclaredType:
         assert self.declared()["belief_confidence"] == "DOUBLE"
 
     def test_an_unknown_array_type_has_no_shape(self) -> None:
-        flat = FlatColumn(
-            spec=ColumnSpec(sql_type="INTEGER[]"),
-            value_type=list[int],
-        )
+        flat = FlatColumn(spec=ColumnSpec(sql_type="INTEGER[]"), value_type=list[int])
 
         assert _classify(flat) is None
 

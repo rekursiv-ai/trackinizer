@@ -38,11 +38,7 @@ from trackinizer.server.store.change_id_slot import (
     set_client_change_id,
 )
 from trackinizer.server.store.edit import _EditMixin
-from trackinizer.server.store.session_feed import (
-    CONVERSATION,
-    WHOLE_FEED,
-    FeedScope,
-)
+from trackinizer.server.store.session_feed import CONVERSATION, WHOLE_FEED, FeedScope
 from trackinizer.server.store.session_ir import _decoded_payload
 from trackinizer.server.store.submit import _SubmitMixin
 from trackinizer.server.values import vetted_sql
@@ -56,13 +52,7 @@ from trackinizer.wire.audience import OPEN, PRIVATE
 from trackinizer.wire.wire_sessions import FeedEvent
 
 
-__all__ = [
-    "SPAWN_EDGE_SQL",
-    "PastRun",
-    "RunPlace",
-    "_SessionMixin",
-    "spawned_below",
-]
+__all__ = ["SPAWN_EDGE_SQL", "PastRun", "RunPlace", "_SessionMixin", "spawned_below"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -444,11 +434,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
         principal: Principal | None = None,
     ) -> tuple[UUID, str, int] | None:
         """Re-attach (and re-open if ended) the session by CLI session id or by id."""
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             if hide:
                 await self.access_policy.prepare_audience_change(conn)
             if attach is None:
@@ -590,13 +576,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
                 where.cli,
             )
 
-    async def past_runs(
-        self,
-        *,
-        host: str,
-        account: str,
-        limit: int,
-    ) -> list[PastRun]:
+    async def past_runs(self, *, host: str, account: str, limit: int) -> list[PastRun]:
         """Return the runs of ``account``'s sessions that last said they ran on ``host``.
 
         Args:
@@ -725,17 +705,10 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           ended: The end time stamped, or ``None`` if the session was not closed.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # The session row first, then its liveness: the order ``end_session``
             # takes them in, so a concurrent clean end cannot deadlock with this.
-            row = await conn.fetchrow(
-                _LOCK_SESSION_SQL,
-                session_id,
-            )
+            row = await conn.fetchrow(_LOCK_SESSION_SQL, session_id)
             last_seen = await conn.fetchval(
                 "SELECT last_seen FROM session_liveness WHERE session_id = $1 "
                 "AND NOT reaped AND last_seen <= $2 FOR UPDATE",
@@ -781,15 +754,8 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
             for one its own run ended, or a live one.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
-            row = await conn.fetchrow(
-                _LOCK_SESSION_SQL,
-                session_id,
-            )
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
+            row = await conn.fetchrow(_LOCK_SESSION_SQL, session_id)
             reaped = await conn.fetchval(
                 "SELECT reaped FROM session_liveness WHERE session_id = $1 FOR UPDATE",
                 session_id,
@@ -908,11 +874,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           sessions: (session_id, rooms) tuples for matching live sessions, oldest first.
 
         """
-        clauses = [
-            "kind = 'AgentSession'",
-            "agentsession_ended IS NULL",
-            "owner = $1",
-        ]
+        clauses = ["kind = 'AgentSession'", "agentsession_ended IS NULL", "owner = $1"]
         params: list[object] = [actor]
         if room is not None:
             params.append(room)
@@ -1018,11 +980,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
 
         """
         moved: list[UUID] = []
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             await self.access_policy.prepare_audience_change(conn)
             rows = await conn.fetch(
                 "SELECT id, account, agentsession_audience AS audience, "
@@ -1253,15 +1211,8 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           ConflictError: Row is not an AgentSession, or already ended by a different key.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
-            row = await conn.fetchrow(
-                _LOCK_SESSION_SQL,
-                session_id,
-            )
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
+            row = await conn.fetchrow(_LOCK_SESSION_SQL, session_id)
             if row is None:
                 raise NotFoundError(f"inquiry {session_id} not found")
             if row["kind"] != "AgentSession":
@@ -1411,10 +1362,7 @@ def _feed_event(row: asyncpg.Record) -> FeedEvent:
         model=_optional_str(row["model"]),
         # The console reads only the current ``ToolMessage`` shape, so a legacy
         # tool-call payload is converted here, as the records route converts it.
-        message=served_payload(
-            kind,
-            _decoded_payload(from_plain(row["payload"], str)),
-        ),
+        message=served_payload(kind, _decoded_payload(from_plain(row["payload"], str))),
         text=from_plain(row["text"], str),
     )
 

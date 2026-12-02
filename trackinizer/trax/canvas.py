@@ -230,10 +230,7 @@ class Canvas(Command):
         )
         parser.add_argument("subject", nargs="*")
         parser.add_argument("--record")
-        parser.add_argument(
-            "--placement",
-            choices=("main", "left", "side", "floating"),
-        )
+        parser.add_argument("--placement", choices=("main", "left", "side", "floating"))
         parser.add_argument("--param", action="append", default=[], metavar="KEY=VALUE")
         parser.add_argument("--page")
         return parser
@@ -310,10 +307,7 @@ class Canvas(Command):
         if operation["kind"] == "navigate":
             updated = client.navigate(canvas_id, route=str(operation["route"]))
         else:
-            updated = client.apply_canvas_operation(
-                canvas_id,
-                operation=operation,
-            )
+            updated = client.apply_canvas_operation(canvas_id, operation=operation)
         _print_canvas(updated)
 
 

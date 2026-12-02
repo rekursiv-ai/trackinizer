@@ -216,9 +216,7 @@ async def test_sql_and_python_select_the_same_rows(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_a_uuid_array_column_filters_against_a_real_engine(
-    store: Store,
-) -> None:
+async def test_a_uuid_array_column_filters_against_a_real_engine(store: Store) -> None:
     """``experiment_codechanges`` is ``UUID[]``, not ``TEXT[]``.
 
     The array templates were written for the five ``TEXT[]`` columns and only
@@ -449,10 +447,7 @@ async def test_text_array_membership_can_use_the_gin_index(store: Store) -> None
         await conn.execute("INSERT INTO filter_probe VALUES (ARRAY['needle']::text[])")
         await conn.execute("SET LOCAL enable_seqscan = off")
         rows = await conn.fetch(
-            vetted_sql(
-                "EXPLAIN (COSTS OFF) SELECT * FROM filter_probe WHERE ",
-                clause,
-            ),
+            vetted_sql("EXPLAIN (COSTS OFF) SELECT * FROM filter_probe WHERE ", clause),
             *params,
         )
 

@@ -71,11 +71,7 @@ from trackinizer.server.api.idempotency import ChangeIdMiddleware
 from trackinizer.server.api.session_relay_routes import ProcessKeySweep
 from trackinizer.server.auth import seed_no_auth_user
 from trackinizer.server.authority_sweep import authority_sweep_loop
-from trackinizer.server.config import (
-    Config,
-    ConfigError,
-    build_engine,
-)
+from trackinizer.server.config import Config, ConfigError, build_engine
 from trackinizer.server.secrets import parse_secrets
 from trackinizer.server.service_keys import ensure_service_keys
 from trackinizer.server.session_reaper import session_reaper_loop
@@ -128,12 +124,7 @@ class RequestLoggingMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
 
-    async def __call__(
-        self,
-        scope: Scope,
-        receive: Receive,
-        send: Send,
-    ) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Apply to the input."""
         if scope["type"] != "http":
             await self._app(scope, receive, send)
@@ -232,8 +223,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 asyncio.create_task(
                     sweep_loop(
                         ProcessKeySweep(
-                            relay=session_relay(app),
-                            store=app.state.store,
+                            relay=session_relay(app), store=app.state.store
                         ),
                     ),
                 ),
@@ -485,10 +475,7 @@ def _http_outcome(status_code: int) -> str:
 async def conflict_handler(request: Request, exc: ConflictError) -> JSONResponse:
     """Translate a ``ConflictError`` into HTTP 409."""
     del request
-    return JSONResponse(
-        status_code=409,
-        content={"detail": str(exc), "code": exc.code},
-    )
+    return JSONResponse(status_code=409, content={"detail": str(exc), "code": exc.code})
 
 
 async def access_denied_handler(
@@ -533,10 +520,7 @@ async def validation_handler(request: Request, exc: ValidationError) -> JSONResp
 
     """
     del request
-    return JSONResponse(
-        status_code=422,
-        content={"detail": str(exc), "code": exc.code},
-    )
+    return JSONResponse(status_code=422, content={"detail": str(exc), "code": exc.code})
 
 
 async def request_validation_handler(
@@ -602,10 +586,7 @@ async def not_found_handler(request: Request, exc: NotFoundError) -> JSONRespons
 
     """
     del request
-    return JSONResponse(
-        status_code=404,
-        content={"detail": str(exc), "code": exc.code},
-    )
+    return JSONResponse(status_code=404, content={"detail": str(exc), "code": exc.code})
 
 
 async def fk_violation_handler(
@@ -631,10 +612,7 @@ async def fk_violation_handler(
 
     """
     _log_refused(request, exc, status_code=409)
-    return JSONResponse(
-        status_code=409,
-        content={"detail": "foreign key violation"},
-    )
+    return JSONResponse(status_code=409, content={"detail": "foreign key violation"})
 
 
 async def check_violation_handler(
@@ -737,10 +715,7 @@ async def query_canceled_handler(
 
     """
     del request, exc
-    return JSONResponse(
-        status_code=504,
-        content={"detail": "database query timed out"},
-    )
+    return JSONResponse(status_code=504, content={"detail": "database query timed out"})
 
 
 async def lock_not_available_handler(

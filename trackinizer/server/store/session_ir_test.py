@@ -790,9 +790,7 @@ async def test_a_stale_part_stores_none_of_its_records(store: Store) -> None:
 
     assert [
         row.text for row in await store.read_session_records(session_id, part=0)
-    ] == [
-        "a",
-    ]
+    ] == ["a"]
 
 
 @pytest.mark.db_pglite
@@ -833,10 +831,7 @@ async def test_a_part_and_its_records_are_stored_together_or_not_at_all(
     assert (again.part, len(again.written)) == (0, 1)
     assert [
         row.text for row in await store.read_session_records(session_id, part=0)
-    ] == [
-        "a",
-        "b",
-    ]
+    ] == ["a", "b"]
 
 
 @pytest.mark.db_pglite
@@ -847,10 +842,7 @@ async def test_an_append_returns_the_key_of_each_record_it_wrote_once(
     session_id = await _session(store)
     rows = _rows(
         session_id,
-        [
-            UserMessage(content="a\x00"),
-            Thinking(content="t", encrypted=_CIPHERTEXT),
-        ],
+        [UserMessage(content="a\x00"), Thinking(content="t", encrypted=_CIPHERTEXT)],
         part=7,
     )
 

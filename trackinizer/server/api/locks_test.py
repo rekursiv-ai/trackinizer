@@ -27,11 +27,7 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
     from trackinizer.conftest import FakeEngine
-    from trackinizer.server.access_policy import (
-        AccessPolicy,
-        Principal,
-        ResourceKind,
-    )
+    from trackinizer.server.access_policy import AccessPolicy, Principal, ResourceKind
     from trackinizer.server.auth import Role
     from trackinizer.server.store.core import Store
 

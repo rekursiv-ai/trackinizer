@@ -43,10 +43,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> None:
     patch_state(monkeypatch, "session_relay", SessionRelay())
 
 
-@pytest.mark.parametrize(
-    "query",
-    ["days=0", "days=366", "limit=0", "limit=501"],
-)
+@pytest.mark.parametrize("query", ["days=0", "days=366", "limit=0", "limit=501"])
 def test_a_window_or_limit_out_of_bounds_is_refused(
     route_client: tuple[TestClient, Store, FakeEngine],
     query: str,

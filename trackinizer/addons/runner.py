@@ -27,11 +27,7 @@ import logging
 import signal
 
 from trackinizer.addons.addon import StandaloneContext
-from trackinizer.addons.deployment import (
-    DeploymentError,
-    deployment_config,
-    supervise,
-)
+from trackinizer.addons.deployment import DeploymentError, deployment_config, supervise
 from trackinizer.client.errors import ClientError
 from trackinizer.trax.connection import connect
 
@@ -83,12 +79,7 @@ def main() -> int:
     return 0
 
 
-def serve_standalone(
-    name: str,
-    manifest: AddonManifest,
-    *,
-    profile: str = "",
-) -> None:
+def serve_standalone(name: str, manifest: AddonManifest, *, profile: str = "") -> None:
     """Run ``manifest``'s standalone services until SIGINT or SIGTERM.
 
     Args:

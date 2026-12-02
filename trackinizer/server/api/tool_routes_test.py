@@ -33,12 +33,7 @@ from trackinizer.server.api.terminal_routes import StarletteSocket
 from trackinizer.server.api.tool_access import ToolAccess
 from trackinizer.server.config import Config
 from trackinizer.server.terminals import SocketClosedError
-from trackinizer.server.tool_lines import (
-    GatedCall,
-    Outcome,
-    ResultIds,
-    Verdict,
-)
+from trackinizer.server.tool_lines import GatedCall, Outcome, ResultIds, Verdict
 from trackinizer.server.tool_relay import (
     ToolConnection,
     ToolConnectionBusyError,
@@ -48,11 +43,7 @@ from trackinizer.server.tool_relay import (
 from trackinizer.types.errors import NotFoundError
 from trackinizer.wire import wire_terminals
 from trackinizer.wire.wire_exec import HOST_EXEC_RESULT_PATH
-from trackinizer.wire.wire_tools import (
-    HOST_TOOLS_MUX_PATH,
-    TOOLS_WS_PATH,
-    ToolMux,
-)
+from trackinizer.wire.wire_tools import HOST_TOOLS_MUX_PATH, TOOLS_WS_PATH, ToolMux
 
 
 if TYPE_CHECKING:
@@ -367,12 +358,7 @@ async def _answer(ask: Callable[[], Awaitable[bool]]) -> bool:
 
 @pytest.mark.parametrize(
     "caller",
-    [
-        "another_origin",
-        "no_origin",
-        "a_service_account",
-        "sign_in_off",
-    ],
+    ["another_origin", "no_origin", "a_service_account", "sign_in_off"],
 )
 def test_a_browser_not_on_this_servers_pages_is_refused(
     monkeypatch: pytest.MonkeyPatch,

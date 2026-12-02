@@ -1942,15 +1942,9 @@ async def test_an_end_that_never_started_is_warned_of_with_its_code_and_output(
 
     process = relay.process(_SESSION)
     assert process is not None
-    assert (process.state, process.reason, process.failed) == (
-        "detached",
-        reason,
-        True,
-    )
+    assert (process.state, process.reason, process.failed) == ("detached", reason, True)
     assert relay.output(_SESSION) == output
-    assert _warned(caplog) == [
-        _failed_said(reason, exit_code=exit_code, output=output),
-    ]
+    assert _warned(caplog) == [_failed_said(reason, exit_code=exit_code, output=output)]
     assert _detached_said(reason) not in _said(caplog)
 
 
@@ -2101,12 +2095,7 @@ def _detached_said(reason: str) -> str:
     return f"process detached: session={_SESSION} process={_PROCESS} reason={reason!r}"
 
 
-def _failed_said(
-    reason: str,
-    *,
-    exit_code: int | None = None,
-    output: str = "",
-) -> str:
+def _failed_said(reason: str, *, exit_code: int | None = None, output: str = "") -> str:
     """Return the warning logged as ``_SESSION``'s ``_PROCESS``, on lab-box, fails."""
     return (
         f"agent start failed: session={_SESSION} process={_PROCESS} host=lab-box "

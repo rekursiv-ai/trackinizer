@@ -27,11 +27,7 @@ from trackinizer.sagent.journal.types import (
 from trackinizer.trax import verbs
 from trackinizer.trax.conftest import FakeClient, run
 from trackinizer.trax.context import CWD, LOCAL_INPUT
-from trackinizer.trax.grammar import (
-    VALID_KINDS,
-    WRITE_FIELDS_CLI,
-    ListQuery,
-)
+from trackinizer.trax.grammar import VALID_KINDS, WRITE_FIELDS_CLI, ListQuery
 from trackinizer.trax.verbs import (
     LABELS_BY_EDGE_KIND,
     Blocked,
@@ -48,10 +44,7 @@ from trackinizer.wire.filters import Filter
 from trackinizer.wire.refs import Ref, SeqRef, UuidRef
 from trackinizer.wire.routes import MAX_LIST_LIMIT
 from trackinizer.wire.wire_metrics import MetricPoint
-from trackinizer.wire.wire_metrics_query import (
-    MetricMaskClause,
-    MetricRankRow,
-)
+from trackinizer.wire.wire_metrics_query import MetricMaskClause, MetricRankRow
 from trackinizer.wire.wire_session_ir import PartBody, RecordBody
 from trackinizer.wire.wire_sessions import SessionAgent
 
@@ -401,9 +394,7 @@ def test_kind_verb_multi_field_edit(client: FakeClient) -> None:
     assert fields == {"judgement", "confidence"}
 
 
-def test_kind_verb_multi_field_rejects_all_on_kind_mismatch(
-    client: FakeClient,
-) -> None:
+def test_kind_verb_multi_field_rejects_all_on_kind_mismatch(client: FakeClient) -> None:
     """A kind-invalid field aborts the whole write before any edit fires.
 
     ``status`` applies to every kind; ``judgement`` is Belief-only. On an
@@ -509,9 +500,7 @@ def test_experiment_config_stdin_value_writes_parsed_json(
     assert edit_calls[0][1][1:] == ("config", {"seed": 7})
 
 
-def test_experiment_config_missing_file_raises_client_error(
-    client: FakeClient,
-) -> None:
+def test_experiment_config_missing_file_raises_client_error(client: FakeClient) -> None:
     with pytest.raises(ClientError, match=r"cannot read @missing\.json"):
         run(["experiment", "2", "config", "to", "@missing.json"], client)
 
@@ -544,10 +533,7 @@ def test_config_rejected_on_non_experiment_kind(client: FakeClient) -> None:
         run(["issue", "1", "config", "to", "{}"], client)
 
 
-def test_create_experiment_with_config_file(
-    client: FakeClient,
-    tmp_path: Path,
-) -> None:
+def test_create_experiment_with_config_file(client: FakeClient, tmp_path: Path) -> None:
     """The create path carries the parsed config dict in the submit body."""
     cfg = tmp_path / "cfg.json"
     cfg.write_text('{"lr": 0.1}\n', encoding="utf-8")
@@ -861,9 +847,7 @@ def test_edge_mutation_always_adds_and_shows_detail(
     assert "Recent changes:" not in out
 
 
-def test_kind_verb_svo_edge_metadata_creates_then_annotates(
-    client: FakeClient,
-) -> None:
+def test_kind_verb_svo_edge_metadata_creates_then_annotates(client: FakeClient) -> None:
     """A metadata-bearing edge command must CREATE the edge, not only annotate it.
 
     A metadata-bearing edge command (e.g. ``belief 3 proves paper 5 valence to
@@ -908,17 +892,7 @@ def test_kind_verb_edge_annotation_omits_unspecified_metadata(
     (priority/valence None, note empty, labels empty) rather than patching.
     """
     run(
-        [
-            "belief",
-            "3",
-            "proves",
-            "paper",
-            "5",
-            "valence",
-            "to",
-            "0.9",
-            "--as=alice",
-        ],
+        ["belief", "3", "proves", "paper", "5", "valence", "to", "0.9", "--as=alice"],
         client,
     )
     add_calls = [c for c in client.calls if c[0] == "add_edge"]
@@ -1180,18 +1154,7 @@ def test_one_command_reads_stdin_once(
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("body\n"))
     with pytest.raises(ClientError, match="stdin value can only be used once"):
-        run(
-            [
-                "issue",
-                "title",
-                "to",
-                "-",
-                "description",
-                "to",
-                "-",
-            ],
-            client,
-        )
+        run(["issue", "title", "to", "-", "description", "to", "-"], client)
 
 
 def test_inline_create_reads_stdin_value(
@@ -1456,18 +1419,7 @@ def test_kind_create_accepts_fields_after_explicit_edge_target(
 
 def test_kind_create_applies_cost_action_as_tail(client: FakeClient) -> None:
     """``agent-cost add`` rides a create: the row is made, then the cost lands."""
-    run(
-        [
-            "issue",
-            "title",
-            "to",
-            "Hi",
-            "agent-cost",
-            "add",
-            "0.5",
-        ],
-        client,
-    )
+    run(["issue", "title", "to", "Hi", "agent-cost", "add", "0.5"], client)
     items = _batch_items(client)
     assert items[0][1]["title"] == "Hi"
     cost_calls = [c for c in client.calls if c[0] == "add_cost"]
@@ -1478,9 +1430,7 @@ def test_kind_create_applies_cost_action_as_tail(client: FakeClient) -> None:
     assert value == 0.5
 
 
-def test_kind_create_cost_action_applied_after_row_exists(
-    client: FakeClient,
-) -> None:
+def test_kind_create_cost_action_applied_after_row_exists(client: FakeClient) -> None:
     """The cost delta is applied only after the root row is submitted."""
     run(["issue", "title", "to", "Hi", "agent-cost", "add", "0.5"], client)
     names = [c[0] for c in client.calls]
@@ -1561,10 +1511,7 @@ def test_kind_create_added_echo_prints_directional_triple(
 def test_kind_create_rejects_remove_edge_action(client: FakeClient) -> None:
     """A remove-edge action is still rejected by create."""
     with pytest.raises(ClientError, match="create supports"):
-        run(
-            ["issue", "title", "to", "Hi", "blocks", "issue", "5", "del"],
-            client,
-        )
+        run(["issue", "title", "to", "Hi", "blocks", "issue", "5", "del"], client)
 
 
 def test_kind_create_propagates_batch_failure_without_partial_output(
@@ -2035,10 +1982,7 @@ def test_export_writes_each_line_to_stdout(
 
 def test_export_sends_its_selector_clauses_in_order(client: FakeClient) -> None:
     """``labels is x labels nre y`` reaches the client as two ANDed clauses."""
-    run(
-        ["export", "labels", "is", "org:rekursiv", "labels", "nre", "^host:"],
-        client,
-    )
+    run(["export", "labels", "is", "org:rekursiv", "labels", "nre", "^host:"], client)
 
     assert client.calls[0][2] == {
         "selector": (
@@ -2353,16 +2297,9 @@ def _graph_row(rid: str, seq: int, requires: Sequence[str] = ()) -> dict[str, ob
         ),
         (
             "a root beside a disjoint cycle",
-            [
-                _graph_row("r", 1),
-                _graph_row("c", 3, ["d"]),
-                _graph_row("d", 4, ["c"]),
-            ],
+            [_graph_row("r", 1), _graph_row("c", 3, ["d"]), _graph_row("d", 4, ["c"])],
         ),
-        (
-            "a self-requiring row",
-            [_graph_row("r", 1), _graph_row("s", 2, ["s"])],
-        ),
+        ("a self-requiring row", [_graph_row("r", 1), _graph_row("s", 2, ["s"])]),
         (
             "a cycle hanging off a root",
             [
@@ -2521,10 +2458,7 @@ def test_bulk_apply_range_selects_each_matched_row(
     assert resolved == [SeqRef(kind="Issue", seq=4), SeqRef(kind="Issue", seq=5)]
     assert [
         line.split(" priority")[0] for line in capsys.readouterr().out.splitlines()
-    ] == [
-        "set: Issue#4",
-        "set: Issue#5",
-    ]
+    ] == ["set: Issue#4", "set: Issue#5"]
 
 
 def test_bulk_apply_list_add_per_row(client: FakeClient) -> None:
@@ -2617,10 +2551,7 @@ def test_bulk_apply_updates_matches_beyond_default_limit(client: FakeClient) -> 
     assert len([c for c in client.calls if c[0] == "edit"]) == 51
 
 
-def test_bulk_apply_resolves_file_value(
-    client: FakeClient,
-    tmp_path: Path,
-) -> None:
+def test_bulk_apply_resolves_file_value(client: FakeClient, tmp_path: Path) -> None:
     """A ``@path`` mutation value is read from disk before each per-row write."""
     body = tmp_path / "body.md"
     body.write_text("body\n", encoding="utf-8")
@@ -2945,9 +2876,7 @@ def test_sort_relation_rows_absent_priority_defaults_to_medium() -> None:
     assert [row["seq"] for row in ordered] == [2, 1]
 
 
-def test_blocked_render_shows_priority_zero(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_blocked_render_shows_priority_zero(capsys: pytest.CaptureFixture[str]) -> None:
     """A P0 blocked row must display its priority ``0``, not a blank cell.
 
     F33 display: ``row.get('priority', '') or ''`` blanked a falsy ``0``, so a
@@ -3559,9 +3488,7 @@ def test_metric_cross_experiment_bare(client: FakeClient) -> None:
     assert not [c for c in client.calls if c[0] == "query_metrics"]
 
 
-def test_metric_cross_experiment_ids_are_listed_experiments(
-    client: FakeClient,
-) -> None:
+def test_metric_cross_experiment_ids_are_listed_experiments(client: FakeClient) -> None:
     run(["experiment", "metric", "at", "loss", "at", "step", "is", "100"], client)
     exp_ids = cast(
         tuple[uuid.UUID, ...],
@@ -3807,9 +3734,7 @@ def test_a_resume_says_it_moved_out_of_trax_and_asks_the_server_nothing(
         run(["agentsession", "1", "run", *tail], client)
 
     assert stopped.value.code == 2
-    assert capsys.readouterr().err.startswith(
-        "trax agentsession run moved out of trax",
-    )
+    assert capsys.readouterr().err.startswith("trax agentsession run moved out of trax")
     assert client.calls == []
 
 
@@ -3849,10 +3774,7 @@ class _StoredClient(FakeClient):
     """Serves a session of three parts: the bot's, claude's and codex's."""
 
     _PARTS: ClassVar = (
-        (
-            "sagent",
-            [AgentMessage(sender="ada", content=f"q{n}") for n in range(5)],
-        ),
+        ("sagent", [AgentMessage(sender="ada", content=f"q{n}") for n in range(5)]),
         (
             "claude",
             [
@@ -4192,10 +4114,7 @@ def test_a_citation_spellings_default_valence_leaves_an_existing_edge_alone(
     client: FakeClient,
 ) -> None:
     """A note on an edge that exists keeps its stored valence; a fresh one takes 0.5."""
-    run(
-        ["issue", "1", "proves", "paper", "4", "edge", "note", "to", "why"],
-        client,
-    )
+    run(["issue", "1", "proves", "paper", "4", "edge", "note", "to", "why"], client)
 
     [(_, _, keywords)] = [call for call in client.calls if call[0] == "add_edge"]
     assert keywords["valence"] is None

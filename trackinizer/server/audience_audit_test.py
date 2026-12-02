@@ -135,11 +135,7 @@ class Reader:
 """
 
 
-_PREFIXES: Final = (
-    "/api/sessions/",
-    "/api/web/feed",
-    "/api/messages",
-)
+_PREFIXES: Final = ("/api/sessions/", "/api/web/feed", "/api/messages")
 _EXACT: Final = (
     "/api/sessions",
     "/api/web/search_sessions",
@@ -353,9 +349,7 @@ def _scopes(body: list[ast.stmt], *, prefix: str) -> Iterator[tuple[ast.stmt, st
                 yield statement, f"{prefix}{name}"
             case (
                 ast.Assign(targets=[ast.Name(id=name)])
-                | ast.AnnAssign(
-                    target=ast.Name(id=name),
-                )
+                | ast.AnnAssign(target=ast.Name(id=name))
             ):
                 yield statement, name
             case _:
@@ -500,11 +494,7 @@ def _relative_id(path: Path) -> str:
     return path.relative_to(_TRACKINIZER).as_posix()
 
 
-@pytest.mark.parametrize(
-    "path",
-    list(_modules(_TRACKINIZER)),
-    ids=_relative_id,
-)
+@pytest.mark.parametrize("path", list(_modules(_TRACKINIZER)), ids=_relative_id)
 def test_every_function_on_session_tables_says_how_it_is_gated(path: Path) -> None:
     unclassified = unmarked_readers(path.read_text(encoding="utf-8"))
 

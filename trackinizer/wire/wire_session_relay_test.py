@@ -157,12 +157,7 @@ def test_a_state_from_a_process_too_old_to_name_its_team_says_none_and_works_whi
 ):
     """Such a process sends neither field, or the labels of its children at work."""
     old = AgentState.model_validate(
-        {
-            "line": "",
-            "busy": False,
-            "since": "2026-11-10T12:00:00Z",
-            "agents": ["kid"],
-        },
+        {"line": "", "busy": False, "since": "2026-11-10T12:00:00Z", "agents": ["kid"]},
     )
 
     assert (old.jobs, old.team, old.working) == (None, None, False)

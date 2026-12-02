@@ -41,10 +41,7 @@ if TYPE_CHECKING:
 
 type _Client = tuple[httpx2.AsyncClient, Store]
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 _SESSION_SECRET = "session-signing-secret"  # noqa: S105 -- test fixture.
 # A browser sends its page's origin with every write; a session write without it is refused.
@@ -281,9 +278,7 @@ async def test_the_users_own_data_is_kept_whole_per_key_and_follows_them(
     assert await _stored_preferences(store, TEST_USER_ID) == {"stars": ["c"]}
 
 
-async def test_data_past_its_bound_writes_nothing(
-    pglite_route_client: _Client,
-) -> None:
+async def test_data_past_its_bound_writes_nothing(pglite_route_client: _Client) -> None:
     client, store = pglite_route_client
     await seed_accounts(store)
     await client.patch("/api/me/preferences", json={"stars": ["kept"]})

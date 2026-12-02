@@ -152,9 +152,7 @@ def test_a_seeded_session_is_the_agents_live_and_watched_row(
     seen = AsyncMock()
     monkeypatch.setattr(store, "record_session_seen", seen)
 
-    session_id = asyncio.run(
-        seed_session(store, OTHER_AGENT, cli="claude"),
-    )
+    session_id = asyncio.run(seed_session(store, OTHER_AGENT, cli="claude"))
 
     assert engine.conn.execute.await_args is not None
     inserted = engine.conn.execute.await_args.args

@@ -12,19 +12,11 @@ import uuid
 
 import pytest
 
-from trackinizer.conftest import (
-    make_conn,
-    make_store,
-    new_uuid,
-    queue_field_rows,
-)
+from trackinizer.conftest import make_conn, make_store, new_uuid, queue_field_rows
 from trackinizer.lib.postgres import Conn
 from trackinizer.sagent.journal.types import AgentMessage, stored_names
 from trackinizer.server.access_policy import DefaultPolicy, Principal
-from trackinizer.server.audience import (
-    SessionReader,
-    hidden_exists_sql,
-)
+from trackinizer.server.audience import SessionReader, hidden_exists_sql
 from trackinizer.server.store import read
 from trackinizer.server.values import manifest_bound, vetted_sql
 from trackinizer.types.belief_confidence import fold_confidence
@@ -51,9 +43,7 @@ K1: uuid.UUID = uuid.UUID("33333333-3333-3333-3333-333333333333")
 
 class TestStoreReads:
     @pytest.mark.asyncio
-    async def test_list_changes_after_id_uses_composite_created_id_cursor(
-        self,
-    ) -> None:
+    async def test_list_changes_after_id_uses_composite_created_id_cursor(self) -> None:
         """Pagination cursor must compare ``(created, id)``, not bare ``id``.
 
         The result orders ``created DESC, id DESC`` but the old cursor was
@@ -527,16 +517,7 @@ class TestRecordTexts:
         join, predicate = manifest_bound("r")
         assert conn.fetch.await_args is not None
         sql, *params = conn.fetch.await_args.args
-        assert params == [
-            [session],
-            ["ToolCall"],
-            [],
-            "",
-            None,
-            False,
-            False,
-            True,
-        ]
+        assert params == [[session], ["ToolCall"], [], "", None, False, False, True]
         assert sql == vetted_sql(
             "SELECT r.session_id, r.kind, array_agg(r.text) AS texts "
             "FROM session_records r ",

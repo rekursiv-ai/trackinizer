@@ -320,9 +320,7 @@ def _replayed_command(native: str) -> str:
                         block.get("input"),
                         dict[str, object],
                         default=dict[str, object](),
-                    ).get(
-                        "command",
-                    ),
+                    ).get("command"),
                     str,
                     default="",
                 )

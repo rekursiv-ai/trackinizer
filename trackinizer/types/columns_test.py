@@ -10,13 +10,7 @@ from trackinizer.types.columns import (
     storage_column_specs,
     storage_name,
 )
-from trackinizer.types.inquiries import (
-    Belief,
-    Inquiry,
-    Issue,
-    Paper,
-    WebSearch,
-)
+from trackinizer.types.inquiries import Belief, Inquiry, Issue, Paper, WebSearch
 
 
 class TestStorageName:

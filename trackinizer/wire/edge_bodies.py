@@ -15,10 +15,7 @@ from pydantic import BaseModel, Field
 
 from trackinizer.types.edges import Edge
 from trackinizer.types.inquiries import Issue
-from trackinizer.wire.bodies import (
-    BATCH_MAX_ITEMS,
-    ActorMixin,
-)
+from trackinizer.wire.bodies import BATCH_MAX_ITEMS, ActorMixin
 
 
 class CreateEdge(ActorMixin):

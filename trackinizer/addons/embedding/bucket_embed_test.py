@@ -472,12 +472,7 @@ def test_recompile_limits_update_the_runtime_config() -> None:
 def test_rows_at_32_gb_equal_the_shipped_plan() -> None:
     """The 0.6B plan the GPU runs measured 354.5 vectors a second on (a 5090)."""
     rows = {
-        edge: bucket_embed.derive_rows(
-            qwen3_0p6b._SHAPE,
-            edge,
-            vram_gb=32.0,
-            dim=1_024,
-        )
+        edge: bucket_embed.derive_rows(qwen3_0p6b._SHAPE, edge, vram_gb=32.0, dim=1_024)
         for edge in qwen3_0p6b._EDGES
     }
 

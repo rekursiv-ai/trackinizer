@@ -22,11 +22,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.secrets import (
-    FileSecrets,
-    SecretNotFoundError,
-    SecretRef,
-)
+from trackinizer.server.secrets import FileSecrets, SecretNotFoundError, SecretRef
 from trackinizer.wire.wire_variables import (
     MAX_VALUE_BYTES,
     VARIABLE_PATH,
@@ -73,10 +69,7 @@ _ROLLBACK: Final[_Recorded] = ("fetch", ("ROLLBACK",), {})
 
 
 @pytest.fixture
-def vault(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> FileSecrets:
+def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FileSecrets:
     """Serve the app's secrets from a temporary directory."""
     backend = FileSecrets(tmp_path / "vault")
     patch_state(monkeypatch, "secrets", backend)

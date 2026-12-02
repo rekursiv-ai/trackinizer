@@ -15,11 +15,7 @@ import uuid
 from pydantic import BaseModel
 from treekle import from_plain
 
-from trackinizer.sagent.journal.types import (
-    AgentMessage,
-    AssistantMessage,
-    UserMessage,
-)
+from trackinizer.sagent.journal.types import AgentMessage, AssistantMessage, UserMessage
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.session_records import sql_kinds
 from trackinizer.wire.wire_sessions import CONTEXT_TRAILER

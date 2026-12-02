@@ -27,10 +27,7 @@ if TYPE_CHECKING:
     from trackinizer.server.auth import Role
 
 
-pytestmark = [
-    pytest.mark.db_postgres,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_postgres, pytest.mark.asyncio(loop_scope="session")]
 
 
 class _NoopPolicy:

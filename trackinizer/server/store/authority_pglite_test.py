@@ -152,12 +152,7 @@ async def test_losing_last_edge_resets_score_to_null(store: Store) -> None:
     await store.recompute_authority()
     assert await _authority(store, claim, "proves_authority") is not None
 
-    await store.remove_edge(
-        from_id=paper,
-        to_id=claim,
-        edge_kind="proves",
-        actor="t",
-    )
+    await store.remove_edge(from_id=paper, to_id=claim, edge_kind="proves", actor="t")
     await store.recompute_authority()
     assert await _authority(store, claim, "proves_authority") is None
 

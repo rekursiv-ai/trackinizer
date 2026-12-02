@@ -230,9 +230,7 @@ class TestAgainstPostgres:
                 assert from_plain(
                     from_plain(hit.json(), dict[str, object])["delivered"],
                     list[str],
-                ) == [
-                    sid,
-                ]
+                ) == [sid]
 
                 # Wrong room matches nothing (undelivered).
                 miss = await http.post(

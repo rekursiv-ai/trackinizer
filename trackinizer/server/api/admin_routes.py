@@ -403,11 +403,7 @@ async def admin_add_allowlist_route(
             body.role,
             identity.user_id,
         )
-    return {
-        "ok": True,
-        "email_or_pattern": email_or_pattern,
-        "role": body.role,
-    }
+    return {"ok": True, "email_or_pattern": email_or_pattern, "role": body.role}
 
 
 @router.put("/api/admin/allowlist/{email_or_pattern}/role")

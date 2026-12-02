@@ -36,10 +36,7 @@ from treekle import from_plain
 from trackinizer.server.api._deps import auth_is_disabled, hosts_changed
 from trackinizer.server.api._origin import is_strictly_same_origin
 from trackinizer.server.api._routes_shared import request_engine
-from trackinizer.server.api.daemon_routes import (
-    claim_host,
-    issue_enrollment,
-)
+from trackinizer.server.api.daemon_routes import claim_host, issue_enrollment
 from trackinizer.server.api.device_limits import (
     device_code_requests,
     device_wrong_entries,
@@ -454,23 +451,13 @@ async def _issue(conn: Conn, *, login: _Login) -> DeviceToken:
     await conn.execute("DELETE FROM device_logins WHERE id = $1", login.id)
     return DeviceToken(
         status="approved",
-        issued=IssuedKey(
-            api_key=secret,
-            role=role,
-            email=email,
-            host_token=host_token,
-        ),
+        issued=IssuedKey(api_key=secret, role=role, email=email, host_token=host_token),
     )
 
 
 # The approval made the host theirs; it is read again here because the token cannot
 # be stored, and a host deleted since is not enrolled again.
-async def _enrollment_token(
-    conn: Conn,
-    *,
-    host: str,
-    email: str,
-) -> tuple[str, UUID]:
+async def _enrollment_token(conn: Conn, *, host: str, email: str) -> tuple[str, UUID]:
     """Return a one-use token for the approver's host and its id, or refuse if it is gone."""
     host_id = await conn.fetchval(
         "SELECT id FROM hosts WHERE name = $1 AND owner = $2 FOR UPDATE",

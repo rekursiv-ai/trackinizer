@@ -301,9 +301,7 @@ async def _sse_frame(payload: str, *, hears: Hears) -> bytes:
 # A ping that names no audience wins over one that does, for the same id: it reaches
 # every viewer, the readers among them, where the other is dropped for every viewer who
 # does not read its audience.
-async def _publish_notifications(
-    notifications: Sequence[Notification],
-) -> None:
+async def _publish_notifications(notifications: Sequence[Notification]) -> None:
     """Publish one post-commit NOTIFY per affected inquiry."""
     by_subject: dict[UUID, Notification] = {}
     for notification in notifications:

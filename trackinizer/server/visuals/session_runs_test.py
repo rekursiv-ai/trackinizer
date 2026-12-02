@@ -37,9 +37,7 @@ async def _seed(engine: PGliteEngine) -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_opener_email_names_the_account_of_a_key(
-    pglite_db: PGliteEngine,
-) -> None:
+async def test_opener_email_names_the_account_of_a_key(pglite_db: PGliteEngine) -> None:
     """The opening key says whose session it is."""
     await _seed(pglite_db)
     async with pglite_db.acquire() as conn:

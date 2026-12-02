@@ -31,11 +31,7 @@ import pytest
 import pytest_asyncio
 
 from trackinizer.addons.embedding.fakes import HashEmbedder, vector_store
-from trackinizer.addons.embedding.search import (
-    _ITERATIVE_SCAN,
-    Nearest,
-    ensure_index,
-)
+from trackinizer.addons.embedding.search import _ITERATIVE_SCAN, Nearest, ensure_index
 from trackinizer.addons.embedding.sweep import SweepState, sweep_once
 from trackinizer.addons.embedding.units import Settings, settings_key
 from trackinizer.server.api.export_routes import export_lines
@@ -464,14 +460,7 @@ async def test_the_bucket_counts_omit_a_session_their_reader_may_not_read(
     staffed = await _histogram(store, pair, _BOTH, since=pair.staff_at, kinds=kinds)
 
     assert [bucket.count for bucket in opened.counts] == [0, 0, 1, 0, 0, 0]
-    assert [bucket.count for bucket in staffed.counts] == [
-        staff_records,
-        0,
-        1,
-        0,
-        0,
-        0,
-    ]
+    assert [bucket.count for bucket in staffed.counts] == [staff_records, 0, 1, 0, 0, 0]
 
 
 async def _histogram(
@@ -785,9 +774,7 @@ async def test_the_export_header_names_the_audiences_it_was_read_for(
     assert _header(staffed)["audiences"] == ["open", "private", "staff"]
 
 
-async def test_an_export_read_for_every_audience_holds_every_row(
-    store: Store,
-) -> None:
+async def test_an_export_read_for_every_audience_holds_every_row(store: Store) -> None:
     """Its session tables are the ones an export with no hidden session writes."""
     _ = await seed(store)
     everything = _transcript(await store.export_graph(reader=_BOTH))

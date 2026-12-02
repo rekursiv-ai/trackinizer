@@ -35,11 +35,7 @@ from trackinizer.server.setter_dispatch import (
     TargetValidator,
 )
 from trackinizer.types.columns import ColumnSpec
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.types.inquiries import CITATION_VALENCE_DEFAULT
 
 
@@ -342,11 +338,7 @@ class TestInsertInquiryGuards:
             cast(Conn, conn),
             new_uuid(),
             "Issue",
-            values={
-                "title": "",
-                "account": "a@b.c",
-                "description": "kept",
-            },
+            values={"title": "", "account": "a@b.c", "description": "kept"},
         )
         call = conn.execute.call_args
         assert call is not None
@@ -420,10 +412,7 @@ class TestPureFunctions:
         a, b = new_uuid(), new_uuid()
         conn = make_conn()
         conn.fetch = AsyncMock(
-            return_value=[
-                {"id": a, "kind": "WebResult"},
-                {"id": b, "kind": "Paper"},
-            ],
+            return_value=[{"id": a, "kind": "WebResult"}, {"id": b, "kind": "Paper"}],
         )
         kinds = await lookup_kinds(cast(Conn, conn), [a, b])
         assert kinds == {a: "WebResult", b: "Paper"}
@@ -636,9 +625,7 @@ class TestPureFunctions:
         assert "FOR SHARE" in sql
 
     @pytest.mark.asyncio
-    async def testinsert_edge_rejects_self_loop_and_cycle(
-        self,
-    ) -> None:
+    async def testinsert_edge_rejects_self_loop_and_cycle(self) -> None:
         conn = make_conn()
         target_id = new_uuid()
         # ``insert_edge`` looks up the to-kind before checking self-loops.

@@ -39,14 +39,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import (
-    TYPE_CHECKING,
-    Annotated,
-    Final,
-    Literal,
-    Protocol,
-    cast,
-)
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, cast
 from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakSet
@@ -71,23 +64,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from treekle import from_plain, json_loads
 
 from trackinizer.server.access_policy import inquiry_read_filter
-from trackinizer.server.api._deps import (
-    get_assistant,
-    get_store,
-    tag_row,
-)
+from trackinizer.server.api._deps import get_assistant, get_store, tag_row
 from trackinizer.server.api._regex_guard import regex_failures_as_400
 from trackinizer.server.api._routes_shared import parse_fields
-from trackinizer.server.api.session_identity import (
-    request_principal,
-    session_reader,
-)
+from trackinizer.server.api.session_identity import request_principal, session_reader
 from trackinizer.server.audience import TranscriptPings
-from trackinizer.server.auth import (
-    AuthIdentity,
-    current_user,
-    require_role,
-)
+from trackinizer.server.auth import AuthIdentity, current_user, require_role
 from trackinizer.server.notify import iter_sse_events, tx
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
 from trackinizer.server.store.graph_focus import read_neighbourhood
@@ -98,11 +80,7 @@ from trackinizer.server.store.search import (
     search_inquiries,
     search_sessions,
 )
-from trackinizer.server.store.session_feed import (
-    WHOLE_FEED,
-    CanvasAgents,
-    FeedScope,
-)
+from trackinizer.server.store.session_feed import WHOLE_FEED, CanvasAgents, FeedScope
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.change_log import Change, Snapshot
 from trackinizer.types.inquiries import KIND_TO_CLASS, Inquiry

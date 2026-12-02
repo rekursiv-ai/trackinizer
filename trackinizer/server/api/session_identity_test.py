@@ -13,11 +13,7 @@ import pytest
 
 from trackinizer.conftest import make_store
 from trackinizer.server.access_policy import DefaultPolicy, Principal
-from trackinizer.server.api.conftest import (
-    SCOUT,
-    make_caller,
-    make_test_identity,
-)
+from trackinizer.server.api.conftest import SCOUT, make_caller, make_test_identity
 from trackinizer.server.api.session_identity import (
     Asker,
     asker_reader,

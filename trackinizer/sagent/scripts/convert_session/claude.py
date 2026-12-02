@@ -920,10 +920,7 @@ def _assistant_stencil(value: object) -> PlainTree:
     block = from_plain(cast(Mapping[str, object], value), dict[str, object])
     out = _stencil(block, "text", "thinking", "signature", "input", "id", "name")
     call_id = block.get("id")
-    if block.get("type") == "tool_use" and isinstance(
-        call_id,
-        str,
-    ):
+    if block.get("type") == "tool_use" and isinstance(call_id, str):
         # WHICH call this slot held. The id itself is emptied -- the record's
         # field carries it -- but without a name for the slot the writer can
         # only fill slots in order, and deleting one call then slid every later
@@ -1184,10 +1181,7 @@ def _write_result_block(item: ToolMessage) -> dict[str, object]:
     return {key: values[key] for key in keys if key in values}
 
 
-def _write_result_content(
-    item: ToolMessage,
-    shape: Sequence[object],
-) -> list[object]:
+def _write_result_content(item: ToolMessage, shape: Sequence[object]) -> list[object]:
     """Replay result content blocks while applying prose edits."""
     # Only text blocks carry prose; every other block, object or not, replays as read.
     parts = [_text_block(value) for value in shape]
@@ -1337,12 +1331,7 @@ def _claude_tool(item: ToolMessage) -> str:
 _TEXT_TOOLS: Final[
     Mapping[str, type[SkillResult | GrepResult | GlobResult | ListResult]]
 ] = MappingProxyType(
-    {
-        "Skill": SkillResult,
-        "Grep": GrepResult,
-        "Glob": GlobResult,
-        "LS": ListResult,
-    },
+    {"Skill": SkillResult, "Grep": GrepResult, "Glob": GlobResult, "LS": ListResult},
 )
 
 
@@ -1433,10 +1422,7 @@ def _write_search_row(
     }
 
 
-def _write_agent_blocks(
-    item: ToolMessage,
-    shape: Mapping[str, object],
-) -> list[object]:
+def _write_agent_blocks(item: ToolMessage, shape: Mapping[str, object]) -> list[object]:
     """Replay agent prose blocks while preserving their boundaries."""
     stored = cast("Sequence[object]", shape.get("agent_blocks") or ())
     content = "".join(text for text in item.stdout if isinstance(text, str))
@@ -2211,10 +2197,7 @@ def _update_tools(
     )
     for block in blocks:
         call_id = block.get("id")
-        if block.get("type") == "tool_use" and isinstance(
-            call_id,
-            str,
-        ):
+        if block.get("type") == "tool_use" and isinstance(call_id, str):
             arguments = read_or_default(
                 block.get("input"),
                 dict[str, object],
@@ -2265,12 +2248,7 @@ def _read_by_type(
     # checkpoints, its queue -- is claude's alone. Naming a record type for
     # one would put a shape in the IR that no other provider can fill, so it
     # keeps its bytes and says which kind it was.
-    return [
-        UncategorizedRecord(
-            kind=record_type,
-            payload=immutable(record),
-        ),
-    ]
+    return [UncategorizedRecord(kind=record_type, payload=immutable(record))]
 
 
 # "The envelope" is where a value USUALLY lives, not where it always does: across 912
@@ -2359,12 +2337,7 @@ def _read_user(
         extra["$content_value"] = cast(PlainTree, content)
     if isinstance(content, str):
         extra["$bare"] = True
-        return [
-            UserMessage(
-                content=content,
-                extra=immutable(extra),
-            ),
-        ]
+        return [UserMessage(content=content, extra=immutable(extra))]
     blocks = _blocks(message.get("content"))
     # Decoded ONCE and reused: the stencil needs to know which blocks were
     # images, and decoding again to ask doubles the base64 work on every line
@@ -2538,27 +2511,21 @@ def _read_assistant(
             (from_plain(block.get("type"), str, default="")) in {"tool_use", "thinking"}
             for block in blocks[:prose_index]
         )
-        acts.insert(
-            at,
-            AssistantMessage(
-                content="\n".join(prose) if prose else None,
-            ),
-        )
+        acts.insert(at, AssistantMessage(content="\n".join(prose) if prose else None))
     acts[0] = _with_extra(acts[0], extra)
     out: list[Stamped] = list(acts)
     if usage:
         # Claude reports usage on the assistant line rather than one of its
         # own, so it becomes a record here or is lost.
-        out.append(
-            TokenUsage(info=immutable(usage)),
-        )
+        out.append(TokenUsage(info=immutable(usage)))
     return out
 
 
 # pragma: no mutate start -- a type bound; never evaluated.
-def _with_extra[
-    T: AssistantMessage | Thinking | ToolCall | UserMessage | ToolMessage,
-](record: T, extra: dict[str, PlainTree]) -> T:
+def _with_extra[T: AssistantMessage | Thinking | ToolCall | UserMessage | ToolMessage](
+    record: T,
+    extra: dict[str, PlainTree],
+) -> T:
     # pragma: no mutate end
     """Return the record carrying the line's residual, per axiom 10."""
     own = dict(mutable(record.extra))
@@ -2739,9 +2706,7 @@ def _rendered(name: str, result: Mapping[str, object]) -> str | None:
                 dict[str, object],
                 default=dict[str, object](),
             )
-        ).get(
-            "content",
-        )
+        ).get("content")
         return _numbered(content) if isinstance(content, str) else None
     return None
 
@@ -2902,11 +2867,7 @@ def _typed_result(
                     shape,
                     extract_unmodeled_fields(
                         result,
-                        fields={
-                            "filePath": path,
-                            "oldString": old,
-                            "newString": new,
-                        },
+                        fields={"filePath": path, "oldString": old, "newString": new},
                     ),
                     structured=structured_result,
                 ),

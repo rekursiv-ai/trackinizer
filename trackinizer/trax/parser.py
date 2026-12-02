@@ -56,11 +56,7 @@ from trackinizer.wire.filters import (
 )
 from trackinizer.wire.refs import Ref, SeqRef, UuidRef
 from trackinizer.wire.routes import MAX_LIST_LIMIT
-from trackinizer.wire.seq_ranges import (
-    SeqRange,
-    format_interval,
-    parse_interval,
-)
+from trackinizer.wire.seq_ranges import SeqRange, format_interval, parse_interval
 
 
 if TYPE_CHECKING:
@@ -296,9 +292,7 @@ def parse_export_selector(tokens: Sequence[str]) -> tuple[Filter, ...]:
             )
         op = tokens[index + 1]
         if op not in FILTER_OPS:
-            raise ClientError(
-                f"unknown filter operator {op!r} after field {field!r}",
-            )
+            raise ClientError(f"unknown filter operator {op!r} after field {field!r}")
         if op in VALUELESS_FILTER_OPS:
             value, index = "", index + 2
         elif index + 2 >= len(tokens):
@@ -516,9 +510,7 @@ def parse_metric_action(tokens: Sequence[str]) -> MetricAction:
         elif word == "limit":
             limit = _parse_metric_limit(
                 required_token(
-                    tokens,
-                    index + 1,
-                    "'limit' requires a positive integer",
+                    tokens, index + 1, "'limit' requires a positive integer"
                 ),
             )
             index += 2
@@ -785,10 +777,7 @@ def consume_ref(
                 seq=parse_sequence_number(seq_token),
             ), 2
         if UUID_RE.match(seq_token):
-            return UuidRef(
-                uuid=uuid.UUID(seq_token),
-                expected_kind=parse_kind(head),
-            ), 2
+            return UuidRef(uuid=uuid.UUID(seq_token), expected_kind=parse_kind(head)), 2
         raise ClientError(
             f"expected seq number or uuid after kind {head!r}, got {seq_token!r}",
         )

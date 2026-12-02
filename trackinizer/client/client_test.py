@@ -21,12 +21,7 @@ from treekle import PlainTree, from_plain, json_loads
 import httpx2
 import pytest
 
-from trackinizer.client.client import (
-    ArtifactRevision,
-    Client,
-    EdgeWrite,
-    server_url,
-)
+from trackinizer.client.client import ArtifactRevision, Client, EdgeWrite, server_url
 from trackinizer.client.errors import ClientError
 from trackinizer.trax import connection, profile
 from trackinizer.trax.conftest import FakeClient
@@ -40,11 +35,7 @@ from trackinizer.wire.routes import (
 )
 from trackinizer.wire.seq_ranges import SeqRange
 from trackinizer.wire.wire_code import CODE_BLOBS_PATH, CODE_MISSING_PATH
-from trackinizer.wire.wire_daemon import (
-    ENROLL_PATH,
-    HEARTBEAT_PATH,
-    JOIN_PATH,
-)
+from trackinizer.wire.wire_daemon import ENROLL_PATH, HEARTBEAT_PATH, JOIN_PATH
 from trackinizer.wire.wire_export import EXPORT_API_PATH
 from trackinizer.wire.wire_host_job import (
     HOST_JOB_CANCEL_PATH,
@@ -62,11 +53,7 @@ from trackinizer.wire.wire_host_job import (
     ReadRefused,
     ReadReply,
 )
-from trackinizer.wire.wire_hosts import (
-    HOST_PATH,
-    HOSTS_PATH,
-    MAX_HOW_CHARS,
-)
+from trackinizer.wire.wire_hosts import HOST_PATH, HOSTS_PATH, MAX_HOW_CHARS
 from trackinizer.wire.wire_job import (
     JOB_CANCEL_PATH,
     JOB_GRANT_PATH,
@@ -83,16 +70,9 @@ from trackinizer.wire.wire_job import (
 )
 from trackinizer.wire.wire_metrics import MetricPoint
 from trackinizer.wire.wire_metrics_query import MetricMaskClause
-from trackinizer.wire.wire_session_ir import (
-    ManifestBody,
-    RecordBody,
-)
+from trackinizer.wire.wire_session_ir import ManifestBody, RecordBody
 from trackinizer.wire.wire_session_relay import ProcessSpec
-from trackinizer.wire.wire_sessions import (
-    SessionAgent,
-    SessionEnd,
-    SessionStart,
-)
+from trackinizer.wire.wire_sessions import SessionAgent, SessionEnd, SessionStart
 from trackinizer.wire.wire_terminals import (
     HOST_TERMINAL_WAIT_PATH,
     TERMINAL_HOSTS_CHANGES_PATH,
@@ -198,10 +178,7 @@ class _ClientSpy(Client):
 
 class TestFlags:
     @pytest.fixture(autouse=True)
-    def _isolated_config(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def _isolated_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("TRACKINIZER_PROFILE", raising=False)
         monkeypatch.delenv("TRACKINIZER_URL", raising=False)
 
@@ -482,10 +459,7 @@ class TestRequests:
     def test_http_error_carries_structured_code(self) -> None:
         def handler(request: httpx2.Request) -> httpx2.Response:
             del request
-            return httpx2.Response(
-                409,
-                json={"detail": "clash", "code": "conflict"},
-            )
+            return httpx2.Response(409, json={"detail": "clash", "code": "conflict"})
 
         with Client("https://server") as client:
             _install_mock_transport(client, handler)
@@ -906,20 +880,14 @@ class TestClientErrorContract:
         assert str(raised.value).startswith("/api/inquiries/Issue/4 returned")
 
     @pytest.mark.parametrize("payload", [[], 7], ids=["list", "scalar"])
-    def test_submit_rejects_non_mapping_responses(
-        self,
-        payload: PlainTree,
-    ) -> None:
+    def test_submit_rejects_non_mapping_responses(self, payload: PlainTree) -> None:
         with _answering(payload) as client, pytest.raises(ClientError) as raised:
             client.submit("Issue", {"title": "x"})
 
         assert str(raised.value).startswith("/api/inquiries/issue returned")
 
     @pytest.mark.parametrize("found", [[], 7], ids=["list", "scalar"])
-    def test_resolve_ids_rejects_non_mapping_found(
-        self,
-        found: PlainTree,
-    ) -> None:
+    def test_resolve_ids_rejects_non_mapping_found(self, found: PlainTree) -> None:
         with _answering({"found": found}) as client, pytest.raises(ClientError):
             client.resolve_ids([UuidRef(uuid=uuid.UUID(int=1))])
 
@@ -928,10 +896,7 @@ class TestClientErrorContract:
         [None, {}, "00000000-0000-0000-0000-000000000001"],
         ids=["null", "mapping", "uuid-string"],
     )
-    def test_submit_batch_rejects_non_list_ids(
-        self,
-        ids: PlainTree,
-    ) -> None:
+    def test_submit_batch_rejects_non_list_ids(self, ids: PlainTree) -> None:
         with _answering({"ids": ids}) as client, pytest.raises(ClientError):
             client.submit_batch([("Issue", {"title": "x"})])
 
@@ -973,12 +938,7 @@ class TestClientErrorContract:
 class TestClientMethods:
     def test_resolve_seq_and_uuid_refs(self) -> None:
         target_id = uuid.uuid4()
-        client = _ClientSpy(
-            get_results=[
-                {"id": str(target_id)},
-                {"kind": "Issue"},
-            ],
-        )
+        client = _ClientSpy(get_results=[{"id": str(target_id)}, {"kind": "Issue"}])
         assert client.resolve_id(SeqRef(kind="Issue", seq=4)) == ("Issue", target_id)
         assert client.resolve_id(UuidRef(uuid=target_id)) == ("Issue", target_id)
         assert client.get_calls[0][0] == "/api/inquiries/Issue/4"
@@ -1078,12 +1038,7 @@ class TestClientMethods:
                 "limit": [str(DEFAULT_LIST_LIMIT)],
                 "offset": ["0"],
             },
-            {
-                "kind": ["Belief"],
-                "status": ["active"],
-                "limit": ["7"],
-                "offset": ["3"],
-            },
+            {"kind": ["Belief"], "status": ["active"], "limit": ["7"], "offset": ["3"]},
         ]
 
     @pytest.mark.parametrize("payload", [{"rows": []}, [1]])
@@ -1118,10 +1073,7 @@ class TestClientMethods:
         assert (
             client.list_kind(
                 "Issue",
-                seq_ranges=(
-                    SeqRange(start=222, stop=260),
-                    SeqRange(start=279),
-                ),
+                seq_ranges=(SeqRange(start=222, stop=260), SeqRange(start=279)),
             )
             == []
         )
@@ -1216,13 +1168,7 @@ class TestClientMethods:
         client = _ClientSpy(post_result={"id": str(target_id)})
         assert client.submit("Issue", {"title": "x"}) == target_id
         client.edit(target_id, "title", "y", actor="alice", reason="why")
-        client.add_edge(
-            target_id,
-            target_id,
-            "narrows",
-            actor="alice",
-            priority=10,
-        )
+        client.add_edge(target_id, target_id, "narrows", actor="alice", priority=10)
         client.annotate_edge(
             target_id,
             target_id,
@@ -1479,10 +1425,7 @@ class TestClientMethods:
         base = f"/api/edges/{target_id}/narrows/{target_id}"
         sent = [(m, p) for m, p, _ in client.request_calls]
         # Priority landed first, note failed; valence/labels never sent.
-        assert sent == [
-            ("PUT", f"{base}/priority"),
-            ("PUT", f"{base}/note"),
-        ]
+        assert sent == [("PUT", f"{base}/priority"), ("PUT", f"{base}/note")]
 
     def test_author_primitives_dispatch_to_paper_authors_route(self) -> None:
         """``add_author``/``remove_author`` PATCH the Paper authors byline.
@@ -1708,10 +1651,7 @@ def test_server_url_rejects_malformed_host_or_port(raw: str) -> None:
         server_url(raw, "test")
 
 
-@pytest.mark.parametrize(
-    "raw",
-    ["https://example.com:8765", "https://example.com"],
-)
+@pytest.mark.parametrize("raw", ["https://example.com:8765", "https://example.com"])
 def test_server_url_accepts_valid_host_and_port(raw: str) -> None:
     """A well-formed host (with or without a port) still passes unchanged."""
     assert server_url(raw, "test") == raw
@@ -2208,13 +2148,7 @@ def test_append_records_with_no_arguments_sends_a_bare_body() -> None:
         _install_mock_transport(client, handler)
         _ = client.append_records(uuid.uuid4())
 
-    assert sent == [
-        {
-            "name": "",
-            "manifest": None,
-            "records": [],
-        },
-    ]
+    assert sent == [{"name": "", "manifest": None, "records": []}]
 
 
 def test_append_records_posts_the_file_its_manifest_and_records() -> None:
@@ -2360,9 +2294,7 @@ def test_list_kind_sends_its_defaults_under_the_servers_parameter_names() -> Non
         rows = client.list_kind("Issue", status="active", limit=7)
 
     assert rows == [{"id": "a"}]
-    assert seen == [
-        {"kind": "Issue", "status": "active", "limit": "7", "offset": "0"},
-    ]
+    assert seen == [{"kind": "Issue", "status": "active", "limit": "7", "offset": "0"}]
 
 
 @pytest.mark.parametrize("payload", [{"rows": []}, [1]])
@@ -2526,9 +2458,7 @@ def test_submit_batch_rejects_body_kind_conflict() -> None:
     """
     client = _ClientSpy(post_result={"ids": []})
     with pytest.raises(ClientError, match="kind"):
-        client.submit_batch(
-            [("Issue", {"title": "x", "kind": "Belief"})],
-        )
+        client.submit_batch([("Issue", {"title": "x", "kind": "Belief"})])
     # No request was issued -- the guard fires before the POST.
     assert client.request_calls == []
 
@@ -2548,9 +2478,7 @@ def test_submit_batch_accepts_matching_or_absent_body_kind() -> None:
     assert items[1]["kind"] == "Belief"
 
 
-def test_annotate_edge_accepts_metadata_kwargs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_annotate_edge_accepts_metadata_kwargs(monkeypatch: pytest.MonkeyPatch) -> None:
     """``annotate_edge`` issues one PUT per sent metadata field.
 
     The REST surface exposes one route per annotation field
@@ -2611,9 +2539,7 @@ class TestSessionMethods:
     def test_append_records_posts_the_batch_and_parses_the_answer(self) -> None:
         sid = uuid.uuid4()
         ir_id = uuid.uuid4()
-        client = _ClientSpy(
-            post_result={"part": 2, "written": 1, "skipped": 4},
-        )
+        client = _ClientSpy(post_result={"part": 2, "written": 1, "skipped": 4})
         resp = client.append_records(
             sid,
             name="a.jsonl",
@@ -2986,9 +2912,7 @@ class TestCodeMethods:
         }
         assert (head.record_id, head.file_count) == (record, 1)
 
-    def test_code_snapshot_is_none_on_404_and_raises_on_any_other_refusal(
-        self,
-    ) -> None:
+    def test_code_snapshot_is_none_on_404_and_raises_on_any_other_refusal(self) -> None:
         record = uuid.uuid4()
         answers = iter(
             (
@@ -3364,9 +3288,7 @@ class TestHostHostMethods:
 
         assert "C" * 43 not in str(err.value)
 
-    def test_heartbeat_host_posts_to_the_hosts_path_with_the_credential(
-        self,
-    ) -> None:
+    def test_heartbeat_host_posts_to_the_hosts_path_with_the_credential(self) -> None:
         seen: list[httpx2.Request] = []
 
         def handler(request: httpx2.Request) -> httpx2.Response:
@@ -3411,12 +3333,7 @@ class TestHostHostMethods:
         seen: list[httpx2.Request] = []
         answers: list[object] = [
             None,
-            {
-                "terminal_id": str(_HOST_ID),
-                "opener": "ada@x.y",
-                "rows": 24,
-                "cols": 80,
-            },
+            {"terminal_id": str(_HOST_ID), "opener": "ada@x.y", "rows": 24, "cols": 80},
         ]
 
         def handler(request: httpx2.Request) -> httpx2.Response:
@@ -3598,9 +3515,7 @@ class TestTerminalMethods:
         ]
         assert bare.terminals == []
 
-    def test_hosts_version_holds_past_its_wait_and_names_what_it_holds(
-        self,
-    ) -> None:
+    def test_hosts_version_holds_past_its_wait_and_names_what_it_holds(self) -> None:
         seen: list[httpx2.Request] = []
 
         def handler(request: httpx2.Request) -> httpx2.Response:
@@ -3676,10 +3591,7 @@ class TestTerminalMethods:
             with pytest.raises(ClientError) as err:
                 client.open_terminal(OpenTerminal(host="gx10", rows=40, cols=120))
 
-        assert (err.value.status_code, err.value.code) == (
-            403,
-            "terminal_forbidden",
-        )
+        assert (err.value.status_code, err.value.code) == (403, "terminal_forbidden")
 
 
 class TestMetricQueries:
@@ -3725,10 +3637,7 @@ class TestMetricQueries:
 
     @pytest.mark.parametrize(
         "experiments",
-        [
-            [],
-            [uuid.uuid4(), Filter(field="labels", op="is", value="x")],
-        ],
+        [[], [uuid.uuid4(), Filter(field="labels", op="is", value="x")]],
         ids=["empty", "ids-and-filters"],
     )
     def test_rank_metrics_refuses_a_bad_selection_as_a_client_error(
@@ -3789,10 +3698,7 @@ _JOB_GRANT: dict[str, object] = {
 }
 
 
-def _job_client(
-    seen: list[httpx2.Request],
-    *answers: httpx2.Response,
-) -> Client:
+def _job_client(seen: list[httpx2.Request], *answers: httpx2.Response) -> Client:
     queue = list(answers)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -4036,10 +3942,7 @@ class TestJobMethods:
             422,
             json={"detail": {"code": "bad_secret", "input": "hf_SECRETVALUE"}},
         )
-        with (
-            _job_client(seen, echo) as client,
-            pytest.raises(ClientError) as err,
-        ):
+        with _job_client(seen, echo) as client, pytest.raises(ClientError) as err:
             client.job_put_secret("HF_TOKEN", "hf_SECRETVALUE")
 
         assert "hf_SECRETVALUE" not in str(err.value)
@@ -4103,9 +4006,7 @@ class TestHostJobMethods:
 
         # A retry after a lost answer would queue the job twice.
         assert err.value.status_code == 503
-        assert [(r.method, r.url.path) for r in seen] == [
-            ("POST", HOST_JOBS_PATH),
-        ] * 2
+        assert [(r.method, r.url.path) for r in seen] == [("POST", HOST_JOBS_PATH)] * 2
         assert json_loads(seen[0].content) == body.model_dump(mode="json")
         assert (job.id, job.host, job.state) == (8, "gx10", "running")
 
@@ -4182,10 +4083,7 @@ class TestHostJobMethods:
         assert [(r.method, r.url.path) for r in seen] == [
             ("GET", HOST_WORK_PATH.format(host_id=host)),
             ("POST", HOST_JOB_REPORT_PATH.format(host_id=host, job_id=8)),
-            (
-                "POST",
-                HOST_READ_REPLY_PATH.format(host_id=host, read_id=read_id),
-            ),
+            ("POST", HOST_READ_REPLY_PATH.format(host_id=host, read_id=read_id)),
         ]
         assert dict(seen[0].url.params) == {"instance": str(instance), "wait_sec": "25"}
         assert (_read_timeout(seen[0]) or 0) > 25
@@ -4360,10 +4258,7 @@ def test_rank_metrics_preserves_selection_controls_and_ranked_rows(
     assert [
         (row.experiment_id, row.point.key, row.point.step, row.point.value)
         for row in ranked
-    ] == [
-        (experiments[1], "loss", 7, 0.25),
-        (experiments[0], "loss", 9, 0.75),
-    ]
+    ] == [(experiments[1], "loss", 7, 0.25), (experiments[0], "loss", 9, 0.75)]
     [request] = sent
     assert (request.method, request.url.path) == ("POST", "/api/metrics/rank")
     assert json_loads(request.content) == {
@@ -4408,9 +4303,7 @@ def test_list_kind_all_keeps_selectors_and_page_cap_on_every_request() -> None:
         )
 
     assert rows == [*full_page, {"seq": MAX_LIST_LIMIT}]
-    assert [(r.method, r.url.path) for r in sent] == [
-        ("GET", "/api/inquiries"),
-    ] * 2
+    assert [(r.method, r.url.path) for r in sent] == [("GET", "/api/inquiries")] * 2
     assert [parse_qsl(r.url.query.decode()) for r in sent] == [
         [
             ("kind", "Issue"),
@@ -4597,10 +4490,7 @@ def test_error_text_truncates_only_past_the_2048_character_boundary(
     assert raised.value.status_code == 400
 
 
-def _recording(
-    sent: list[httpx2.Request],
-    *answers: httpx2.Response,
-) -> Client:
+def _recording(sent: list[httpx2.Request], *answers: httpx2.Response) -> Client:
     """Return a client that records each request and answers ``answers`` in order."""
     queue = list(answers)
 
@@ -4683,10 +4573,7 @@ class TestWaitUntilReady:
 
         assert next(answers, "drained") == "drained"
 
-    def test_a_dead_server_fails_at_once(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_a_dead_server_fails_at_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         sent: list[httpx2.Request] = []
         pauses: list[float] = []
 
@@ -5010,9 +4897,7 @@ def test_a_request_allowed_no_attempts_sends_nothing() -> None:
     assert sent == []
 
 
-def _transport_records(
-    caplog: pytest.LogCaptureFixture,
-) -> list[dict[str, object]]:
+def _transport_records(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
     return [
         from_plain(record.__dict__, dict[str, object])
         for record in caplog.records
@@ -5026,10 +4911,7 @@ class TestRetryBackoff:
     @pytest.fixture
     def slept(self, monkeypatch: pytest.MonkeyPatch) -> list[float]:
         waits: list[float] = []
-        monkeypatch.setattr(
-            "trackinizer.client.client.time.sleep",
-            waits.append,
-        )
+        monkeypatch.setattr("trackinizer.client.client.time.sleep", waits.append)
         return waits
 
     @pytest.mark.parametrize("status", [500, 502, 503, 504])
@@ -5095,9 +4977,7 @@ def test_the_idempotency_key_is_sent_with_its_canonical_casing() -> None:
     [request] = sent
     assert [
         name for name, _ in request.headers.raw if name.lower() == b"idempotency-key"
-    ] == [
-        b"Idempotency-Key",
-    ]
+    ] == [b"Idempotency-Key"]
 
 
 @pytest.mark.parametrize(
@@ -5349,17 +5229,9 @@ _MALFORMED_ANSWERS: list[
         _bind(Client.submit_batch, [("Issue", {})]),
         ({"ids": ["x"]},),
     ),
-    (
-        "submit_batch_list",
-        _bind(Client.submit_batch, [("Issue", {})]),
-        ({"ids": {}},),
-    ),
+    ("submit_batch_list", _bind(Client.submit_batch, [("Issue", {})]), ({"ids": {}},)),
     ("submit_batch_field", _bind(Client.submit_batch, [("Issue", {})]), ({},)),
-    (
-        "resolve_ids_field",
-        _bind(Client.resolve_ids, [UuidRef(uuid=_ID)]),
-        ({},),
-    ),
+    ("resolve_ids_field", _bind(Client.resolve_ids, [UuidRef(uuid=_ID)]), ({},)),
     (
         "resolve_ids_mapping",
         _bind(Client.resolve_ids, [UuidRef(uuid=_ID)]),
@@ -5387,11 +5259,7 @@ _MALFORMED_ANSWERS: list[
     ("highlight", _bind(Client.highlight, _ID, ids=[]), ([],)),
     ("set_preferences", _bind(Client.set_preferences, _ID, change={}), ([],)),
     ("chat_window", _bind(Client.chat_window, _ID, hidden=True), ([],)),
-    (
-        "code_missing",
-        _bind(Client.code_missing, "a@x.y", hashes=[_CODE_SHA]),
-        ([],),
-    ),
+    ("code_missing", _bind(Client.code_missing, "a@x.y", hashes=[_CODE_SHA]), ([],)),
     (
         "code_put_blobs",
         _bind(Client.code_put_blobs, "a@x.y", blobs={_CODE_SHA: "abc"}),
@@ -5506,17 +5374,9 @@ _MALFORMED_ANSWERS: list[
     ("read_session_parts", _bind(Client.read_session_parts, _ID), ([],)),
     ("read_session_records", _bind(Client.read_session_records, _ID), ([],)),
     ("session_end", _bind(Client.session_end, _ID), ([],)),
-    (
-        "session_start",
-        _bind(Client.session_start, SessionStart(cli="codex")),
-        ([],),
-    ),
+    ("session_start", _bind(Client.session_start, SessionStart(cli="codex")), ([],)),
     ("terminal_hosts", _bind(Client.terminal_hosts), ([],)),
-    (
-        "wait_exec",
-        _bind(Client.wait_exec, _ID, instance=_INSTANCE, wait_sec=0),
-        ([],),
-    ),
+    ("wait_exec", _bind(Client.wait_exec, _ID, instance=_INSTANCE, wait_sec=0), ([],)),
     (
         "wait_host_work",
         _bind(Client.wait_host_work, _ID, instance=_INSTANCE, wait_sec=0),
@@ -5969,10 +5829,7 @@ def test_wait_until_ready_probes_every_quarter_second_for_thirty(
         raise httpx2.ConnectError("refused")
 
     monkeypatch.setattr("trackinizer.client.client.time.sleep", sleep)
-    monkeypatch.setattr(
-        "trackinizer.client.client.time.monotonic",
-        lambda: clock[0],
-    )
+    monkeypatch.setattr("trackinizer.client.client.time.monotonic", lambda: clock[0])
     with (
         Client("https://server", transport=httpx2.MockTransport(handler)) as client,
         pytest.raises(ClientError),

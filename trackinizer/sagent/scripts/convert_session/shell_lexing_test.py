@@ -140,11 +140,7 @@ def test_a_write_row_lifts(script: str, path: str, content: str) -> None:
         # which leaves ``x\nhi`` -- so the rendered line carries none either.
         ("printf hi >> a.txt", "a.txt", "+hi"),
         # An inline patch carries the diff itself.
-        (
-            "patch a.txt << 'EOF'\n-old\n+new\nEOF\n",
-            "a.txt",
-            "-old\n+new\n",
-        ),
+        ("patch a.txt << 'EOF'\n-old\n+new\nEOF\n", "a.txt", "-old\n+new\n"),
         # A rewrite states no diff: the file's new bytes were never printed.
         ("sed -i s/a/b/ a.txt", "a.txt", None),
         ("sed -i 's/a/b/g' a.txt", "a.txt", None),

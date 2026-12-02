@@ -195,9 +195,7 @@ async def test_context_compaction_notnull_finds_a_compacted_session(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_a_record_filter_composes_with_an_inquiries_filter(
-    store: Store,
-) -> None:
+async def test_a_record_filter_composes_with_an_inquiries_filter(store: Store) -> None:
     """Both clauses AND into one WHERE, over different tables."""
     wanted = await _session_with(
         store,

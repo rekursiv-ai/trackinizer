@@ -188,11 +188,7 @@ def person_audiences(
     return frozenset({OPEN, PRIVATE})
 
 
-def key_audiences(
-    owner: frozenset[str],
-    *,
-    open_into: str | None,
-) -> Audiences:
+def key_audiences(owner: frozenset[str], *, open_into: str | None) -> Audiences:
     """Apply a key's pin to what its owner holds.
 
     Args:
@@ -258,12 +254,7 @@ def caller_reader(
     )
 
 
-def visible_sql(
-    row: str,
-    *,
-    params: list[object],
-    reader: SessionReader,
-) -> str:
+def visible_sql(row: str, *, params: list[object], reader: SessionReader) -> str:
     """Return the test that keeps rows of a session whose transcript ``reader`` reads.
 
     The reader must hold the session's audience, and a private one only when
@@ -353,12 +344,7 @@ def hidden_exists_sql(
     )
 
 
-async def reads_session(
-    conn: Conn,
-    *,
-    reader: SessionReader,
-    session_id: UUID,
-) -> bool:
+async def reads_session(conn: Conn, *, reader: SessionReader, session_id: UUID) -> bool:
     """Say whether ``reader`` reads one session's transcript, by :func:`visible_sql`.
 
     Args:
@@ -371,11 +357,7 @@ async def reads_session(
 
     """
     params: list[object] = [session_id]
-    clause = visible_sql(
-        "target",
-        params=params,
-        reader=reader,
-    )
+    clause = visible_sql("target", params=params, reader=reader)
     return bool(
         await conn.fetchval(
             vetted_sql(

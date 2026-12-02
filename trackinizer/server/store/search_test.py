@@ -283,9 +283,7 @@ async def test_a_search_near_a_session_asks_the_vector_arm_for_it_and_reads_no_t
     assert arm.asked == [(near, True, 5)]
     assert [
         "left(r.text" in str(call.args[0]) for call in conn.fetch.await_args_list
-    ] == [
-        True,
-    ]
+    ] == [True]
     assert [(h.idx, h.source) for h in hits] == [(0, "semantic")]
     assert searched
     # The arm's test: no unit of a session it spawned or was spawned by, then the
@@ -518,10 +516,7 @@ async def test_empty_query_raises(store: Store) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("limit", "message"),
-    [
-        (0, r"limit must be in \[1, 200\]"),
-        (201, r"limit must be in \[1, 200\]"),
-    ],
+    [(0, r"limit must be in \[1, 200\]"), (201, r"limit must be in \[1, 200\]")],
     ids=["limit-zero", "limit-over"],
 )
 async def test_a_malformed_search_is_refused_before_any_read(
@@ -642,9 +637,7 @@ def test_merge_counts_a_repeated_position_once_and_reads_on_past_it() -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_search_excludes_the_stale_tail_after_a_compaction(
-    store: Store,
-) -> None:
+async def test_search_excludes_the_stale_tail_after_a_compaction(store: Store) -> None:
     """Neither arm serves rows a compaction-restart left beyond the live prefix.
 
     A shrunk part leaves its old tail rows (and their embeddings) on disk, inert;
@@ -1128,10 +1121,7 @@ async def test_every_embedded_unit_is_keyword_searchable(
         for query in ("findme", "notedword")
     ]
 
-    assert found == [
-        [(inquiry, "text", kind, "fts")],
-        [(other, field, "Issue", "fts")],
-    ]
+    assert found == [[(inquiry, "text", kind, "fts")], [(other, field, "Issue", "fts")]]
 
 
 @pytest.mark.db_pglite
@@ -1274,11 +1264,7 @@ def test_a_unit_is_read_at_each_end_and_a_session_end_by_its_audience() -> None:
             " AND EXISTS (SELECT 1 FROM inquiries s WHERE s.id = ",
             reference,
             " AND (s.kind <> 'AgentSession' OR ",
-            visible_sql(
-                "s",
-                params=expected,
-                reader=_ANYONE.reader,
-            ),
+            visible_sql("s", params=expected, reader=_ANYONE.reader),
             "))",
         )
         for reference in ("i.id", "NULLIF(split_part(v.field, ':', 3), '')::uuid")
@@ -1503,10 +1489,7 @@ def test_the_semantic_arms_test_splices_the_scope_test_of_a_single_row() -> None
 
     test = _kept_units(params, scope=_ANYONE)
 
-    kept = _kept(
-        expected,
-        scope=_ANYONE,
-    )
+    kept = _kept(expected, scope=_ANYONE)
     assert _spliced(test, once=[kept], twice=[])
     assert params == expected
 

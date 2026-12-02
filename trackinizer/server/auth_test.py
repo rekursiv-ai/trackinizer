@@ -381,10 +381,7 @@ class TestCurrentUser:
         ],
         ids=["credential", "enrollment", "gpu-box"],
     )
-    async def test_a_host_secret_is_401_before_any_lookup(
-        self,
-        bearer: str,
-    ) -> None:
+    async def test_a_host_secret_is_401_before_any_lookup(self, bearer: str) -> None:
         engine = FakeEngine()
         engine.conn.fetch.return_value = [_row(secret_hash=hash_secret(bearer))]
 
@@ -587,11 +584,7 @@ class TestCurrentUser:
         secret, _ = generate_token()
         engine = FakeEngine()
         engine.conn.fetch.return_value = [
-            _row(
-                secret_hash=hash_secret(secret),
-                user_role="admin",
-                key_role="writer",
-            ),
+            _row(secret_hash=hash_secret(secret), user_role="admin", key_role="writer"),
         ]
         identity = await current_user(_request_with(engine, f"Bearer {secret}"))
         assert identity.role == "writer"
@@ -604,11 +597,7 @@ class TestCurrentUser:
         secret, _ = generate_token()
         engine = FakeEngine()
         engine.conn.fetch.return_value = [
-            _row(
-                secret_hash=hash_secret(secret),
-                user_role="writer",
-                key_role="admin",
-            ),
+            _row(secret_hash=hash_secret(secret), user_role="writer", key_role="admin"),
         ]
         identity = await current_user(_request_with(engine, f"Bearer {secret}"))
         assert identity.role == "writer"
@@ -1181,10 +1170,7 @@ class TestBearerAudiences:
         secret, _ = generate_token()
         engine = FakeEngine()
         engine.conn.fetch.return_value = [
-            _row(
-                secret_hash=hash_secret(secret),
-                email="ada@example.com",
-            ),
+            _row(secret_hash=hash_secret(secret), email="ada@example.com"),
         ]
         store = Store(cast(DatabaseEngine, engine))
         monkeypatch.setattr(auth, "monotonic_clock", lambda: 1_000.0)
@@ -1617,12 +1603,7 @@ class TestProcessKeyRoutes:
     ) -> None:
         route = dict(iter_route_leaves(_served_app()))[path]
         assert (
-            await _let_through(
-                route,
-                method=method,
-                named=named,
-                spawned_below=below,
-            )
+            await _let_through(route, method=method, named=named, spawned_below=below)
             is allowed
         )
 
@@ -2679,9 +2660,7 @@ class TestCurrentUserSession:
         )
         # A test that skips the lifespan leaves the app without a config.
         cast("MagicMock", request).app = SimpleNamespace(
-            state=SimpleNamespace(
-                store=Store(cast(DatabaseEngine, engine)),
-            ),
+            state=SimpleNamespace(store=Store(cast(DatabaseEngine, engine))),
         )
         with pytest.raises(HTTPException) as exc_info:
             await current_user(request)
@@ -2906,13 +2885,7 @@ class TestEffectiveRole:
 
     def test_equal_roles_pass_through(self) -> None:
         for r in ("viewer", "writer", "admin"):
-            assert (
-                effective_role(
-                    r,
-                    r,
-                )
-                == r
-            )
+            assert effective_role(r, r) == r
 
 
 # ---- create_api_key + set_api_key_role tests ------------------------------
@@ -3086,9 +3059,7 @@ class TestCreateApiKeyAudiences:
         assert insert.args[7] == "staff"
 
     @pytest.mark.asyncio
-    async def test_a_browser_mint_with_no_request_leaves_the_key_unpinned(
-        self,
-    ) -> None:
+    async def test_a_browser_mint_with_no_request_leaves_the_key_unpinned(self) -> None:
         minter = _minter(read={"open", "staff"}, opening={"open", "staff"})
         (insert,) = await _mint(minter)
         assert insert.args[7] is None

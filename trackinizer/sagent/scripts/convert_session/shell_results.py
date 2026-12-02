@@ -607,11 +607,7 @@ def _quoted_heredoc(script: str) -> tuple[str, str, int] | None:
     # raw lines: ``<<-`` stripped tabs from ``lines``, not from the source.
     raw = script[match.end() :].split("\n")
     end = match.end() + sum(len(line) + 1 for line in raw[:at]) + len(raw[at])
-    return (
-        f"{script[: match.start()]}<< {delimiter}\n{body}{delimiter}\n",
-        body,
-        end,
-    )
+    return (f"{script[: match.start()]}<< {delimiter}\n{body}{delimiter}\n", body, end)
 
 
 # Agents author files this way constantly; 4.6% of 1351 captured claude commands carry a

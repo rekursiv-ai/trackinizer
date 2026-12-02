@@ -131,12 +131,7 @@ def test_context_graph_bounds_its_reach_and_its_highlight() -> None:
         "wide",
     )
     hops = described.parameter_schema["hops"]
-    assert (hops.type, hops.default, hops.minimum, hops.maximum) == (
-        "integer",
-        2,
-        1,
-        3,
-    )
+    assert (hops.type, hops.default, hops.minimum, hops.maximum) == ("integer", 2, 1, 3)
     highlight = described.parameter_schema["highlight"]
     assert (highlight.type, highlight.default, highlight.max_length) == (
         "string",

@@ -39,10 +39,7 @@ if TYPE_CHECKING:
     from trackinizer.server.store.core import Store
 
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 
 async def test_a_writer_lists_and_reads_hosts_sorted_by_name(
@@ -218,10 +215,7 @@ async def test_labels_are_added_then_removed_idempotently(
         json={"add": ["tmp", "spot"], "remove": ["tmp", "absent"]},
     )
     removed = await client.patch(_labels_path("dev-1"), json={"remove": ["a100"]})
-    removed_again = await client.patch(
-        _labels_path("dev-1"),
-        json={"remove": ["a100"]},
-    )
+    removed_again = await client.patch(_labels_path("dev-1"), json={"remove": ["a100"]})
 
     assert (first.status_code, first.content) == (204, b"")
     assert [

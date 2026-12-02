@@ -256,13 +256,7 @@ class TestCreateTokenAudiences:
         assert body["open_into"] == "open"
         assert _insert_pin(engine) == "open"
 
-    @pytest.mark.parametrize(
-        "limits",
-        [
-            {"open_into": "gold"},
-            {"open_into": ""},
-        ],
-    )
+    @pytest.mark.parametrize("limits", [{"open_into": "gold"}, {"open_into": ""}])
     def test_a_name_that_is_no_audience_is_422(
         self,
         limits: dict[str, object],
@@ -408,10 +402,7 @@ class TestSetTokenRole:
         client, _store, engine = route_client
         engine.conn.fetchval = AsyncMock(return_value="writer")
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "writer"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "writer"})
         assert r.status_code == 200, r.text
         assert r.json() == {"ok": True, "role": "writer"}
         sqls = [_sql(c) for c in engine.conn.execute.call_args_list]
@@ -425,10 +416,7 @@ class TestSetTokenRole:
         # runs -- the ceiling check is the trust boundary.
         client, _store, engine = route_client
         engine.conn.fetchval = AsyncMock(return_value="writer")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 403
         sqls = [_sql(c) for c in engine.conn.execute.call_args_list]
         assert not any("UPDATE api_keys SET role" in s for s in sqls)
@@ -442,10 +430,7 @@ class TestSetTokenRole:
         client, _store, engine = route_client
         engine.conn.fetchval = AsyncMock(return_value="writer")
         engine.conn.execute = AsyncMock(return_value="UPDATE 0")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 404
 
     def test_scoped_key_cannot_retier_above_its_ceiling(
@@ -472,10 +457,7 @@ class TestSetTokenRole:
         app.dependency_overrides[current_user] = viewer_key_of_admin_user
         # User role "admin"; existence probe finds the owned live key.
         engine.conn.fetchval = AsyncMock(side_effect=["admin", 1])
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 403, r.text
         sqls = [_sql(c) for c in engine.conn.execute.call_args_list]
         assert not any("UPDATE api_keys SET role" in s for s in sqls)
@@ -498,10 +480,7 @@ class TestSetTokenRole:
 
         engine.conn.fetchval = AsyncMock(side_effect=_fetchval)
         engine.conn.execute = AsyncMock(return_value="UPDATE 0")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 404
 
     def test_rejects_bogus_role(

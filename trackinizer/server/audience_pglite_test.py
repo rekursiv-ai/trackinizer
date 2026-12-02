@@ -147,11 +147,7 @@ async def test_a_store_read_that_names_no_reader_reads_nothing(store: Store) -> 
     sessions = await _seed_cast(store)
     await _record(store, session=sessions["s_open"])
     ids = list(sessions.values())
-    every = SessionReader(
-        audiences=AUDIENCES,
-        every_session=True,
-        oversight=True,
-    )
+    every = SessionReader(audiences=AUDIENCES, every_session=True, oversight=True)
 
     assert await visible_ids(store, NOBODY, ids) == set()
     assert await unhidden_ids(store, NOBODY, ids) == set()
@@ -159,9 +155,7 @@ async def test_a_store_read_that_names_no_reader_reads_nothing(store: Store) -> 
     assert len(await store.read_feed(scope=FeedScope(reader=every))) == 1
 
 
-async def test_hidden_false_drops_private_from_listings_not_reads(
-    store: Store,
-) -> None:
+async def test_hidden_false_drops_private_from_listings_not_reads(store: Store) -> None:
     """A listing asks for no private session; a read by id keeps it."""
     sessions = await _seed_cast(store)
     ann = cast_reader("ann", orgs="single")

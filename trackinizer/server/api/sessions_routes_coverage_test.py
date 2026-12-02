@@ -12,9 +12,7 @@ from trackinizer.conftest import make_store
 from trackinizer.server.api import sessions_routes
 from trackinizer.server.api.conftest import make_test_identity
 from trackinizer.types.inquiries import AgentSession
-from trackinizer.wire.wire_sessions import (
-    SendMessage,
-)
+from trackinizer.wire.wire_sessions import SendMessage
 
 
 @pytest.mark.asyncio
@@ -53,22 +51,13 @@ async def test_attach_requires_write_access_and_chat_run_permission(
     identity = make_test_identity(role="viewer")
     session = AgentSession(opened_by_api_key_id=identity.api_key_id)
     request = Request(
-        {
-            "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store),
-            ),
-        },
+        {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(store=store))},
     )
     monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
     access = AsyncMock()
     monkeypatch.setattr(sessions_routes, "require_session_access", access)
     assert (
-        await sessions_routes._require_attach(
-            request,
-            identity,
-            session_id=session.id,
-        )
+        await sessions_routes._require_attach(request, identity, session_id=session.id)
         is session
     )
     access.assert_awaited_once_with(request, identity, session=session, mode="write")

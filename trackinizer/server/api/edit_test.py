@@ -14,17 +14,11 @@ from treekle import from_plain
 import pytest
 
 from trackinizer.conftest import make_store, new_uuid, set_field_row
-from trackinizer.server.api.conftest import (
-    TEST_USER_EMAIL,
-    make_test_identity,
-)
+from trackinizer.server.api.conftest import TEST_USER_EMAIL, make_test_identity
 from trackinizer.server.api.edit import _run_compare_and_set
 from trackinizer.server.auth import AuthIdentity
 from trackinizer.wire.bodies import FieldSet
-from trackinizer.wire.routes import (
-    inquiry_field_path,
-    inquiry_field_routes,
-)
+from trackinizer.wire.routes import inquiry_field_path, inquiry_field_routes
 
 
 def test_compare_and_set_rejects_unwired_column() -> None:
@@ -250,10 +244,7 @@ class TestRoutes:
         client, _store, engine = route_client
         target = new_uuid()
         codechange = new_uuid()
-        set_field_row(
-            engine.conn,
-            {"experiment_codechanges": [], "kind": "Experiment"},
-        )
+        set_field_row(engine.conn, {"experiment_codechanges": [], "kind": "Experiment"})
         # The lock probe fetches first and finds no locked row. Then
         # ``add_codechange`` validates the target via lookup_kinds
         # (one fetch). After it, the emit_change cascade re-walks
@@ -497,10 +488,7 @@ class TestRoutes:
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
         client, _store, engine = route_client
-        set_field_row(
-            engine.conn,
-            {"paper_venue": "NeurIPS", "kind": "Paper"},
-        )
+        set_field_row(engine.conn, {"paper_venue": "NeurIPS", "kind": "Paper"})
         r = client.put(
             f"/api/paper/{new_uuid()}/venue",
             json={"value": "KDD", "actor": "u"},
@@ -513,10 +501,7 @@ class TestRoutes:
     ) -> None:
         """A value outside the closed ``Paper.PublicationType`` set is a 422."""
         client, _store, engine = route_client
-        set_field_row(
-            engine.conn,
-            {"paper_publication_type": "misc", "kind": "Paper"},
-        )
+        set_field_row(engine.conn, {"paper_publication_type": "misc", "kind": "Paper"})
         r = client.put(
             f"/api/paper/{new_uuid()}/publication_type",
             json={"value": "PUNCHCARD", "actor": "u"},
@@ -554,10 +539,7 @@ class TestRoutes:
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
         client, _store, engine = route_client
-        set_field_row(
-            engine.conn,
-            {"paper_venue": "NeurIPS", "kind": "Paper"},
-        )
+        set_field_row(engine.conn, {"paper_venue": "NeurIPS", "kind": "Paper"})
         r = client.request(
             "DELETE",
             f"/api/paper/{new_uuid()}/venue",
@@ -721,16 +703,10 @@ class TestCoverageRoutesAndCli:
             "url": "WebResult",
         }
         for field, (column, old, new, expected_status) in edit_values.items():
-            set_field_row(
-                engine.conn,
-                {column: old, "kind": kind_for_route[field]},
-            )
+            set_field_row(engine.conn, {column: old, "kind": kind_for_route[field]})
             path = inquiry_field_path(field).format(target_id=new_uuid())
             assert (
-                client.put(
-                    path,
-                    json={"value": new, "actor": "u"},
-                ).status_code
+                client.put(path, json={"value": new, "actor": "u"}).status_code
                 == expected_status
             )
         # List add via PATCH op=add for labels / subscribers.
@@ -743,10 +719,7 @@ class TestCoverageRoutesAndCli:
                 ).status_code
                 == 200
             )
-        set_field_row(
-            engine.conn,
-            {"paper_source": "doi:10.1/old", "kind": "Paper"},
-        )
+        set_field_row(engine.conn, {"paper_source": "doi:10.1/old", "kind": "Paper"})
         # Source is scheme-validated (<scheme>:<rest>); a schemed value passes.
         assert (
             client.put(

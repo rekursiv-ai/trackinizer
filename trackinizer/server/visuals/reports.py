@@ -505,10 +505,9 @@ class _Snapshot:
     conn: Conn
     policy: AccessPolicy
     principal: Principal | None
-    cache: dict[
-        tuple[uuid.UUID, uuid.UUID | None, str | None],
-        ArtifactCitation,
-    ] = field(default_factory=dict)
+    cache: dict[tuple[uuid.UUID, uuid.UUID | None, str | None], ArtifactCitation] = (
+        field(default_factory=dict)
+    )
 
     async def section(self, draft: ArtifactSectionDraft) -> ArtifactSection:
         """Freeze each finding and citation in one structured section.

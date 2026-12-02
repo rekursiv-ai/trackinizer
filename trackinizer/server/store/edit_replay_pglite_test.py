@@ -308,11 +308,7 @@ async def test_add_cost_retry_replays_after_subject_is_purged(store: Store) -> N
     key = uuid.uuid4()
     set_client_change_id(key)
     try:
-        first = await store.add_cost(
-            task,
-            Cost(agent_usd=1.0),
-            actor="scientist1",
-        )
+        first = await store.add_cost(task, Cost(agent_usd=1.0), actor="scientist1")
     finally:
         set_client_change_id(None)
     assert first == key
@@ -320,11 +316,7 @@ async def test_add_cost_retry_replays_after_subject_is_purged(store: Store) -> N
 
     set_client_change_id(key)
     try:
-        replay = await store.add_cost(
-            task,
-            Cost(agent_usd=1.0),
-            actor="scientist1",
-        )
+        replay = await store.add_cost(task, Cost(agent_usd=1.0), actor="scientist1")
     finally:
         set_client_change_id(None)
     assert replay == key
@@ -341,11 +333,7 @@ async def test_add_cost_zero_retry_reprobes_after_initial_visibility_miss(
     key = uuid.uuid4()
     set_client_change_id(key)
     try:
-        first = await store.add_cost(
-            task,
-            Cost(agent_usd=1.0),
-            actor="scientist1",
-        )
+        first = await store.add_cost(task, Cost(agent_usd=1.0), actor="scientist1")
     finally:
         set_client_change_id(None)
     assert first == key
@@ -354,11 +342,7 @@ async def test_add_cost_zero_retry_reprobes_after_initial_visibility_miss(
     monkeypatch.setattr(store, "_replay_field_change", probe)
     set_client_change_id(key)
     try:
-        replay = await store.add_cost(
-            task,
-            Cost(),
-            actor="scientist1",
-        )
+        replay = await store.add_cost(task, Cost(), actor="scientist1")
     finally:
         set_client_change_id(None)
     assert replay == key
@@ -375,24 +359,14 @@ async def test_set_cost_axis_identical_retry_returns_original_change(
     key = uuid.uuid4()
     set_client_change_id(key)
     try:
-        first = await store.set_cost_axis(
-            task,
-            "agent_usd",
-            2.0,
-            actor="scientist1",
-        )
+        first = await store.set_cost_axis(task, "agent_usd", 2.0, actor="scientist1")
     finally:
         set_client_change_id(None)
     assert first == key
 
     set_client_change_id(key)
     try:
-        replay = await store.set_cost_axis(
-            task,
-            "agent_usd",
-            2.0,
-            actor="scientist1",
-        )
+        replay = await store.set_cost_axis(task, "agent_usd", 2.0, actor="scientist1")
     finally:
         set_client_change_id(None)
     assert replay == key
@@ -409,12 +383,7 @@ async def test_set_cost_axis_negative_retry_reprobes_after_visibility_miss(
     key = uuid.uuid4()
     set_client_change_id(key)
     try:
-        first = await store.set_cost_axis(
-            task,
-            "agent_usd",
-            2.0,
-            actor="scientist1",
-        )
+        first = await store.set_cost_axis(task, "agent_usd", 2.0, actor="scientist1")
     finally:
         set_client_change_id(None)
     assert first == key
@@ -423,12 +392,7 @@ async def test_set_cost_axis_negative_retry_reprobes_after_visibility_miss(
     monkeypatch.setattr(store, "_replay_field_change", probe)
     set_client_change_id(key)
     try:
-        replay = await store.set_cost_axis(
-            task,
-            "agent_usd",
-            -1.0,
-            actor="scientist1",
-        )
+        replay = await store.set_cost_axis(task, "agent_usd", -1.0, actor="scientist1")
     finally:
         set_client_change_id(None)
     assert replay == key
@@ -503,14 +467,7 @@ async def test_list_mutation_drifted_retry_replays_before_reference_validation(
     assert replay == key
 
 
-_KEYED_EDITS = (
-    "title",
-    "priority",
-    "owner",
-    "judgement",
-    "app",
-    "label",
-)
+_KEYED_EDITS = ("title", "priority", "owner", "judgement", "app", "label")
 
 
 async def _keyed_edit(

@@ -161,10 +161,7 @@ class TestReadParts:
         parts = from_plain(body["parts"], list[object])
         assert [
             from_plain(from_plain(p, dict[str, object])["name"], str) for p in parts
-        ] == [
-            "a.jsonl",
-            "b.jsonl",
-        ]
+        ] == ["a.jsonl", "b.jsonl"]
 
     def test_an_empty_format_is_reported_not_hidden(
         self,
@@ -1144,9 +1141,7 @@ def test_an_upload_is_one_store_call_whose_records_reach_only_a_watching_viewer(
             ),
         ),
     )
-    append = AsyncMock(
-        return_value=AppendedPart(part=4, written=(1, 2), skipped=1),
-    )
+    append = AsyncMock(return_value=AppendedPart(part=4, written=(1, 2), skipped=1))
     monkeypatch.setattr(store, "append_session_part", append)
     # A read returns what the part's bound lets through: here 0 and 1 of 0..2.
     read = AsyncMock(return_value=[_row(0), _row(1)])

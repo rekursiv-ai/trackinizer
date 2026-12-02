@@ -13,11 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from trackinizer.server.audience import key_audiences
-from trackinizer.server.auth import (
-    AudienceCeilingError,
-    AuthIdentity,
-    mint_open_into,
-)
+from trackinizer.server.auth import AudienceCeilingError, AuthIdentity, mint_open_into
 from trackinizer.wire.audience import AUDIENCES
 
 

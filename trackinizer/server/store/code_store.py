@@ -33,11 +33,7 @@ from trackinizer.server.access_policy import inquiry_read_filter
 from trackinizer.server.audience import visible_sql
 from trackinizer.server.notify import tx
 from trackinizer.server.values import vetted_sql
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.wire.wire_code import (
     MAX_BLOB_BYTES,
     MAX_BLOBS_PER_REQUEST,
@@ -232,8 +228,7 @@ async def put_snapshot(
             body.parent_record_id,
         ):
             raise NoParentSnapshotError(
-                f"parent record {body.parent_record_id} holds no snapshot of this "
-                "owner",
+                f"parent record {body.parent_record_id} holds no snapshot of this owner",
             )
         sizes = await _sizes(conn, owner=body.owner, hashes=hashes)
         if len(sizes) < len(hashes):
@@ -478,11 +473,7 @@ async def _readable(
 ) -> _Held | None:
     """Read a record's snapshot when ``reader`` and ``principal`` may; None otherwise."""
     params: list[object] = [record_id, reader.email]
-    audience = visible_sql(
-        "i",
-        params=params,
-        reader=reader,
-    )
+    audience = visible_sql("i", params=params, reader=reader)
     predicate = inquiry_read_filter(
         "i.id",
         policy=policy,

@@ -18,10 +18,7 @@ from trackinizer.wire.wire_process_keys import (
     _route_union,
     listed_route,
 )
-from trackinizer.wire.wire_session_ir import (
-    session_parts_path,
-    session_records_path,
-)
+from trackinizer.wire.wire_session_ir import session_parts_path, session_records_path
 from trackinizer.wire.wire_session_relay import (
     SESSION_LINES_PATH,
     SESSION_PROCESS_PATH,

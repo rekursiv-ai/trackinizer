@@ -13,10 +13,7 @@ from treekle import PlainTree, mutable
 import pytest
 
 from trackinizer.sagent.journal.types import renamed_records
-from trackinizer.server.store.record_rename_runner import (
-    rename_shard,
-    renamed_text,
-)
+from trackinizer.server.store.record_rename_runner import rename_shard, renamed_text
 from trackinizer.types.session_records import legacy_tool_call, served_payload
 
 

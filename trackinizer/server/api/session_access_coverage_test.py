@@ -49,9 +49,7 @@ async def test_row_write_asks_policy_inside_transaction(
     request = Request(
         {
             "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store),
-            ),
+            "app": SimpleNamespace(state=SimpleNamespace(store=store)),
             "state": {},
         },
     )
@@ -106,12 +104,7 @@ async def test_session_row_guard_only_checks_sessions(kind: str | None) -> None:
         },
     )
     request = Request(
-        {
-            "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store),
-            ),
-        },
+        {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(store=store))},
     )
     await session_access.require_session_row_write(request, identity, target_id)
     assert engine.conn.fetchrow.await_count == 1
@@ -131,12 +124,7 @@ async def test_session_row_guard_refuses_hidden_audience_before_chat_writer() ->
         },
     )
     request = Request(
-        {
-            "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store),
-            ),
-        },
+        {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(store=store))},
     )
     with pytest.raises(HTTPException) as refused:
         await session_access.require_session_row_write(
@@ -152,12 +140,7 @@ async def test_session_row_guard_refuses_hidden_audience_before_chat_writer() ->
 async def test_absent_row_purge_does_not_require_ownership() -> None:
     store, engine = make_store()
     request = Request(
-        {
-            "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store),
-            ),
-        },
+        {"type": "http", "app": SimpleNamespace(state=SimpleNamespace(store=store))},
     )
     assert (
         await session_access.require_row_purge(

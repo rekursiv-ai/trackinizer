@@ -242,9 +242,7 @@ def test_an_unreadable_json_does_not_abort_the_walk(
         blocked.chmod(0o644)
 
 
-def test_a_named_unreadable_file_reports_why_not_a_wrong_shape(
-    tmp_path: Path,
-) -> None:
+def test_a_named_unreadable_file_reports_why_not_a_wrong_shape(tmp_path: Path) -> None:
     """Declining to DISCOVER a file is not the same as failing to read one.
 
     Sniffing answers ``""`` for a file it could not open as well as for one

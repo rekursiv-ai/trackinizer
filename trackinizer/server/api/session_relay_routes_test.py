@@ -843,11 +843,7 @@ async def test_a_revoked_process_key_stops_being_honoured_at_once(
     monkeypatch.setattr(store, "forget_bearer_identity_for_key", forgotten.append)
     process, host = UUID(int=2), UUID(int=3)
 
-    await session_relay_routes._revoke(
-        store,
-        process_id=process,
-        host_id=host,
-    )
+    await session_relay_routes._revoke(store, process_id=process, host_id=host)
 
     revoked = engine.conn.fetch.call_args
     assert revoked is not None

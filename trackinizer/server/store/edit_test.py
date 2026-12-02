@@ -594,11 +594,7 @@ class TestAddCostFloor:
         conn.fetchrow = AsyncMock(side_effect=fetchrow)
         store, _engine = make_store(conn)
         with pytest.raises(ConflictError, match="negative"):
-            await store.add_cost(
-                new_uuid(),
-                Cost(agent_usd=-1.0),
-                actor="alice",
-            )
+            await store.add_cost(new_uuid(), Cost(agent_usd=-1.0), actor="alice")
 
     @pytest.mark.asyncio
     async def test_negative_delta_does_not_emit_change_log(self) -> None:
@@ -632,11 +628,7 @@ class TestAddCostFloor:
         conn.fetchrow = AsyncMock(side_effect=fetchrow)
         store, _engine = make_store(conn)
         with pytest.raises(ConflictError):
-            await store.add_cost(
-                new_uuid(),
-                Cost(resource_usd=-0.5),
-                actor="alice",
-            )
+            await store.add_cost(new_uuid(), Cost(resource_usd=-0.5), actor="alice")
         sqls = executed_sql(conn)
         # Transaction rolled back: no audit row leaks.
         assert not any("INSERT INTO change_log" in sql for sql in sqls)
@@ -887,9 +879,7 @@ class TestNoOpAndRefusedEdits:
         assert not [s for s in executed_sql(conn) if "UPDATE inquiries" in s]
 
     @pytest.mark.asyncio
-    async def test_an_account_move_locks_and_validates_through_the_policy(
-        self,
-    ) -> None:
+    async def test_an_account_move_locks_and_validates_through_the_policy(self) -> None:
         conn = make_conn()
         set_field_row(conn, {"account": "old@example.com", "kind": "Issue"})
         conn.fetchval.return_value = 1

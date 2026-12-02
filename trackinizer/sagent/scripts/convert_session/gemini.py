@@ -153,12 +153,7 @@ def _read_message(message: Mapping[str, object]) -> Sequence[Stamped]:
     """Normalize one gemini message into its acts."""
     kind = read_or_default(message.get("type"), str, default="")
     if kind not in {"user", "gemini"}:
-        return [
-            UncategorizedRecord(
-                kind=kind,
-                payload=immutable(message),
-            ),
-        ]
+        return [UncategorizedRecord(kind=kind, payload=immutable(message))]
     # A modeled field of the wrong type raises, and the caller keeps the message whole.
     content = from_plain(message["content"], str) if "content" in message else ""
     spelled = from_plain(message["timestamp"], str) if "timestamp" in message else None
@@ -205,9 +200,7 @@ def _read_message(message: Mapping[str, object]) -> Sequence[Stamped]:
 
 # Every value THAWED: a record's residual is frozen to arbitrary depth, and ``json``
 # cannot encode the ``mappingproxy`` a one-level copy leaves inside.
-def _write_messages(
-    records: Iterable[SessionRecord],
-) -> list[MutablePlainTree]:
+def _write_messages(records: Iterable[SessionRecord]) -> list[MutablePlainTree]:
     """Rebuild the document's message list from the stream's records."""
     out: list[MutablePlainTree] = []
     # The last message written, when it is a ``gemini`` turn a call can join.
@@ -352,9 +345,6 @@ def _read(text: str) -> list[SessionRecord]:
             out.extend(_read_message(from_plain(message, dict[str, object])))
         except ReadError:
             out.append(
-                UncategorizedRecord(
-                    kind="",
-                    payload=immutable({"$message": message}),
-                ),
+                UncategorizedRecord(kind="", payload=immutable({"$message": message})),
             )
     return out

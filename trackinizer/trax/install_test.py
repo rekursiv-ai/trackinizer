@@ -13,13 +13,7 @@ from treekle import json_dumps, json_loads
 import pytest
 
 from trackinizer.lib.posix.rename import rename_noreplace
-from trackinizer.trax.install import (
-    TARGETS,
-    InstallError,
-    Skill,
-    install,
-    uninstall,
-)
+from trackinizer.trax.install import TARGETS, InstallError, Skill, install, uninstall
 
 import trackinizer.trax.install as install_module
 
@@ -691,11 +685,7 @@ def test_publication_preserves_a_concurrent_empty_directory(
     monkeypatch.setattr(
         install_module,
         "rename_noreplace",
-        partial(
-            _appear_before_rename,
-            rename=rename_noreplace,
-            appeared=appeared,
-        ),
+        partial(_appear_before_rename, rename=rename_noreplace, appeared=appeared),
     )
     with pytest.raises(InstallError):
         install(TARGETS["claude"])
@@ -766,9 +756,7 @@ def test_custom_skill_uninstall_does_not_require_its_source(
     assert uninstall(TARGETS["claude"], skill=custom) == destination
 
 
-def test_custom_skill_with_a_missing_extra_preserves_the_install(
-    custom: Skill,
-) -> None:
+def test_custom_skill_with_a_missing_extra_preserves_the_install(custom: Skill) -> None:
     destination, _ = install(TARGETS["claude"], skill=custom)
     custom.extras[0].unlink()
     with pytest.raises(InstallError, match="could not install"):

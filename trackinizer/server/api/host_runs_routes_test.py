@@ -17,12 +17,7 @@ import uuid
 
 import pytest
 
-from trackinizer.conftest import (
-    ExchangeEngine,
-    RecordingPolicy,
-    Says,
-    set_field_row,
-)
+from trackinizer.conftest import ExchangeEngine, RecordingPolicy, Says, set_field_row
 from trackinizer.server.access_policy import Principal
 from trackinizer.server.api._deps import Later
 from trackinizer.server.api.conftest import (

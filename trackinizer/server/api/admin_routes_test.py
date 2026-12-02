@@ -118,10 +118,7 @@ class TestAuthGating:
     ) -> None:
         client, _store, _engine = route_client
         clear_identity_override()
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 401
 
     def test_unauthenticated_disable_401(
@@ -181,10 +178,7 @@ class TestAuthGating:
     ) -> None:
         client, _store, _engine = route_client
         install_identity(make_test_identity(role="writer"))
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 403
 
     def test_non_admin_disable_403(
@@ -311,10 +305,7 @@ class TestAdminUsers:
         install_identity(make_test_identity(role="admin"))
         engine.conn.fetchval = AsyncMock(return_value="agent@service.invalid")
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 422, r.text
         assert "service account" in _json_detail(r)
         assert not any("UPDATE users SET role" in s for s in _executed_sql(engine))
@@ -330,10 +321,7 @@ class TestAdminUsers:
         engine.conn.fetchrow = AsyncMock(
             return_value={"target_is_admin_active": False, "other_admins": 1},
         )
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 200, r.text
         assert any("UPDATE users SET role" in s for s in _executed_sql(engine))
 
@@ -363,10 +351,7 @@ class TestAdminUsers:
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
         target = uuid.uuid4()
-        r = client.put(
-            f"/api/admin/users/{target}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/admin/users/{target}/role", json={"role": "admin"})
         assert r.status_code == 200, r.text
         assert r.json() == {"ok": True, "role": "admin"}
         sqls = _executed_sql(engine)
@@ -379,10 +364,7 @@ class TestAdminUsers:
         client, _store, engine = route_client
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute = AsyncMock(return_value="UPDATE 0")
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 404
 
     def test_role_change_rejects_bogus_role(
@@ -406,10 +388,7 @@ class TestAdminUsers:
         client, _store, engine = route_client
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute.return_value = "UPDATE 1"
-        r = client.put(
-            f"/api/admin/users/{TEST_USER_ID}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{TEST_USER_ID}/role", json={"role": "viewer"})
         assert r.status_code == 409, r.text
         assert not any(
             "UPDATE users SET role" in _sql(c.args[0])
@@ -537,10 +516,7 @@ class TestLastAdminGuard:
     def _stub_target_active_admin(cls, engine: FakeEngine, others: int) -> None:
         """Mock the guard row: target is an active admin with ``others`` peers."""
         engine.conn.fetchrow = AsyncMock(
-            return_value={
-                "target_is_admin_active": True,
-                "other_admins": others,
-            },
+            return_value={"target_is_admin_active": True, "other_admins": others},
         )
 
     def test_demote_last_admin_409(
@@ -552,10 +528,7 @@ class TestLastAdminGuard:
         engine.conn.execute.return_value = "UPDATE 1"
         self._stub_target_active_admin(engine, others=0)
         target = uuid.uuid4()
-        r = client.put(
-            f"/api/admin/users/{target}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{target}/role", json={"role": "viewer"})
         assert r.status_code == 409, r.text
         assert "last_admin" in _json_detail(r)
         assert not any(
@@ -606,15 +579,9 @@ class TestLastAdminGuard:
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
         engine.conn.fetchrow = AsyncMock(
-            return_value={
-                "target_is_admin_active": False,
-                "other_admins": 0,
-            },
+            return_value={"target_is_admin_active": False, "other_admins": 0},
         )
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 200, r.text
 
     def test_demote_when_peer_admin_exists_permitted(
@@ -625,10 +592,7 @@ class TestLastAdminGuard:
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
         self._stub_target_active_admin(engine, others=1)
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 200, r.text
 
     def test_role_change_to_admin_skips_guard(
@@ -640,10 +604,7 @@ class TestLastAdminGuard:
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
         # No fetchrow stub: the guard query should not run.
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 200, r.text
         assert engine.conn.fetchrow.call_count == 0
 
@@ -664,10 +625,7 @@ class TestLastAdminGuard:
         install_identity(make_test_identity(role="admin"))
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
         self._stub_target_active_admin(engine, others=1)
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 200, r.text
         sqls = _executed_sql(engine)
         assert sqls[0] == "BEGIN"
@@ -726,10 +684,7 @@ class TestLastAdminGuard:
         engine.conn.fetchrow = AsyncMock(
             return_value={"target_is_admin_active": False, "other_admins": 0},
         )
-        r = client.put(
-            f"/api/admin/users/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/admin/users/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 404
         sqls = _executed_sql(engine)
         assert sqls[0] == "BEGIN"

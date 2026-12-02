@@ -11,12 +11,7 @@ import json
 
 import pytest
 
-from trackinizer.conftest import (
-    FakeEngine,
-    executed_sql,
-    make_conn,
-    new_uuid,
-)
+from trackinizer.conftest import FakeEngine, executed_sql, make_conn, new_uuid
 from trackinizer.lib.postgres import Conn, DatabaseEngine
 from trackinizer.server.notify import (
     NOTIFICATION_BUFFER,
@@ -101,12 +96,7 @@ class TestTx:
         # Must not raise -- the transaction has committed; notify failures
         # are best-effort post-commit fanout.
         await _publish_notifications(
-            [
-                Notification(
-                    engine=cast(DatabaseEngine, engine),
-                    subject_id=new_uuid(),
-                ),
-            ],
+            [Notification(engine=cast(DatabaseEngine, engine), subject_id=new_uuid())],
         )
 
     @pytest.mark.asyncio
@@ -268,11 +258,7 @@ class TestSseEvents:
         # so one bad row can't kill the stream -- but it must be LOGGED, not
         # silently swallowed, or a payload-shape regression is invisible.
         engine = FakeEngine()
-        engine.listen_messages = [
-            "not json",
-            '{"no_id": true}',
-            '{"id": "abc-123"}',
-        ]
+        engine.listen_messages = ["not json", '{"no_id": true}', '{"id": "abc-123"}']
         with caplog.at_level("WARNING"):
             frames = [
                 frame

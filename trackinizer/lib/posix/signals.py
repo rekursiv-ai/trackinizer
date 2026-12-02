@@ -19,10 +19,7 @@ from __future__ import annotations
 import os
 
 
-__all__ = [
-    "kill",
-    "killpg",
-]
+__all__ = ["kill", "killpg"]
 
 
 # ``os.kill`` reaches past one process for a pid below 2: ``-1`` is every process

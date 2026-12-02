@@ -151,11 +151,7 @@ def _time(text: str) -> str:
     return text
 
 
-_Time = Annotated[
-    str,
-    StringConstraints(max_length=40),
-    AfterValidator(_time),
-]
+_Time = Annotated[str, StringConstraints(max_length=40), AfterValidator(_time)]
 
 
 def _json_within(value: JsonValue, *, max_bytes: int = 100_000) -> JsonValue:

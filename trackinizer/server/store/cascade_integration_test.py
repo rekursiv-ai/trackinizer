@@ -86,10 +86,7 @@ class TestAgainstPostgres:
         assert row["actor"] == "librarian"
         assert row["subscribers_snapshot"] == ["alice"]
 
-    async def test_purge_emits_edge_removed_for_peers(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_purge_emits_edge_removed_for_peers(self, integ_store: Store) -> None:
         blocked_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="blocked"),
         )
@@ -116,10 +113,7 @@ class TestAgainstPostgres:
             (blocker_id, "produced_by"),
         }
 
-    async def test_narrower_change_alerts_narrows(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_narrower_change_alerts_narrows(self, integ_store: Store) -> None:
         """The cascade walks narrower -> broader along ``narrows``.
 
         Regression: the cascade was inverted for ``narrows``, so a

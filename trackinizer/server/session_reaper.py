@@ -83,11 +83,7 @@ async def reap_silent_sessions(store: Store, *, now: datetime) -> int:
     before = now - STALE_AFTER
     closed = 0
     for session_id in await store.silent_sessions(before=before):
-        ended = await store.reap_session(
-            session_id,
-            before=before,
-            actor=REAPER_ACTOR,
-        )
+        ended = await store.reap_session(session_id, before=before, actor=REAPER_ACTOR)
         if ended is None:
             # Heard from, or ended by its own run, since the list was read.
             continue

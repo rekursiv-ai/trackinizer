@@ -34,11 +34,7 @@ if TYPE_CHECKING:
     from trackinizer.types.streams import TraxRecord
 
 
-__all__ = [
-    "SESSION_RECORD_FIELDS",
-    "column_record_kind",
-    "snake_case",
-]
+__all__ = ["SESSION_RECORD_FIELDS", "column_record_kind", "snake_case"]
 
 
 # The record kinds with no prose: settings, a window's start, token counts, and an

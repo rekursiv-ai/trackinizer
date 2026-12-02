@@ -161,10 +161,7 @@ def host_idle_sec(app: FastAPI, host_id: uuid.UUID) -> float:
       idle_sec: Seconds since the later of the two relays' last sight of use.
 
     """
-    return min(
-        tool_relay(app).idle_sec(host_id),
-        terminal_relay(app).idle_sec(host_id),
-    )
+    return min(tool_relay(app).idle_sec(host_id), terminal_relay(app).idle_sec(host_id))
 
 
 async def host_closed(app: FastAPI, host_id: uuid.UUID) -> None:

@@ -397,11 +397,7 @@ class TestSubmitAgentSessionBackfill:
             "2020-01-01T22:04:05-05:00",
         ],
     )
-    def test_chat_backfill_is_rejected(
-        self,
-        cli_session_id: str,
-        created: str,
-    ) -> None:
+    def test_chat_backfill_is_rejected(self, cli_session_id: str, created: str) -> None:
         with pytest.raises(ValidationError, match="science chat sessions"):
             SubmitAgentSession.model_validate(
                 {"title": "chat", "cli_session_id": cli_session_id, "created": created},
@@ -436,10 +432,7 @@ class TestSubmitAgentSessionBackfill:
         cli_session_id: str,
         explicit_null: bool,
     ) -> None:
-        fields: dict[str, object] = {
-            "title": "chat",
-            "cli_session_id": cli_session_id,
-        }
+        fields: dict[str, object] = {"title": "chat", "cli_session_id": cli_session_id}
         if explicit_null:
             fields["created"] = None
         body = SubmitAgentSession.model_validate(fields)

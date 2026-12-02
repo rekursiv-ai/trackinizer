@@ -305,10 +305,7 @@ class TestHostCommands:
             ["issue", "host", "connect"],
         ],
     )
-    def test_delegates_a_value_that_is_the_word_host(
-        self,
-        argv: list[str],
-    ) -> None:
+    def test_delegates_a_value_that_is_the_word_host(self, argv: list[str]) -> None:
         assert should_delegate(argv)
 
 

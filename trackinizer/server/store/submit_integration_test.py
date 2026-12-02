@@ -13,13 +13,7 @@ from trackinizer.conftest import new_uuid
 from trackinizer.server.store.change_id_slot import set_client_change_id
 from trackinizer.server.store.store_test_support import fetch_value
 from trackinizer.types.errors import ConflictError
-from trackinizer.types.inquiries import (
-    ArtifactEdge,
-    Belief,
-    Experiment,
-    Issue,
-    Paper,
-)
+from trackinizer.types.inquiries import ArtifactEdge, Belief, Experiment, Issue, Paper
 from trackinizer.wire.bodies import (
     BatchEdge,
     Citation,
@@ -123,10 +117,7 @@ class TestAgainstPostgres:
                     paper_id,
                 )
 
-    async def test_free_text_venue_accepted(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_free_text_venue_accepted(self, integ_store: Store) -> None:
         """``venue`` is free text now -- an arbitrary series name is stored."""
         paper_id = await integ_store.submit_paper(
             SubmitPaper(account="tester@example.com", title="k", venue="KDD"),
@@ -397,18 +388,13 @@ class TestAgainstPostgres:
                     # Declared as Paper but actually an Experiment.
                     proved_by=[
                         Citation(
-                            artifact_id=exp_id,
-                            artifact_kind="Paper",
-                            valence=1.0,
+                            artifact_id=exp_id, artifact_kind="Paper", valence=1.0
                         ),
                     ],
                 ),
             )
 
-    async def test_submit_batch_returns_ids_in_order(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_submit_batch_returns_ids_in_order(self, integ_store: Store) -> None:
         """``submit_batch`` collapses N round-trips into one and returns ordered ids."""
         items: list[SubmitIssue | SubmitArtifact | SubmitPaper] = [
             SubmitIssue(
@@ -626,10 +612,7 @@ class TestAgainstPostgres:
         assert len(await integ_store.list_kind("Issue")) == issues_before + 1
         assert len(ids) == 1
 
-    async def test_submit_empty_optionals_store_null(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_submit_empty_optionals_store_null(self, integ_store: Store) -> None:
         """Submitting empty/blank optionals stores NULL, not the sentinel.
 
         The insert path shares the storage rule: an empty owner/description

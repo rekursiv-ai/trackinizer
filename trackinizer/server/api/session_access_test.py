@@ -152,11 +152,7 @@ class TestRequireSessionAccess:
         """A browser has no key, and ``--no-auth`` sessions have no opener."""
         session = AgentSession(audience="staff", opened_by_api_key_id=None)
 
-        assert await access_refused(
-            make_caller("open", key=None),
-            session,
-            "write",
-        )
+        assert await access_refused(make_caller("open", key=None), session, "write")
 
 
 @pytest.mark.asyncio
@@ -546,10 +542,7 @@ class TestRequireSessionIdChange:
 
     @pytest.mark.parametrize(
         "caller",
-        [
-            make_caller("open", key=OPENER),
-            replace(make_caller("open"), role="admin"),
-        ],
+        [make_caller("open", key=OPENER), replace(make_caller("open"), role="admin")],
         ids=["opener", "admin"],
     )
     @pytest.mark.asyncio
@@ -557,11 +550,7 @@ class TestRequireSessionIdChange:
         self,
         caller: AuthIdentity,
     ) -> None:
-        await require_session_id_change(
-            _serving(self._SESSION),
-            caller,
-            uuid.uuid4(),
-        )
+        await require_session_id_change(_serving(self._SESSION), caller, uuid.uuid4())
 
     @pytest.mark.parametrize("key", [None, uuid.UUID(int=7)])
     @pytest.mark.asyncio
@@ -631,10 +620,7 @@ class TestRequireSessionWriteAccess:
     def test_a_viewer_writes_the_session_its_key_opened(self) -> None:
         viewer = replace(make_caller("open", key=OPENER), role="viewer")
 
-        require_session_write_access(
-            viewer,
-            AgentSession(opened_by_api_key_id=OPENER),
-        )
+        require_session_write_access(viewer, AgentSession(opened_by_api_key_id=OPENER))
 
     @pytest.mark.parametrize("key", [None, uuid.UUID(int=7)])
     def test_a_viewer_without_the_opening_key_is_refused(
@@ -887,10 +873,7 @@ def _policed(
     """Return a request whose store asks ``policy`` and finds a row held by ``account``."""
     conn = make_conn()
     conn.fetchval.return_value = account
-    store = Store(
-        cast("DatabaseEngine", FakeEngine(conn)),
-        access_policy=policy,
-    )
+    store = Store(cast("DatabaseEngine", FakeEngine(conn)), access_policy=policy)
     state = SimpleNamespace(store=store, config=Config())
     request = SimpleNamespace(app=SimpleNamespace(state=state), state=SimpleNamespace())
     return cast("Request", request), conn

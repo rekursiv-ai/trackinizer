@@ -252,11 +252,7 @@ async def list_terminal_hosts_route(
     return TerminalHosts(
         hosts=hosts,
         terminals=[
-            LiveTerminal(
-                terminal_id=term.id,
-                host=term.host,
-                surface=term.surface,
-            )
+            LiveTerminal(terminal_id=term.id, host=term.host, surface=term.surface)
             for term in live
         ],
     )
@@ -649,12 +645,7 @@ def _own_terminal(
     return term
 
 
-async def _owned_host(
-    request: Request,
-    identity: AuthIdentity,
-    *,
-    name: str,
-) -> UUID:
+async def _owned_host(request: Request, identity: AuthIdentity, *, name: str) -> UUID:
     """Return the id of the caller's online host with a live credential."""
     async with request_engine(request).acquire() as conn:
         host = await conn.fetchrow(

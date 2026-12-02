@@ -40,10 +40,7 @@ def test_describe_names_each_service_with_where_it_runs() -> None:
     assert [
         (each.name, each.description, each.placement)
         for each in manifest.describe("demo").services
-    ] == [
-        ("sweep", "Sweeps.", "server"),
-        ("chat", "Chats.", "standalone"),
-    ]
+    ] == [("sweep", "Sweeps.", "server"), ("chat", "Chats.", "standalone")]
 
 
 def test_describe_lists_open_routes_beside_the_viewer_ones() -> None:

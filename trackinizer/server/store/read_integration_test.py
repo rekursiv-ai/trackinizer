@@ -28,10 +28,7 @@ if TYPE_CHECKING:
 class TestAgainstPostgres:
     """Reads, lists, and next-issue selection, each read back from the database."""
 
-    async def test_blocked_task_skipped_by_next_issue(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_blocked_task_skipped_by_next_issue(self, integ_store: Store) -> None:
         blocker_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="first"),
         )
@@ -74,10 +71,7 @@ class TestAgainstPostgres:
         assert [edge.id for edge in dependent.requires] == [blocker_id]
         assert [edge.id for edge in blocker.required_by] == [dependent_id]
 
-    async def test_filter_by_venue(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_filter_by_venue(self, integ_store: Store) -> None:
         """A ``venue = NeurIPS`` filter selects only the matching Paper."""
         neurips = await integ_store.submit_paper(
             SubmitPaper(account="tester@example.com", title="n", venue="NeurIPS"),
@@ -93,10 +87,7 @@ class TestAgainstPostgres:
         assert neurips in ids
         assert all(cast(Paper, r).venue == "NeurIPS" for r in rows)
 
-    async def test_cost_rollup_honors_ownership(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_cost_rollup_honors_ownership(self, integ_store: Store) -> None:
         broader_issue_id = await integ_store.submit_issue(
             SubmitIssue(
                 account="tester@example.com",
@@ -119,10 +110,7 @@ class TestAgainstPostgres:
         assert rolled is not None
         assert rolled.agent_usd == pytest.approx(0.05)
 
-    async def test_next_issue_skips_superseded_issues(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_next_issue_skips_superseded_issues(self, integ_store: Store) -> None:
         """An Issue with a ``supersedes`` successor must not be scheduled."""
         old_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="old"),
@@ -303,11 +291,7 @@ class TestAgainstPostgres:
         await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="free"),
         )
-        await integ_store.add_cost(
-            priced_id,
-            Cost(agent_usd=0.5),
-            actor="alice",
-        )
+        await integ_store.add_cost(priced_id, Cost(agent_usd=0.5), actor="alice")
 
         rows = await integ_store.list_kind(
             "Issue",

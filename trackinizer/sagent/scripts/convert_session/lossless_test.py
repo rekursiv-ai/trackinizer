@@ -137,10 +137,7 @@ def test_claude_preserves_records_with_no_semantic_content(native: str) -> None:
             '{"type":"image","source":{"type":"base64","data":"!",'
             '"media_type":"image/png"}}]}]',
         ),
-        _claude_turn(
-            "assistant",
-            '[{"type":"thinking","thinking":"","signature":""}]',
-        ),
+        _claude_turn("assistant", '[{"type":"thinking","thinking":"","signature":""}]'),
         (
             '{"parentUuid":null,"isSidechain":false,"type":"assistant",'
             '"message":{"role":"assistant","content":[]},"uuid":"u1",'

@@ -94,10 +94,7 @@ def test_listing_reports_the_status_the_database_derived(
         {**_row("b-box"), "status": "revoked"},
     ]
 
-    body = from_plain(
-        client.get(HOSTS_PATH).json(),
-        dict[str, list[dict[str, object]]],
-    )
+    body = from_plain(client.get(HOSTS_PATH).json(), dict[str, list[dict[str, object]]])
 
     assert [(m["name"], m["status"], m["last_heartbeat"]) for m in body["hosts"]] == [
         ("a-box", "online", "2026-10-06T12:00:00Z"),
@@ -204,12 +201,7 @@ def test_a_put_with_no_fields_registers_a_bare_host(
     assert response.status_code == 204
     call = engine.conn.execute.call_args
     assert call is not None
-    assert call.args[1:] == (
-        "dev-1",
-        None,
-        None,
-        TEST_USER_EMAIL,
-    )
+    assert call.args[1:] == ("dev-1", None, None, TEST_USER_EMAIL)
 
 
 @pytest.mark.parametrize(
@@ -377,12 +369,7 @@ def test_a_bad_label_never_reaches_the_database(
 
 @pytest.mark.parametrize(
     "body",
-    [
-        {"add": [""]},
-        {"add": ["  "]},
-        {"remove": ["\t"]},
-        {"add": ["a\x00b"]},
-    ],
+    [{"add": [""]}, {"add": ["  "]}, {"remove": ["\t"]}, {"add": ["a\x00b"]}],
     ids=["empty", "blank", "blank-remove", "nul"],
 )
 def test_a_blank_or_nul_label_is_refused_with_its_reason(

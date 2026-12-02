@@ -39,12 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
 
 
-__all__ = [
-    "LockBody",
-    "referenced_ids",
-    "require_writable",
-    "set_lock_route",
-]
+__all__ = ["LockBody", "referenced_ids", "require_writable", "set_lock_route"]
 
 
 router = APIRouter()

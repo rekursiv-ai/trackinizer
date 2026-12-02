@@ -26,10 +26,7 @@ from trackinizer.server.host_auth import (
     should_bump_last_used,
 )
 from trackinizer.types.errors import NotFoundError
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLLMENT_PREFIX,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLLMENT_PREFIX
 
 
 if TYPE_CHECKING:
@@ -180,11 +177,7 @@ class TestCurrentHost:
         assert (
             first
             == again
-            == HostIdentity(
-                host_id=_HOST,
-                name="gx10",
-                credential_id=minted.id,
-            )
+            == HostIdentity(host_id=_HOST, name="gx10", credential_id=minted.id)
         )
         assert conn.fetchrow.await_args is not None
         assert conn.fetchrow.await_args.args == (

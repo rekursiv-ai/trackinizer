@@ -111,9 +111,7 @@ def test_person_host_job_methods_match_route_paths_queries_and_bodies(
 
 
 @pytest.mark.parametrize("wire", ["host-credential"], indirect=True)
-def test_host_host_job_methods_match_route_paths_auth_and_models(
-    wire: _Wire,
-) -> None:
+def test_host_host_job_methods_match_route_paths_auth_and_models(wire: _Wire) -> None:
     host, instance, read_id = UUID(int=41), UUID(int=7), UUID(int=8)
     report = JobReport(state="completed", exit_code=0, reason="finished")
     reply = ReadReply(reply=Chunk(data_b64="aGk=", offset=5, size=7, ended=True))

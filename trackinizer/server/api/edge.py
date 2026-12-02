@@ -25,19 +25,10 @@ from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.types.edges import Edge
 from trackinizer.types.errors import ConflictError, ValidationError
 from trackinizer.types.inquiries import Issue
-from trackinizer.wire.bodies import (
-    ActorMixin,
-    FieldMutation,
-    FieldOp,
-    FieldSet,
-)
+from trackinizer.wire.bodies import ActorMixin, FieldMutation, FieldOp, FieldSet
 from trackinizer.wire.edge_bodies import CreateEdge, CreateEdgeBatch
 from trackinizer.wire.json_types import MutableJSON
-from trackinizer.wire.routes import (
-    EdgeFieldRoute,
-    edge_field_path,
-    edge_field_routes,
-)
+from trackinizer.wire.routes import EdgeFieldRoute, edge_field_path, edge_field_routes
 
 
 if TYPE_CHECKING:

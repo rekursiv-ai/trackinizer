@@ -184,10 +184,7 @@ class TestPureFunctions:
         with pytest.raises(ConfigError, match=var):
             Config.from_env()
 
-    def testbuild_engine_pg_missing_dsn(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def testbuild_engine_pg_missing_dsn(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("TRACKINIZER_ENGINE", "pg")
         monkeypatch.setenv("TRACKINIZER_DSN", "")
         with pytest.raises(
@@ -365,10 +362,7 @@ def test_prune_skips_a_file_and_still_removes_a_dead_owners_dir(
     dead = tmp_path / "1-dead"
     dead.mkdir()
     os.utime(dead, (0, 0))
-    monkeypatch.setattr(
-        "trackinizer.server.config._owner_dead",
-        _owner_always_dead,
-    )
+    monkeypatch.setattr("trackinizer.server.config._owner_dead", _owner_always_dead)
 
     def children(self: Path) -> list[Path]:
         return [file_child, dead] if self == tmp_path else []
@@ -389,10 +383,7 @@ def test_prune_keeps_a_dir_exactly_as_old_as_the_window(
     stale = tmp_path / "2-stale"
     stale.mkdir()
     os.utime(stale, (now - 3601, now - 3601))
-    monkeypatch.setattr(
-        "trackinizer.server.config._owner_dead",
-        _owner_always_dead,
-    )
+    monkeypatch.setattr("trackinizer.server.config._owner_dead", _owner_always_dead)
     monkeypatch.setattr(time, "time", lambda: now)
     _prune_stale_ephemeral_dirs(tmp_path, stale_seconds=3600)
     assert edge.exists()
@@ -425,10 +416,7 @@ def test_prune_survives_a_child_it_cannot_stat(
     def iterdir(self: Path) -> list[Path]:
         return sorted(real_iterdir(self))
 
-    monkeypatch.setattr(
-        "trackinizer.server.config._owner_dead",
-        _owner_always_dead,
-    )
+    monkeypatch.setattr("trackinizer.server.config._owner_dead", _owner_always_dead)
     monkeypatch.setattr(Path, "stat", stat)
     monkeypatch.setattr(Path, "is_dir", is_dir)
     monkeypatch.setattr(Path, "iterdir", iterdir)
@@ -453,10 +441,7 @@ def test_prune_ignores_a_removal_that_fails(
         if not ignore_errors:
             raise OSError("the directory is busy")
 
-    monkeypatch.setattr(
-        "trackinizer.server.config._owner_dead",
-        _owner_always_dead,
-    )
+    monkeypatch.setattr("trackinizer.server.config._owner_dead", _owner_always_dead)
     monkeypatch.setattr(shutil, "rmtree", rmtree)
     _prune_stale_ephemeral_dirs(tmp_path, stale_seconds=60)
     assert removals == [True]
@@ -656,9 +641,7 @@ class TestParsers:
 class TestChatOrgs:
     """``$TRACKINIZER_CHAT_ORGS`` says who else continues a science chat."""
 
-    def test_a_server_is_individual_unless_it_says_otherwise(
-        self,
-    ) -> None:
+    def test_a_server_is_individual_unless_it_says_otherwise(self) -> None:
         assert parse_chat_orgs("") == "individual"
         assert parse_chat_orgs(" single ") == "single"
         assert parse_chat_orgs("domain") == "domain"

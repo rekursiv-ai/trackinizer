@@ -75,11 +75,7 @@ async def test_snapshot_refusal_never_commits(failure: str) -> None:
     conn = make_conn()
     conn.fetchval.side_effect = [failure != "missing", "other@example.com"]
     conn.fetch.return_value = (
-        []
-        if failure == "blobs"
-        else [
-            {"sha256": bytes.fromhex(_sha("x")), "size": 1},
-        ]
+        [] if failure == "blobs" else [{"sha256": bytes.fromhex(_sha("x")), "size": 1}]
     )
     record = new_uuid()
     parent = (
@@ -149,11 +145,7 @@ async def test_file_read_fetches_only_a_readable_mapped_path(case: str) -> None:
         conn,
         None
         if case == "unreadable"
-        else {
-            **_head(record),
-            "owner": "ada@example.com",
-            "files": {"a": _sha("é")},
-        },
+        else {**_head(record), "owner": "ada@example.com", "files": {"a": _sha("é")}},
     )
     conn.fetch.return_value = [
         {

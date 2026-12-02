@@ -23,11 +23,7 @@ from trackinizer.server.audience import (
     visible_sql,
 )
 from trackinizer.server.notify import tx
-from trackinizer.server.projection import (
-    fetch_edges,
-    fetch_edges_bulk,
-    materialize,
-)
+from trackinizer.server.projection import fetch_edges, fetch_edges_bulk, materialize
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
 from trackinizer.server.sql_fragments import (
     COST_SUBTREE_SQL,
@@ -46,11 +42,7 @@ from trackinizer.types.inquiries import Inquiry, Issue
 from trackinizer.wire.column_shapes import sql_template
 from trackinizer.wire.filters import canonical_filter_field
 from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
-from trackinizer.wire.row_filter import (
-    RowFilter,
-    match_filter,
-    reject_inadmissible,
-)
+from trackinizer.wire.row_filter import RowFilter, match_filter, reject_inadmissible
 from trackinizer.wire.session_record_fields import column_record_kind
 
 
@@ -63,12 +55,7 @@ if TYPE_CHECKING:
     from trackinizer.wire.seq_ranges import SeqRange
 
 
-__all__ = [
-    "Ancestor",
-    "_ReadMixin",
-    "seq_range_clause",
-    "unprotected_history",
-]
+__all__ = ["Ancestor", "_ReadMixin", "seq_range_clause", "unprotected_history"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -190,11 +177,7 @@ class _ReadMixin(_StoreShared):
                 policy=self.access_policy,
                 principal=principal,
             )
-        return materialize(
-            row,
-            {target_id: outbound},
-            {target_id: inbound},
-        )
+        return materialize(row, {target_id: outbound}, {target_id: inbound})
 
     async def inquiry_id(
         self,
@@ -485,11 +468,7 @@ class _ReadMixin(_StoreShared):
                 policy=self.access_policy,
                 principal=principal,
             )
-        issue = materialize(
-            row,
-            {rid: outbound},
-            {rid: inbound},
-        )
+        issue = materialize(row, {rid: outbound}, {rid: inbound})
         assert isinstance(issue, Issue)
         return issue
 
@@ -645,11 +624,7 @@ class _ReadMixin(_StoreShared):
         if conn is not None:
             return await self._confidence_walk(conn, belief_id, principal=principal)
         async with self.engine.acquire() as new_conn:
-            return await self._confidence_walk(
-                new_conn,
-                belief_id,
-                principal=principal,
-            )
+            return await self._confidence_walk(new_conn, belief_id, principal=principal)
 
     # Confidence is defined only for the kinds a ``proves`` edge can target
     # (Belief/Experiment). For any other kind the proves graph is always empty, so
@@ -1166,10 +1141,7 @@ async def _record_texts(
         field = kinds[kind]
         # A renamed class's rows are stored under two kinds: one field reads both.
         held[field] = (
-            [
-                *from_plain(held[field], list[object]),
-                *from_plain(values, list[object]),
-            ]
+            [*from_plain(held[field], list[object]), *from_plain(values, list[object])]
             if field in held
             else values
         )

@@ -19,11 +19,7 @@ from trackinizer.server.api._routes_shared import request_engine
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.notify import tx
 from trackinizer.server.secrets import SecretBackend, SecretRef
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.wire.wire_variables import (
     MAX_VALUE_BYTES,
     NAME_PATTERN,

@@ -14,11 +14,7 @@ from websockets.frames import Close
 import pytest
 
 from trackinizer.client import tool_bridge
-from trackinizer.client.tool_bridge import (
-    ToolsRefusedError,
-    bridged,
-    dial_tools,
-)
+from trackinizer.client.tool_bridge import ToolsRefusedError, bridged, dial_tools
 from trackinizer.server.config import Config
 from trackinizer.wire.wire_tools import FRAME_BYTES
 

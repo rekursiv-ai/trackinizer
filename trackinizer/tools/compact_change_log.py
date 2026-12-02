@@ -712,11 +712,7 @@ async def _run_cli(flags: Flags, dsn: str) -> int:
             raise CompactionError("resolve blockers shown above before --apply")
         if not flags.yes:
             print("Type 'compact' to proceed: ", end="", flush=True)
-        if not confirm_apply(
-            yes=flags.yes,
-            stdin=sys.stdin,
-            is_tty=sys.stdin.isatty(),
-        ):
+        if not confirm_apply(yes=flags.yes, stdin=sys.stdin, is_tty=sys.stdin.isatty()):
             print("Aborted (confirmation did not match 'compact').")
             return 1
         result = await compact_change_log(
@@ -740,12 +736,7 @@ async def _run_cli(flags: Flags, dsn: str) -> int:
         await conn.close()
 
 
-async def _find_blockers(
-    conn: Conn,
-    *,
-    table_oid: int,
-    schema: str,
-) -> list[str]:
+async def _find_blockers(conn: Conn, *, table_oid: int, schema: str) -> list[str]:
     """Return every catalog condition that makes an automated swap unsafe."""
     blockers: list[str] = []
     for staged in ("change_log_new", "change_log_old"):

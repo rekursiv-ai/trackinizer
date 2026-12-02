@@ -12,19 +12,11 @@ import uuid
 import asyncpg
 import pytest
 
-from trackinizer.conftest import (
-    FakeEngine,
-    executed_sql,
-    make_conn,
-    make_store,
-)
+from trackinizer.conftest import FakeEngine, executed_sql, make_conn, make_store
 from trackinizer.lib.postgres import DatabaseEngine
 from trackinizer.server import auth
 from trackinizer.server.auth import AuthIdentity, ProcessKey, generate_token
-from trackinizer.server.schema_gen import (
-    SEQ_FOR_KIND,
-    substitute_schema_placeholders,
-)
+from trackinizer.server.schema_gen import SEQ_FOR_KIND, substitute_schema_placeholders
 from trackinizer.server.sql import schema_migrations
 from trackinizer.server.store.core import Store, _reconcile_sequences
 
@@ -336,9 +328,7 @@ class TestStoreBootstrap:
         assert executed_sql(engine.conn) == []
 
     @pytest.mark.asyncio
-    async def test_bootstrap_partial_state_does_not_recreate_baseline(
-        self,
-    ) -> None:
+    async def test_bootstrap_partial_state_does_not_recreate_baseline(self) -> None:
         """Partial/manual state: ``inquiries`` exists but the ledger is empty.
 
         Someone loaded the current baseline ``schema.sql`` by hand, or a
@@ -494,10 +484,7 @@ class TestStoreBootstrap:
         reconnects, and the idempotent pass replays. Without the retry the first
         ``ConnectionDoesNotExistError`` propagates and bootstrap fails.
         """
-        monkeypatch.setattr(
-            "trackinizer.server.store.core.asyncio.sleep",
-            AsyncMock(),
-        )
+        monkeypatch.setattr("trackinizer.server.store.core.asyncio.sleep", AsyncMock())
         conn = make_conn()
         calls = {"n": 0}
         first_real_execute = conn.execute.side_effect
@@ -560,10 +547,7 @@ class TestStoreBootstrap:
             calls["n"] += 1
             raise FileNotFoundError("schema.sql missing")
 
-        monkeypatch.setattr(
-            "trackinizer.server.store.core.schema_migrations",
-            boom,
-        )
+        monkeypatch.setattr("trackinizer.server.store.core.schema_migrations", boom)
         store, _engine = make_store()
 
         with pytest.raises(FileNotFoundError):
@@ -601,10 +585,7 @@ class TestStoreBootstrap:
         ``InterfaceError('connection is closed')``), so it must still retry --
         narrowing by message must not lose the case the retry exists for.
         """
-        monkeypatch.setattr(
-            "trackinizer.server.store.core.asyncio.sleep",
-            AsyncMock(),
-        )
+        monkeypatch.setattr("trackinizer.server.store.core.asyncio.sleep", AsyncMock())
         conn = make_conn()
         calls = {"n": 0}
         first_real = conn.execute.side_effect

@@ -348,11 +348,7 @@ async def test_p2_a_service_account_never_holds_or_mints_admin(
     assert [r.status_code for r in (by_token_role, above_viewer)] == [403, 403]
     assert await _snapshot(store) == before
     assert (
-        await _scalar(
-            store,
-            "SELECT role FROM users WHERE id = $1",
-            writer_account,
-        )
+        await _scalar(store, "SELECT role FROM users WHERE id = $1", writer_account)
         == "writer"
     )
     # Each of the two roles a service account may hold still mints within it.
@@ -416,11 +412,7 @@ async def test_p4_a_service_key_cannot_mint_re_role_or_revoke_tokens(
     ]
     assert await _snapshot(store) == before
     assert (
-        await _scalar(
-            store,
-            "SELECT role FROM api_keys WHERE id = $1",
-            host_id,
-        )
+        await _scalar(store, "SELECT role FROM api_keys WHERE id = $1", host_id)
         == "writer"
     )
     # Both keys still work, and the service key still reads its own profile and keys.
@@ -532,11 +524,7 @@ async def test_p5_a_domain_pattern_never_gives_a_service_account_staff(
         ["open", "private"],
     )
     assert (
-        await _scalar(
-            store,
-            "SELECT hosted_domain FROM users WHERE id = $1",
-            campaign,
-        )
+        await _scalar(store, "SELECT hosted_domain FROM users WHERE id = $1", campaign)
         is None
     )
 

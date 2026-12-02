@@ -512,10 +512,7 @@ def test_a_multi_file_session_is_joined_then_split_back_byte_for_byte(
 
     assert result.byte_exact
     # ONE session, whose parts are the two files -- not two sessions.
-    assert result.parts == (
-        (before.name, before_text),
-        (after.name, after_text),
-    )
+    assert result.parts == ((before.name, before_text), (after.name, after_text))
     assert result.source_bytes == before.stat().st_size + after.stat().st_size
     assert result.output_bytes == result.source_bytes
 
@@ -573,10 +570,7 @@ def test_parts_written_in_one_tick_join_in_the_order_their_records_were_stamped(
     result = convert_file(project, "auto", None, False)
 
     assert result.byte_exact
-    assert result.parts == (
-        (before.name, before_text),
-        (after.name, after_text),
-    )
+    assert result.parts == ((before.name, before_text), (after.name, after_text))
 
 
 def test_a_session_keeps_the_subagents_nested_under_it(tmp_path: Path) -> None:
@@ -599,15 +593,7 @@ def test_converting_to_a_directory_writes_as_it_goes(tmp_path: Path) -> None:
 
     assert (
         main(
-            [
-                "convert",
-                str(tmp_path),
-                "--to",
-                "json",
-                "--out-dir",
-                str(out_dir),
-                "-q",
-            ],
+            ["convert", str(tmp_path), "--to", "json", "--out-dir", str(out_dir), "-q"],
         )
         == 0
     )
@@ -920,9 +906,7 @@ def test_a_lossy_refusal_names_every_drop_of_every_session(
 
     err = capsys.readouterr().err.splitlines()
     assert err[0] == f"{path}: drops A:1, B:2"
-    assert err[-1].endswith(
-        "error: conversion drops records; pass --lossy to accept",
-    )
+    assert err[-1].endswith("error: conversion drops records; pass --lossy to accept")
 
 
 def test_main_passes_every_flag_to_the_run_and_the_report(

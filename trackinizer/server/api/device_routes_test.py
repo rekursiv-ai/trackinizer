@@ -194,11 +194,7 @@ async def test_device_code_stores_only_digest_and_returns_public_verification_li
     request, engine = _unit_device_request(has_client=has_client)
     engine.conn.fetchval.return_value = 999
     monkeypatch.setenv("TRACKINIZER_PUBLIC_URL", "https://public.example/hub/")
-    monkeypatch.setattr(
-        secrets,
-        "token_urlsafe",
-        Mock(return_value="poll-secret"),
-    )
+    monkeypatch.setattr(secrets, "token_urlsafe", Mock(return_value="poll-secret"))
     monkeypatch.setattr(secrets, "choice", Mock(return_value="B"))
     response = Response()
     body = DeviceCodeRequest(client="trax", hostname="box", host=host)
@@ -288,12 +284,7 @@ async def test_device_poll_returns_wait_denial_expiry_or_slow_down(
     request, engine = _unit_device_request()
     set_field_row(
         engine.conn,
-        None
-        if status is None
-        else {
-            **_row(status),
-            "too_soon": too_soon,
-        },
+        None if status is None else {**_row(status), "too_soon": too_soon},
     )
     response = Response()
 

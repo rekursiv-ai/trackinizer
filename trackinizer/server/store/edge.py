@@ -24,18 +24,10 @@ from trackinizer.server.primitives import (
     validate_edge_valence,
 )
 from trackinizer.server.store.cascade import _CascadeAuditMixin
-from trackinizer.server.values import (
-    canonical_strs,
-    empty_optional_to_none,
-    vetted_sql,
-)
+from trackinizer.server.values import canonical_strs, empty_optional_to_none, vetted_sql
 from trackinizer.types.change_log import Snapshot
 from trackinizer.types.edges import Edge
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.types.inquiries import Inquiry, Issue
 
 
@@ -47,10 +39,7 @@ if TYPE_CHECKING:
     from trackinizer.server.access_policy import Principal
 
 
-__all__ = [
-    "INFERRED_PROVENANCE_REASON",
-    "_EdgeMixin",
-]
+__all__ = ["INFERRED_PROVENANCE_REASON", "_EdgeMixin"]
 
 
 INFERRED_PROVENANCE_REASON: Final = "inferred provenance"
@@ -526,11 +515,7 @@ class _EdgeMixin(_CascadeAuditMixin):
           change_id: Event UUID of the change, or None if no-op.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             return await self._set_edge_annotation_on_conn(
                 conn,
                 from_id=from_id,
@@ -901,11 +886,7 @@ class _EdgeMixin(_CascadeAuditMixin):
         api_key_id: UUID | None = None,
         actor: Inquiry.Actor,
     ) -> UUID | None:
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # FOR UPDATE blocks a concurrent annotate/remove from seeing
             # stale state between this SELECT and the DELETE.
             row = await conn.fetchrow(

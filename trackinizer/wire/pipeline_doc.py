@@ -148,12 +148,7 @@ def dump_pipeline(doc: PipelineDoc) -> str:
       text: Plain objects, arrays and scalars with no type tags, keys sorted.
 
     """
-    return json_dumps(
-        doc,
-        target=PipelineDoc,
-        separators=(",", ":"),
-        sort_keys=True,
-    )
+    return json_dumps(doc, target=PipelineDoc, separators=(",", ":"), sort_keys=True)
 
 
 def load_pipeline(text: str) -> PipelineDoc:

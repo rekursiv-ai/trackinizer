@@ -105,11 +105,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
     from trackinizer.wire.wire_session_ir import RecordBody
-    from trackinizer.wire.wire_session_relay import (
-        NewInput,
-        ProcessEnded,
-        ProcessSpec,
-    )
+    from trackinizer.wire.wire_session_relay import NewInput, ProcessEnded, ProcessSpec
     from trackinizer.wire.wire_sessions import MessageKind
 
 

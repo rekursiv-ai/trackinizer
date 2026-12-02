@@ -30,13 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 
-__all__ = [
-    "Streams",
-    "ToolsRefusedError",
-    "Websocket",
-    "bridged",
-    "dial_tools",
-]
+__all__ = ["Streams", "ToolsRefusedError", "Websocket", "bridged", "dial_tools"]
 
 type Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 """The pair sagent's ``Link`` dials for and ``Server.adopt`` takes."""
@@ -82,13 +76,7 @@ class _Reader(asyncio.StreamReader):
         return line
 
 
-async def dial_tools(
-    url: str,
-    *,
-    api_key: str,
-    host: str,
-    limit: int,
-) -> Streams:
+async def dial_tools(url: str, *, api_key: str, host: str, limit: int) -> Streams:
     """Open the agent's socket of ``host``'s tool connection, as streams.
 
     Args:

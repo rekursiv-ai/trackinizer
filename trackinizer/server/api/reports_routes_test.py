@@ -105,8 +105,7 @@ async def test_report_key_does_not_reuse_an_unrelated_artifact(
     assert published.status_code == 201, published.text
     artifact_id = uuid.UUID(
         from_plain(
-            json_loads(published.content, dict[str, object])["artifact_id"],
-            str,
+            json_loads(published.content, dict[str, object])["artifact_id"], str
         ),
     )
     assert artifact_id != unrelated_id
@@ -118,10 +117,7 @@ async def test_report_key_does_not_reuse_an_unrelated_artifact(
             )
             == author
         )
-        context = await read_artifact_content_on_conn(
-            conn,
-            artifact_id,
-        )
+        context = await read_artifact_content_on_conn(conn, artifact_id)
         assert context is not None
         assert context.title == "Direction atlas"
     replay = await client.post(
@@ -380,10 +376,7 @@ async def test_next_revision_supersedes_the_one_it_updates(
     )
     assert first.status_code == 201, first.text
     first_id = uuid.UUID(
-        from_plain(
-            json_loads(first.content, dict[str, object])["artifact_id"],
-            str,
-        ),
+        from_plain(json_loads(first.content, dict[str, object])["artifact_id"], str),
     )
     second_payload = {
         **payload,
@@ -398,10 +391,7 @@ async def test_next_revision_supersedes_the_one_it_updates(
     )
     assert second.status_code == 201, second.text
     second_id = uuid.UUID(
-        from_plain(
-            json_loads(second.content, dict[str, object])["artifact_id"],
-            str,
-        ),
+        from_plain(json_loads(second.content, dict[str, object])["artifact_id"], str),
     )
     replay = await client.post(
         "/api/artifacts/content",
@@ -413,9 +403,7 @@ async def test_next_revision_supersedes_the_one_it_updates(
         edges = await conn.fetch(
             "SELECT from_id, to_id FROM edges WHERE edge_kind = 'supersedes'",
         )
-    assert [(row["from_id"], row["to_id"]) for row in edges] == [
-        (second_id, first_id),
-    ]
+    assert [(row["from_id"], row["to_id"]) for row in edges] == [(second_id, first_id)]
 
 
 @pytest.mark.db_pglite
@@ -635,12 +623,7 @@ async def test_structured_report_freezes_signed_evidence(
     )
     assert oversized_note.status_code == 422
     async with store.engine.acquire() as conn:
-        assert (
-            await conn.fetchval(
-                "SELECT count(*) FROM visual_report_revisions",
-            )
-            == 1
-        )
+        assert await conn.fetchval("SELECT count(*) FROM visual_report_revisions") == 1
 
 
 @pytest.mark.asyncio

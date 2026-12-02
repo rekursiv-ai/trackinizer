@@ -54,13 +54,7 @@ from trackinizer.lib.userdirs import cache_dir
 
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        Awaitable,
-        Callable,
-        Mapping,
-        Sequence,
-    )
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
     from subprocess import Popen
 
 
@@ -959,9 +953,7 @@ def _release_boot_slot(slot: _BootSlot) -> None:
         slot.path.rmdir()
 
 
-_EXTENSION_JS: Final = {
-    "pgvector": ("vector", "@electric-sql/pglite-pgvector"),
-}
+_EXTENSION_JS: Final = {"pgvector": ("vector", "@electric-sql/pglite-pgvector")}
 """Mapping ``pglite-extension-name -> (JS-symbol, npm-module)``.
 
 The single source of truth for how the vendored Node env loads each PGlite

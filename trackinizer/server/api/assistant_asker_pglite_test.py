@@ -104,12 +104,7 @@ class _Served:
             ),
         )
 
-    async def send(
-        self,
-        to: _Live,
-        *,
-        asker: str | None = None,
-    ) -> httpx2.Response:
+    async def send(self, to: _Live, *, asker: str | None = None) -> httpx2.Response:
         """Send ``hi`` to ``to`` by name, naming ``asker`` when there is one."""
         named = {} if asker is None else {"asker": asker}
         return await self.http.post(
@@ -324,11 +319,7 @@ async def test_it_reads_a_staff_transcript_for_an_asker_who_holds_staff(
 
     assert await served.reads(served.others) == [403] * 3
     assert (
-        await served.reads(
-            served.others,
-            asker=asker,
-            chat=chat.conversation,
-        )
+        await served.reads(served.others, asker=asker, chat=chat.conversation)
         == [200] * 3
     )
 
@@ -344,11 +335,7 @@ async def test_it_reads_for_an_asker_no_more_than_they_read_themselves(
 
     assert themselves == [403] * 3
     assert (
-        await served.reads(
-            served.wes_own,
-            asker=_OPEN_WRITER,
-            chat=chat.conversation,
-        )
+        await served.reads(served.wes_own, asker=_OPEN_WRITER, chat=chat.conversation)
         == [403] * 3
     )
 
@@ -374,11 +361,7 @@ async def test_naming_an_asker_reads_nothing_for_another_caller(
     served.act_as(_OPEN_WRITER)
 
     assert (
-        await served.reads(
-            served.others,
-            asker=_STAFF,
-            chat=chat.conversation,
-        )
+        await served.reads(served.others, asker=_STAFF, chat=chat.conversation)
         == [403] * 3
     )
 

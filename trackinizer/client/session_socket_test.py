@@ -161,9 +161,7 @@ async def test_it_pings_every_twenty_seconds(monkeypatch: pytest.MonkeyPatch) ->
 
     assert [
         cast("int", call.kwargs["ping_interval"]) for call in dial.call_args_list
-    ] == [
-        20,
-    ]
+    ] == [20]
 
 
 @pytest.mark.asyncio

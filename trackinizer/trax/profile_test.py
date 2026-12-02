@@ -21,9 +21,7 @@ def test_profile_store_uses_shared_user_directory_isolation(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_current_profile_resolution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_current_profile_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
     assert profile.current_profile() == "default"
     (config_dir() / "rekursiv-ai" / "trax" / "current").write_text("from-file\n")
     assert profile.current_profile() == "from-file"

@@ -477,11 +477,7 @@ def _stated(
 
 def _kept(name: str, stored: PlainTree, **shape: PlainTree) -> dict[str, PlainTree]:
     """Return the ``extra`` of ``name``'s result, read beside one line field."""
-    return {
-        "line": 1,
-        "$result": {"tool_name": name, **shape},
-        "toolUseResult": stored,
-    }
+    return {"line": 1, "$result": {"tool_name": name, **shape}, "toolUseResult": stored}
 
 
 @pytest.mark.parametrize(
@@ -640,11 +636,7 @@ def _kept(name: str, stored: PlainTree, **shape: PlainTree) -> dict[str, PlainTr
                 result=WriteResult(),
                 extra=_kept(
                     "Write",
-                    _stated(
-                        ["filePath", "content"],
-                        {},
-                        {"filePath": 1, "content": 2},
-                    ),
+                    _stated(["filePath", "content"], {}, {"filePath": 1, "content": 2}),
                 ),
             ),
             id="write-mistyped",
@@ -727,10 +719,7 @@ def _kept(name: str, stored: PlainTree, **shape: PlainTree) -> dict[str, PlainTr
                 state="done",
                 stdout=("Edited the file.", Splice(before="old")),
                 result=EditResult(),
-                extra=_kept(
-                    "Edit",
-                    _stated(["oldString"], {"oldString": "value"}, {}),
-                ),
+                extra=_kept("Edit", _stated(["oldString"], {"oldString": "value"}, {})),
             ),
             id="edit-only-what-it-took-out",
         ),
@@ -743,10 +732,7 @@ def _kept(name: str, stored: PlainTree, **shape: PlainTree) -> dict[str, PlainTr
                 state="done",
                 stdout=("Edited the file.", Splice(after="new")),
                 result=EditResult(),
-                extra=_kept(
-                    "Edit",
-                    _stated(["newString"], {"newString": "value"}, {}),
-                ),
+                extra=_kept("Edit", _stated(["newString"], {"newString": "value"}, {})),
             ),
             id="edit-only-what-it-put-in",
         ),
@@ -1394,9 +1380,7 @@ def test_editing_a_splice_rewrites_the_replayed_edit() -> None:
     ],
     ids=["text-then-call", "thinking-then-call"],
 )
-def test_a_rename_reaches_a_bash_call_that_did_not_lead_its_line(
-    blocks: str,
-) -> None:
+def test_a_rename_reaches_a_bash_call_that_did_not_lead_its_line(blocks: str) -> None:
     """A lifted edit must reach its call wherever the call sat on the line.
 
     The writer queues one line per GROUP, and a group's head is whichever act
@@ -1838,10 +1822,7 @@ def test_reused_call_ids_correlate_with_the_preceding_call() -> None:
             "".join(text for text in result.stdout if isinstance(text, str)),
         )
         for result in results
-    ] == [
-        ("a.txt", "A\n"),
-        ("b.txt", "B\n"),
-    ]
+    ] == [("a.txt", "A\n"), ("b.txt", "B\n")]
 
 
 def test_a_foreign_lifted_read_uses_its_semantic_content() -> None:
@@ -2093,10 +2074,7 @@ def test_tool_result_replay_uses_current_values_only_for_stated_fields(
 
 @pytest.mark.parametrize(
     ("tool", "payload"),
-    [
-        ("WebFetch", '{"durationMs":1.5}'),
-        ("Agent", '{"totalDurationMs":1.5}'),
-    ],
+    [("WebFetch", '{"durationMs":1.5}'), ("Agent", '{"totalDurationMs":1.5}')],
 )
 def test_fractional_millisecond_durations_round_trip(tool: str, payload: str) -> None:
     native = _line(
@@ -2239,12 +2217,7 @@ def test_a_synthesized_session_denormalizes_to_claude_records() -> None:
     assert [
         former_kind(r) if isinstance(r, ToolMessage) else type(r).__name__
         for r in _transcript(rebuilt)
-    ] == [
-        "UserMessage",
-        "Thinking",
-        "ToolCall",
-        "ReadResult",
-    ]
+    ] == ["UserMessage", "Thinking", "ToolCall", "ReadResult"]
 
 
 def _round_trip(native: str) -> str:
@@ -2391,10 +2364,7 @@ def test_web_search_rows_preserve_shape_and_append_new_rows() -> None:
         *records[:-1],
         replace(
             result,
-            stdout=(
-                *result.stdout,
-                WebSearchHit(url="u3", title="t3", snippet="s3"),
-            ),
+            stdout=(*result.stdout, WebSearchHit(url="u3", title="t3", snippet="s3")),
         ),
     ]
     output = StringIO()
@@ -2551,10 +2521,7 @@ def test_assistant_prose_index_counts_only_semantic_acts() -> None:
     assert [
         type(record).__name__
         for record in _transcript(claude.normalize(StringIO(native)))
-    ] == [
-        "AssistantMessage",
-        "Thinking",
-    ]
+    ] == ["AssistantMessage", "Thinking"]
 
 
 def test_web_search_preserves_scalar_empty_and_malformed_rows() -> None:
@@ -2986,21 +2953,14 @@ def test_user_line_normalizes_every_act() -> None:
     assert [
         former_kind(r) if isinstance(r, ToolMessage) else type(r).__name__
         for r in records
-    ] == [
-        "UserMessage",
-        "UncategorizedToolResult",
-        "UncategorizedToolResult",
-    ]
+    ] == ["UserMessage", "UncategorizedToolResult", "UncategorizedToolResult"]
     message = records[0]
     assert isinstance(message, UserMessage)
     assert message.content == "before\nafter"
     assert message.attachments == (Attachment(mime_descriptor="image/png", data=b"hi"),)
     assert [
         record.call_id for record in records if isinstance(record, ToolMessage)
-    ] == [
-        "c1",
-        "c2",
-    ]
+    ] == ["c1", "c2"]
 
 
 def test_each_user_image_is_decoded_once() -> None:
@@ -3104,9 +3064,7 @@ def test_claude_shape_writers_preserve_absent_blocks() -> None:
             result=AgentSpawnResult(),
         ),
         {},
-    ) == [
-        {"type": "text", "text": "hi"},
-    ]
+    ) == [{"type": "text", "text": "hi"}]
     assert (
         claude._result_values(
             ToolMessage(call_id="c", state="done", result=UncategorizedToolResult()),
@@ -3254,11 +3212,7 @@ def test_claude_writer_special_result_shapes() -> None:
     ]
     assert claude._write_thinking(
         Thinking(summary="summary", extra={"$signature_present": True}),
-    ) == {
-        "type": "thinking",
-        "thinking": "summary",
-        "signature": "",
-    }
+    ) == {"type": "thinking", "thinking": "summary", "signature": ""}
     assert claude._write_thinking(Thinking(encrypted="sig")) == {
         "type": "thinking",
         "thinking": "",
@@ -3329,10 +3283,7 @@ def test_a_null_model_clears_the_previous_one() -> None:
     assert updated.model is None
 
 
-@pytest.mark.parametrize(
-    "record",
-    [{"permissionMode": 7}, {"message": {"model": 7}}],
-)
+@pytest.mark.parametrize("record", [{"permissionMode": 7}, {"message": {"model": 7}}])
 def test_a_malformed_setting_is_a_read_error(record: dict[str, object]) -> None:
     # The line's guard keeps it as its bytes; a guessed setting would be wrong.
     with pytest.raises(ReadError):
@@ -3345,10 +3296,7 @@ def test_a_line_with_malformed_settings_round_trips() -> None:
         type='"user"',
         permissionMode="7",
         message='{"role":"user","content":"hi"}',
-    ) + _line(
-        type='"assistant"',
-        message='{"role":"assistant","model":7,"content":[]}',
-    )
+    ) + _line(type='"assistant"', message='{"role":"assistant","model":7,"content":[]}')
     output = StringIO()
 
     claude.denormalize(claude.normalize(StringIO(native)), output)
@@ -3404,9 +3352,7 @@ def test_a_system_line_reads_its_own_fields() -> None:
     )
     assert not {"content", "subtype"} & set(message.extra)
     assert (
-        claude._carries_a_compaction(
-            UserMessage(extra={"isCompactSummary": True}),
-        )
+        claude._carries_a_compaction(UserMessage(extra={"isCompactSummary": True}))
         is True
     )
     assert claude._numbered("a\nb") == "1\ta\n2\tb"
@@ -3764,10 +3710,7 @@ def test_claude_user_shape_replays_results_and_stencils() -> None:
     assert claude._write_user_shape(
         UserMessage(content="new"),
         [{"type": "other"}],
-    ) == [
-        {"type": "other"},
-        {"type": "text", "text": "new"},
-    ]
+    ) == [{"type": "other"}, {"type": "text", "text": "new"}]
     assert claude._write_user_shape(
         UserMessage(content="new"),
         [{"type": "other", "$held": ["value"]}],
@@ -4105,10 +4048,7 @@ def test_escaped_and_raw_lines_each_write_back_as_they_were_read(pattern: str) -
     raw = "caf" + chr(0xE9)  # codespell:ignore caf.
     content = {"A": escaped, "U": raw, "M": raw + chr(92) + "u001b[0m"}
     native = "".join(
-        _line(
-            type='"user"',
-            message=f'{{"role":"user","content":"{content[kind]}"}}',
-        )
+        _line(type='"user"', message=f'{{"role":"user","content":"{content[kind]}"}}')
         for kind in pattern
     )
 
@@ -4334,10 +4274,7 @@ def test_an_assistant_line_of_one_text_block_keeps_no_shape_of_it() -> None:
     assert read == [
         AssistantMessage(
             content="hi",
-            extra={
-                "$keys": ["type", "message"],
-                "message": {"model": "claude-opus-5"},
-            },
+            extra={"$keys": ["type", "message"], "message": {"model": "claude-opus-5"}},
         ),
         TokenUsage(info={"input_tokens": 1}),
     ]
