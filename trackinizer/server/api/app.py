@@ -223,7 +223,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 asyncio.create_task(
                     sweep_loop(
                         ProcessKeySweep(
-                            relay=session_relay(app), store=app.state.store
+                            relay=session_relay(app),
+                            store=app.state.store,
                         ),
                     ),
                 ),

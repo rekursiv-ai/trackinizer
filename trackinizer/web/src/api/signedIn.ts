@@ -47,6 +47,14 @@ export function pageAccount(): string | null {
 }
 
 /**
+ * The account this browser was signed in as when a tab last said, which a read started before the profile names
+ * (`app/prefetch.ts`); null once it signed out, where no tab has said, or without storage.
+ */
+export function savedAccount(): string | null {
+  return stored() || null;
+}
+
+/**
  * `url` naming the user this page was read as, for a request that cannot carry the header (a stream): Trackinizer
  * refuses it, 409, once the browser is signed in as another. Unchanged before the profile was read.
  */

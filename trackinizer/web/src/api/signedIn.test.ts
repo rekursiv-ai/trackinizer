@@ -5,6 +5,7 @@ import {
   pageUrl,
   readAs,
   refused,
+  savedAccount,
   SIGNED_IN_KEY,
   signedOut,
   subscribe,
@@ -106,4 +107,29 @@ test("without storage no tab is heard, and the page moves only on a refusal", ()
   signedOut();
   refused();
   expect(switched()).toEqual({ page: ADA, now: null });
+});
+
+test("early reads name the account this browser signed in as last; none once it signed out, never said, or cannot say", () => {
+  expect(savedAccount()).toBeNull();
+  localStorage.setItem(SIGNED_IN_KEY, ADA);
+  expect(savedAccount()).toBe(ADA);
+  localStorage.setItem(SIGNED_IN_KEY, "");
+  expect(savedAccount()).toBeNull();
+  localStorage.setItem(SIGNED_IN_KEY, ADA);
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+    throw new DOMException("denied", "SecurityError");
+  });
+  expect(savedAccount()).toBeNull();
+});
+
+test("a browser that denies localStorage itself, not only its calls, names no saved account, and reads and signs out without throwing", () => {
+  vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("denied", "SecurityError");
+  });
+  expect(savedAccount()).toBeNull();
+  expect(() => readAs(ADA, USER_ID)).not.toThrow();
+  expect(pageAccount()).toBe(ADA);
+  expect(() => switched()).not.toThrow();
+  expect(() => signedOut()).not.toThrow();
+  expect(() => refused()).not.toThrow();
 });

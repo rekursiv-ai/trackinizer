@@ -1560,7 +1560,9 @@ class TestSubmitReplayAndDefaults:
 
         await store.submit_issue(
             SubmitIssue(
-                title="i", issue_kind=["bug", "task", "bug"], account="a@e.com"
+                title="i",
+                issue_kind=["bug", "task", "bug"],
+                account="a@e.com",
             ),
         )
 

@@ -105,7 +105,8 @@ async def test_report_key_does_not_reuse_an_unrelated_artifact(
     assert published.status_code == 201, published.text
     artifact_id = uuid.UUID(
         from_plain(
-            json_loads(published.content, dict[str, object])["artifact_id"], str
+            json_loads(published.content, dict[str, object])["artifact_id"],
+            str,
         ),
     )
     assert artifact_id != unrelated_id

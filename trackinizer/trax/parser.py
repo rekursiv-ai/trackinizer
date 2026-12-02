@@ -510,7 +510,9 @@ def parse_metric_action(tokens: Sequence[str]) -> MetricAction:
         elif word == "limit":
             limit = _parse_metric_limit(
                 required_token(
-                    tokens, index + 1, "'limit' requires a positive integer"
+                    tokens,
+                    index + 1,
+                    "'limit' requires a positive integer",
                 ),
             )
             index += 2
