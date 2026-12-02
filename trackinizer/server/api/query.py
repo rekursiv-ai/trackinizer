@@ -32,10 +32,7 @@ from trackinizer.server.api._routes_shared import (
     parse_seq_ranges,
 )
 from trackinizer.server.api.locks import require_writable
-from trackinizer.server.api.session_access import (
-    require_row_purge,
-    require_row_write,
-)
+from trackinizer.server.api.session_access import require_row_purge, require_row_write
 from trackinizer.server.api.session_identity import (
     hidden_session,
     request_principal,
@@ -46,16 +43,9 @@ from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.notify import iter_sse_events
 from trackinizer.server.primitives import lookup_kinds
 from trackinizer.types.change_log import Change, Snapshot
-from trackinizer.types.columns import (
-    flat_column_specs,
-    storage_name,
-)
+from trackinizer.types.columns import flat_column_specs, storage_name
 from trackinizer.types.cost import Cost
-from trackinizer.types.inquiries import (
-    KIND_TO_CLASS,
-    AgentSession,
-    Inquiry,
-)
+from trackinizer.types.inquiries import KIND_TO_CLASS, AgentSession, Inquiry
 from trackinizer.wire.bodies import ClaimNextIssue, FieldMutation
 from trackinizer.wire.column_shapes import COLUMN_SHAPES, ColumnShape
 from trackinizer.wire.filters import (
@@ -65,11 +55,7 @@ from trackinizer.wire.filters import (
     FilterOp,
     canonical_filter_field,
 )
-from trackinizer.wire.json_types import (
-    MutableJSON,
-    MutableJSONValue,
-    UtcDatetime,
-)
+from trackinizer.wire.json_types import MutableJSON, MutableJSONValue, UtcDatetime
 from trackinizer.wire.routes import (
     DEFAULT_LIST_LIMIT,
     MAX_LIST_LIMIT,

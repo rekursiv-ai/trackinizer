@@ -160,12 +160,7 @@ class Edge:
     the endpoint rows' own priorities apply.
     """
 
-    note: str | None = field(
-        default=None,
-        metadata=ColumnSpec(
-            sql_type="TEXT",
-        ),
-    )
+    note: str | None = field(default=None, metadata=ColumnSpec(sql_type="TEXT"))
     """Free text saying what ``to_id`` means in this relationship.
 
     The live ``edges`` row stores NULL for an absent note. On the audit
@@ -194,10 +189,7 @@ class Edge:
 
     labels: tuple[str, ...] | None = field(
         default=None,
-        metadata=ColumnSpec(
-            sql_type="TEXT[]",
-            list_verb_stem="label",
-        ),
+        metadata=ColumnSpec(sql_type="TEXT[]", list_verb_stem="label"),
     )
     """Edge-local labels for why this relationship matters here.
 

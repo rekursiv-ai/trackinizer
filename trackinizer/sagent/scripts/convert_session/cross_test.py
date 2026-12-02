@@ -144,10 +144,7 @@ def test_a_claude_file_result_reaches_the_codex_wire(
 
 @pytest.mark.parametrize(
     ("native", "path"),
-    [
-        (_claude_read_line(), "/w/a.py"),
-        (_claude_write_line(), "/w/a.py"),
-    ],
+    [(_claude_read_line(), "/w/a.py"), (_claude_write_line(), "/w/a.py")],
     ids=["read", "write"],
 )
 def test_a_crossed_file_result_keeps_the_path_it_named(native: str, path: str) -> None:
@@ -255,10 +252,7 @@ def _codex_search_line() -> str:
 
 @pytest.mark.parametrize(
     ("payload", "expected"),
-    [
-        (_codex_edit_lines(), EditResult),
-        (_codex_search_line(), WebSearchResult),
-    ],
+    [(_codex_edit_lines(), EditResult), (_codex_search_line(), WebSearchResult)],
     ids=["edit", "search"],
 )
 def test_a_codex_act_keeps_its_type_crossing_to_claude(
@@ -332,11 +326,7 @@ def test_an_image_carrying_detail_is_still_an_attachment() -> None:
 
     records = list(codex.normalize(StringIO(native)))
 
-    attachment_records = (
-        UserMessage,
-        AssistantMessage,
-        ToolMessage,
-    )
+    attachment_records = (UserMessage, AssistantMessage, ToolMessage)
     attachments = [
         found
         for record in records

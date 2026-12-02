@@ -25,11 +25,7 @@ from trackinizer.conftest import (
 )
 from trackinizer.mock_test_support import AsyncMockProtocol
 from trackinizer.sagent.journal.types import AgentMessage, ToolMessage, stored_names
-from trackinizer.server.access_policy import (
-    AccessDeniedError,
-    Principal,
-    Resource,
-)
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.primitives import insert_inquiry
 from trackinizer.server.store import session
 from trackinizer.server.store.change_id_slot import (
@@ -481,9 +477,7 @@ class TestSetSessionAudience:
         store, _ = make_store(self._conn(row))
         session = from_plain(row["id"], UUID)
 
-        assert await self._hide(store, [session], caller="bea@example.com") == [
-            session,
-        ]
+        assert await self._hide(store, [session], caller="bea@example.com") == [session]
 
     @pytest.mark.asyncio
     async def test_a_stranger_may_not_hide_a_session(self) -> None:
@@ -1471,11 +1465,7 @@ async def test_revival_reopens_only_a_reaped_ended_session(reaped: bool) -> None
     at = datetime(2026, 1, 1, tzinfo=UTC)
     set_field_row(
         engine.conn,
-        {
-            **TestEndSession._live_row(),
-            "agentsession_ended": at,
-            "status": "complete",
-        },
+        {**TestEndSession._live_row(), "agentsession_ended": at, "status": "complete"},
     )
     engine.conn.fetchval.return_value = reaped
     emit = cast(AsyncMockProtocol[object], AsyncMock())
@@ -1601,11 +1591,7 @@ async def test_reopen_clears_ended_and_restarts_liveness_with_audits() -> None:
     at = datetime(2026, 1, 1, tzinfo=UTC)
     set_field_row(
         engine.conn,
-        {
-            **TestEndSession._live_row(),
-            "agentsession_ended": at,
-            "status": "complete",
-        },
+        {**TestEndSession._live_row(), "agentsession_ended": at, "status": "complete"},
     )
     emit = cast(AsyncMockProtocol[object], AsyncMock())
     with patch.object(store, "_emit_field_change", new=emit):

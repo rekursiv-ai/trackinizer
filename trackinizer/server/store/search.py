@@ -516,20 +516,12 @@ def _reads_all(reader: SessionReader) -> bool:
     )
 
 
-def _kept(
-    params: list[object],
-    *,
-    scope: FeedScope,
-) -> str:
+def _kept(params: list[object], *, scope: FeedScope) -> str:
     """Return the test, on ``i``, that a session is in ``scope`` and its reader reads it."""
     return " AND ".join(
         (
             *scope.clauses(params, kind=""),
-            visible_sql(
-                "i",
-                params=params,
-                reader=scope.reader,
-            ),
+            visible_sql("i", params=params, reader=scope.reader),
         ),
     )
 
@@ -547,10 +539,7 @@ def _kept_units(params: list[object], *, scope: FeedScope) -> str:
         "v.field = 'content' AND EXISTS (SELECT 1 FROM session_manifests m "
         "WHERE m.session_id = v.owner_id AND m.part = v.part AND v.idx < m.records) "
         "AND ",
-        _kept(
-            params,
-            scope=scope,
-        ),
+        _kept(params, scope=scope),
     )
 
 
@@ -658,11 +647,7 @@ class _InquiryReader:
             " AND EXISTS (SELECT 1 FROM inquiries s WHERE s.id = ",
             reference,
             " AND (s.kind <> 'AgentSession' OR ",
-            visible_sql(
-                "s",
-                params=params,
-                reader=self.sessions,
-            ),
+            visible_sql("s", params=params, reader=self.sessions),
             "))",
         )
 

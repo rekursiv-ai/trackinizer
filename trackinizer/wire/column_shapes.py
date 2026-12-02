@@ -17,11 +17,7 @@ from enum import StrEnum
 from typing import Final, Literal, cast, get_args, get_origin
 
 from trackinizer.sagent.journal.types import stored_names
-from trackinizer.types.columns import (
-    FlatColumn,
-    flat_column_specs,
-    storage_name,
-)
+from trackinizer.types.columns import FlatColumn, flat_column_specs, storage_name
 from trackinizer.types.inquiries import INQUIRY_CLASSES
 from trackinizer.wire.session_record_fields import SESSION_RECORD_FIELDS
 

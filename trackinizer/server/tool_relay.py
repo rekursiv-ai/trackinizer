@@ -17,10 +17,7 @@ import asyncio
 import logging
 import time
 
-from trackinizer.server.config import (
-    DEFAULT_TOOL_AGENT_SOCKETS,
-    DEFAULT_TOOL_STREAMS,
-)
+from trackinizer.server.config import DEFAULT_TOOL_AGENT_SOCKETS, DEFAULT_TOOL_STREAMS
 from trackinizer.server.terminals import Socket, SocketClosedError
 from trackinizer.server.tool_lines import ResultIds
 from trackinizer.wire import wire_terminals, wire_tools

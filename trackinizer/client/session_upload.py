@@ -30,11 +30,7 @@ from treekle import immutable
 from trackinizer.runs.redact import redact_body
 from trackinizer.runs.refusal import send_isolating
 from trackinizer.types.session_records import SessionRecordRow
-from trackinizer.wire.wire_session_ir import (
-    MAX_RECORD_BATCH,
-    ManifestBody,
-    RecordBody,
-)
+from trackinizer.wire.wire_session_ir import MAX_RECORD_BATCH, ManifestBody, RecordBody
 
 
 if TYPE_CHECKING:

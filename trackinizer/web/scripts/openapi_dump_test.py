@@ -165,11 +165,7 @@ def test_main_dumps_a_running_servers_schema_to_stdout(
 
     def get(url: str, *, timeout: float) -> httpx2.Response:
         asked.append((url, timeout))
-        return httpx2.Response(
-            200,
-            json=_server(),
-            request=httpx2.Request("GET", url),
-        )
+        return httpx2.Response(200, json=_server(), request=httpx2.Request("GET", url))
 
     monkeypatch.setattr(httpx2, "get", get)
     monkeypatch.setattr(

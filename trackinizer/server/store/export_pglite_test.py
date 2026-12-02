@@ -26,11 +26,7 @@ from trackinizer.types.streams import Stdout
 from trackinizer.wire.audience import AUDIENCES
 from trackinizer.wire.bodies import SubmitExperiment, SubmitIssue
 from trackinizer.wire.filters import Filter
-from trackinizer.wire.wire_export import (
-    EXPORT_FORMAT,
-    EXPORT_TABLES,
-    EXPORT_VERSION,
-)
+from trackinizer.wire.wire_export import EXPORT_FORMAT, EXPORT_TABLES, EXPORT_VERSION
 from trackinizer.wire.wire_metrics import MetricPoint
 
 
@@ -40,11 +36,7 @@ if TYPE_CHECKING:
 
 
 # Reads every session's transcript, as a whole backup is taken.
-_ANYONE: Final = SessionReader(
-    audiences=AUDIENCES,
-    every_session=True,
-    oversight=True,
-)
+_ANYONE: Final = SessionReader(audiences=AUDIENCES, every_session=True, oversight=True)
 _LEFT_OUT: Final = frozenset(
     {
         "allowlist",
@@ -282,9 +274,7 @@ async def _seed_partitioned(store: Store) -> dict[str, UUID]:
     """Two orgs plus a device-scoped row, the partition the request describes."""
     ours = await store.submit_issue(
         SubmitIssue(
-            account="tester@example.com",
-            title="Ours",
-            labels=["org:rekursiv"],
+            account="tester@example.com", title="Ours", labels=["org:rekursiv"]
         ),
     )
     ours_child = await store.submit_issue(
@@ -295,11 +285,7 @@ async def _seed_partitioned(store: Store) -> dict[str, UUID]:
         ),
     )
     theirs = await store.submit_issue(
-        SubmitIssue(
-            account="tester@example.com",
-            title="Theirs",
-            labels=["org:other"],
-        ),
+        SubmitIssue(account="tester@example.com", title="Theirs", labels=["org:other"]),
     )
     device = await store.submit_issue(
         SubmitIssue(
@@ -315,12 +301,7 @@ async def _seed_partitioned(store: Store) -> dict[str, UUID]:
             edge_kind="narrows",
             actor="tester",
         )
-    return {
-        "ours": ours,
-        "ours_child": ours_child,
-        "theirs": theirs,
-        "device": device,
-    }
+    return {"ours": ours, "ours_child": ours_child, "theirs": theirs, "device": device}
 
 
 def test_every_exported_table_says_how_a_selector_reaches_it() -> None:
@@ -348,9 +329,7 @@ async def test_a_selector_exports_only_the_inquiries_it_matches(store: Store) ->
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_clauses_and_together_the_way_the_request_spells_it(
-    store: Store,
-) -> None:
+async def test_clauses_and_together_the_way_the_request_spells_it(store: Store) -> None:
     """``org:rekursiv AND NOT host:*`` is two clauses, and drops the device row."""
     ids = await _seed_partitioned(store)
 

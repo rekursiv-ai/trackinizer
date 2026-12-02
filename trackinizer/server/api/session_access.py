@@ -57,16 +57,8 @@ import uuid
 from fastapi import HTTPException
 from treekle import from_plain
 
-from trackinizer.server.access_policy import (
-    Principal,
-    Resource,
-    inquiry_read_filter,
-)
-from trackinizer.server.api._deps import (
-    get_assistant,
-    get_staff,
-    get_store,
-)
+from trackinizer.server.access_policy import Principal, Resource, inquiry_read_filter
+from trackinizer.server.api._deps import get_assistant, get_staff, get_store
 from trackinizer.server.api.session_identity import (
     Asker,
     asker_reader,
@@ -75,10 +67,7 @@ from trackinizer.server.api.session_identity import (
     request_principal,
     session_reader,
 )
-from trackinizer.server.audience import (
-    person_audiences,
-    reads_session,
-)
+from trackinizer.server.audience import person_audiences, reads_session
 from trackinizer.server.notify import tx
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.errors import NotFoundError
@@ -296,11 +285,7 @@ async def require_session_access(
         _require_input(identity, session=session)
         return
     if mode == "read" and lender is not None:
-        await _require_asker_reads(
-            request,
-            asker=lender,
-            session=session,
-        )
+        await _require_asker_reads(request, asker=lender, session=session)
         return
     if _opened_by(identity, session.opened_by_api_key_id):
         return

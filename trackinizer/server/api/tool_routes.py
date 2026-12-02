@@ -52,11 +52,7 @@ from trackinizer.server.tool_relay import (
 from trackinizer.types.errors import NotFoundError
 from trackinizer.wire import wire_terminals
 from trackinizer.wire.wire_service_accounts import is_service_address
-from trackinizer.wire.wire_tools import (
-    HOST_TOOLS_MUX_PATH,
-    TOOLS_WS_PATH,
-    ToolMux,
-)
+from trackinizer.wire.wire_tools import HOST_TOOLS_MUX_PATH, TOOLS_WS_PATH, ToolMux
 
 
 if TYPE_CHECKING:
@@ -65,11 +61,7 @@ if TYPE_CHECKING:
     from trackinizer.server.api.tool_access import Check
 
 
-__all__ = [
-    "router",
-    "tools_agent_socket",
-    "tools_daemon_mux",
-]
+__all__ = ["router", "tools_agent_socket", "tools_daemon_mux"]
 
 router = APIRouter()
 
@@ -191,11 +183,7 @@ async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
 
 
 @router.websocket(HOST_TOOLS_MUX_PATH)
-async def tools_daemon_mux(
-    websocket: WebSocket,
-    host_id: UUID,
-    instance: UUID,
-) -> None:
+async def tools_daemon_mux(websocket: WebSocket, host_id: UUID, instance: UUID) -> None:
     """Serve the current daemon's shared tools socket.
 
     Args:
@@ -259,13 +247,7 @@ _REFUSED: Final[Mapping[Check, str]] = {
 # than the session. A field the agent chose is quoted, so no line it sends can forge one.
 # A call let through runs on the host until its result or the agent's ack of it; a
 # denied one never reaches it.
-def _gated(
-    *,
-    asker: str,
-    host: str,
-    line_bytes: int,
-    relay: ToolRelay,
-) -> Inbound:
+def _gated(*, asker: str, host: str, line_bytes: int, relay: ToolRelay) -> Inbound:
     """Return the check of one tool connection's agent socket: read, log each call, then let through."""
     lines = ToolLines(
         asker=asker,

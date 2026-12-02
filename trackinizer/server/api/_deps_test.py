@@ -124,9 +124,7 @@ def _sample(annotation: object) -> object:
     if origin is types.UnionType:
         # Reached only via a nested annotation (a tuple of optionals, say);
         # ``_samples`` is what expands a union at the field level.
-        return _sample(
-            next(a for a in _type_args(annotation) if a is not type(None)),
-        )
+        return _sample(next(a for a in _type_args(annotation) if a is not type(None)))
     if origin is tuple:
         return (_sample(_type_args(annotation)[0]),)
     if origin is dict:
@@ -246,9 +244,7 @@ class TestGetAssistant:
 
 
 class TestGetChatOrgs:
-    def test_a_server_is_individual_unless_its_config_says_otherwise(
-        self,
-    ) -> None:
+    def test_a_server_is_individual_unless_its_config_says_otherwise(self) -> None:
         app = FastAPI()
         assert get_chat_orgs(_request(app)) == "individual"
         app.state.config = "not a config"
@@ -369,10 +365,7 @@ def test_get_staff_is_the_configs_patterns_or_nobody() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("live", [True, False])
-async def test_a_terminal_is_alive_while_its_host_and_owner_are(
-    *,
-    live: bool,
-) -> None:
+async def test_a_terminal_is_alive_while_its_host_and_owner_are(*, live: bool) -> None:
     conn = make_conn()
     conn.fetchval.return_value = live
     store, _engine = make_store(conn)
@@ -552,10 +545,7 @@ async def test_a_host_closed_ends_its_connections_terminals_and_agent_processes(
     monkeypatch.setattr(TerminalRelay, "close_host", terminals_closed)
     monkeypatch.setattr(SessionRelay, "stop_host", processes_stopped)
     monkeypatch.setattr(Store, "forget_bearer_identities_for_host", keys_forgotten)
-    app.state.tool_relay = ToolRelay(
-        alive=AsyncMock(),
-        line_bytes=1 << 10,
-    )
+    app.state.tool_relay = ToolRelay(alive=AsyncMock(), line_bytes=1 << 10)
     app.state.terminals = TerminalRelay(alive=AsyncMock())
     app.state.store, _engine = make_store()
     host_id = uuid4()

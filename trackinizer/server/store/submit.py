@@ -21,10 +21,7 @@ from treekle import from_plain
 from trackinizer.lib.postgres import Conn
 from trackinizer.server.access_policy import Principal, Resource
 from trackinizer.server.notify import notify_after_commit, tx
-from trackinizer.server.primitives import (
-    insert_inquiry,
-    validate_list_references,
-)
+from trackinizer.server.primitives import insert_inquiry, validate_list_references
 from trackinizer.server.store.change_id_slot import (
     _peek_client_change_id,
     set_client_change_id,
@@ -63,11 +60,7 @@ else:
     asyncpg = lazy_import("asyncpg")
 
 
-__all__ = [
-    "PostInsert",
-    "PreInsert",
-    "_SubmitMixin",
-]
+__all__ = ["PostInsert", "PreInsert", "_SubmitMixin"]
 
 
 type PostInsert = Callable[[Conn, UUID, UUID], Awaitable[None]]
@@ -699,10 +692,7 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
             kind="WebSearch",
             api_key_id=api_key_id,
             actor=actor,
-            extras={
-                "websearch_query": req.query,
-                "websearch_provider": req.provider,
-            },
+            extras={"websearch_query": req.query, "websearch_provider": req.provider},
             principal=principal,
             conn=conn,
         )
@@ -814,11 +804,7 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
             item of the batch is created.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replayed = await _replayed_keys(conn, items)
             # Sequential on one connection: asyncpg runs one query at a time.
             # Per-item actor override wins, mirroring the single-submit route.

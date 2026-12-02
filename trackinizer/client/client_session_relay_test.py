@@ -211,11 +211,7 @@ def test_sending_an_input_posts_it_once_and_returns_its_id(
     assert _sent(answered.requests[0]) == (
         "POST",
         f"/api/sessions/{_SESSION}/inputs",
-        {
-            "id": str(UUID(int=7)),
-            "kind": "Command",
-            "payload": {"line": "/model opus"},
-        },
+        {"id": str(UUID(int=7)), "kind": "Command", "payload": {"line": "/model opus"}},
     )
     assert len(lost.requests) == 1
 
@@ -287,10 +283,7 @@ def test_a_broken_lines_stream_wraps_the_transport_error() -> None:
     response = httpx2.Response(200, content=_broken_lines())
     with (
         _client(_Recorder(response)) as found,
-        pytest.raises(
-            ClientError,
-            match="stream broke",
-        ),
+        pytest.raises(ClientError, match="stream broke"),
     ):
         _ = list(found.open_lines(_SESSION))
     assert response.is_closed

@@ -223,9 +223,7 @@ def test_the_lifespan_bootstraps_the_store_with_the_addons_migrations(
     monkeypatch.setattr(store, "bootstrap", bootstrap)
     fastapi_app = _app_with(_probe_deployment())
     fastapi_app.state.config = Config()
-    asyncio.run(
-        _serve_until_probed(fastapi_app, service=_running_service(fastapi_app)),
-    )
+    asyncio.run(_serve_until_probed(fastapi_app, service=_running_service(fastapi_app)))
     bootstrap.assert_awaited_once_with(
         addon_migrations=[("probe.0001.sql", "SELECT 1")],
     )
@@ -242,9 +240,7 @@ def test_the_lifespan_hands_the_deployments_policy_to_the_app_and_the_store(
     deployment = _probe_deployment()
     fastapi_app = _app_with(deployment)
     fastapi_app.state.config = Config()
-    asyncio.run(
-        _serve_until_probed(fastapi_app, service=_running_service(fastapi_app)),
-    )
+    asyncio.run(_serve_until_probed(fastapi_app, service=_running_service(fastapi_app)))
     held: object = getattr(fastapi_app.state, "access_policy", None)
     assert held is deployment.access_policy
     assert built.call_args.kwargs["access_policy"] is deployment.access_policy

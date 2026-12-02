@@ -58,9 +58,7 @@ def test_from_row_reads_missing_annotations_as_null() -> None:
 
 
 def test_from_row_reads_annotations() -> None:
-    edge = Edge.from_row(
-        _row(priority=2, note="why", valence=0.5, labels=["a", "b"]),
-    )
+    edge = Edge.from_row(_row(priority=2, note="why", valence=0.5, labels=["a", "b"]))
     assert (edge.priority, edge.note, edge.valence, edge.labels) == (
         2,
         "why",

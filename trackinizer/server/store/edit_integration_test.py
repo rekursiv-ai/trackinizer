@@ -169,10 +169,7 @@ class TestAgainstPostgres:
         assert row["old_paper_google_scholar_cluster_id"] == "old-id"
         assert row["new_paper_google_scholar_cluster_id"] == "new-id"
 
-    async def test_set_source_rejects_unschemed_value(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_source_rejects_unschemed_value(self, integ_store: Store) -> None:
         """The edit path enforces the same ``<scheme>:<rest>`` shape as create.
 
         ``SubmitPaper`` already rejects a bare source at the wire; ``set_source``
@@ -193,10 +190,7 @@ class TestAgainstPostgres:
         assert isinstance(paper, Paper)
         assert paper.source == "arXiv:2405.16391"
 
-    async def test_paper_bib_fields_round_trip(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_paper_bib_fields_round_trip(self, integ_store: Store) -> None:
         """Submit a Paper with every bib field, read it back, edit, re-read."""
         published = datetime(2024, 5, 16, tzinfo=UTC)
         paper_id = await integ_store.submit_paper(
@@ -259,10 +253,7 @@ class TestAgainstPostgres:
         assert isinstance(removed, Paper)
         assert removed.authors == ("Jones", "Smith", "Smith")
 
-    async def test_set_codechanges_rejects_unknown_id(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_codechanges_rejects_unknown_id(self, integ_store: Store) -> None:
         exp_id = await integ_store.submit_experiment(
             SubmitExperiment(
                 account="tester@example.com",
@@ -303,10 +294,7 @@ class TestAgainstPostgres:
         assert "alice" in snapshot
         assert "bob" in snapshot
 
-    async def test_add_label_is_atomic_and_idempotent(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_add_label_is_atomic_and_idempotent(self, integ_store: Store) -> None:
         """``add_label`` is race-safe (the OG ``subscribe_self`` pattern)."""
         issue_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="i"),
@@ -618,10 +606,7 @@ class TestAgainstPostgres:
         assert isinstance(kept, Issue)
         assert kept.issue_kind == ("bug",)
 
-    async def test_set_source_empty_stores_null(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_source_empty_stores_null(self, integ_store: Store) -> None:
         """``set_source('')`` clears to NULL, like every other nullable setter."""
         rid = await integ_store.submit_paper(
             SubmitPaper(account="tester@example.com", title="p", source="http://x"),

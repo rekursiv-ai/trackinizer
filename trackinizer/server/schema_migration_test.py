@@ -1408,9 +1408,7 @@ async def test_migration_054_matches_the_baseline_gpu_tables(
 
     # ``machine_jobs`` (057) takes its ids from ``gpu_jobs``' sequence, so it goes
     # first and comes back after.
-    await conn.execute(
-        "DROP TABLE machine_jobs, gpu_issuances, gpu_jobs, gpu_owners",
-    )
+    await conn.execute("DROP TABLE machine_jobs, gpu_issuances, gpu_jobs, gpu_owners")
     await conn.execute(load_sql("schema.054"))
     # Later migrations add the columns the baseline's ``gpu_jobs`` ends with.
     await conn.execute(load_sql("schema.056"))
@@ -1664,10 +1662,7 @@ async def test_migration_078_gives_every_user_the_first_session_generation(
     assert await _table_shape(conn, "users") == baseline
     assert await _catalog_names_aside(conn) == fresh_install
     assert (
-        await conn.fetchval(
-            "SELECT session_generation FROM users WHERE id = $1",
-            user,
-        )
+        await conn.fetchval("SELECT session_generation FROM users WHERE id = $1", user)
         == 0
     )
 
@@ -1771,10 +1766,7 @@ async def test_migration_057_matches_the_baseline_host_jobs_table(
         "'refs/heads/main', repeat('a', 40)) RETURNING id",
     )
     with pytest.raises(asyncpg.CheckViolationError):
-        await conn.execute(
-            "UPDATE host_jobs SET state = 'placed' WHERE id = $1",
-            host,
-        )
+        await conn.execute("UPDATE host_jobs SET state = 'placed' WHERE id = $1", host)
 
     assert migrated == baseline
     assert host == gpu + 1
@@ -2434,9 +2426,7 @@ async def test_migration_049_gives_a_host_the_owner_who_enrolled_it_last(
     await conn.execute(
         "ALTER TABLE machines DROP COLUMN owner, DROP COLUMN confirmed_at",
     )
-    await conn.execute(
-        "DELETE FROM applied_migrations WHERE name = 'schema.049.sql'",
-    )
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.049.sql'")
     await conn.execute(
         "INSERT INTO machines (name, updated_by) VALUES "
         "('joined', 'x@y.z'), ('never', 'x@y.z')",
@@ -2543,12 +2533,8 @@ async def test_migration_051_gives_a_part_the_key_that_opened_it(
     """
     conn = pglite_rollback_conn
     session_id, key = uuid.uuid4(), uuid.uuid4()
-    await conn.execute(
-        "ALTER TABLE session_manifests DROP COLUMN opened_by_api_key_id",
-    )
-    await conn.execute(
-        "DELETE FROM applied_migrations WHERE name = 'schema.051.sql'",
-    )
+    await conn.execute("ALTER TABLE session_manifests DROP COLUMN opened_by_api_key_id")
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.051.sql'")
     await conn.execute(
         "INSERT INTO inquiries (id, kind, seq, status, account, title, "
         "agentsession_audience) VALUES ($1, 'AgentSession', "
@@ -2925,10 +2911,7 @@ async def _seed_tab_bar(conn: Conn) -> dict[str, uuid.UUID]:
                 },
             ),
             ("loose", {"name": "loose"}),
-            (
-                "in_default",
-                {"name": "in default", "workspace_id": str(ids["default"])},
-            ),
+            ("in_default", {"name": "in default", "workspace_id": str(ids["default"])}),
             ("named", {"name": "unnamed-canvas#2", "workspace_id": alpha}),
             ("legacy_old", {"name": "unnamed-workstream#9", "workspace_id": alpha}),
             ("legacy_new", {"name": "unnamed-workstream#1", "workspace_id": alpha}),
@@ -2996,14 +2979,8 @@ async def test_migration_079_places_each_chat_in_its_canvas_workspace(
 
     assert await _placements(conn, ids) == {
         "held": ([ids["home"]], ["science-chat", f"canvas:{ids['home_canvas']}"]),
-        "loose": (
-            [ids["default"]],
-            ["science-chat", f"canvas:{ids['loose_canvas']}"],
-        ),
-        "placed": (
-            [ids["home"]],
-            ["science-chat", f"canvas:{ids['placed_canvas']}"],
-        ),
+        "loose": ([ids["default"]], ["science-chat", f"canvas:{ids['loose_canvas']}"]),
+        "placed": ([ids["home"]], ["science-chat", f"canvas:{ids['placed_canvas']}"]),
         "run": ([], []),
         "foreign": ([], ["science-chat"]),
     }

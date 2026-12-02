@@ -539,10 +539,7 @@ async def test_retype_session_hands_its_connection_and_rows_to_each_step(
         calls.append(("read", (conn, session_id)))
         return [source]
 
-    def source_outputs(
-        found: object,
-        commands: list[SlashCommandOut],
-    ) -> list[object]:
+    def source_outputs(found: object, commands: list[SlashCommandOut]) -> list[object]:
         calls.append(("outputs", (found, commands)))
         commands.append(SlashCommandOut(command="model", args="opus"))
         return []

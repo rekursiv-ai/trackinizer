@@ -137,11 +137,7 @@ def _seed(client: Client) -> uuid.UUID:
         ),
         (
             "Belief",
-            {
-                "title": _BELIEF_TITLE,
-                "judgement": "unproven",
-                "confidence": 0.9,
-            },
+            {"title": _BELIEF_TITLE, "judgement": "unproven", "confidence": 0.9},
         ),
         (
             "Paper",

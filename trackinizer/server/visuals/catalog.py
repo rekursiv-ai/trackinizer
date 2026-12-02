@@ -335,11 +335,7 @@ class TerminalVisual:
             default_size="wide",
             parameter_schema={
                 # A host name; empty lets the viewer pick one.
-                "host": ParameterDescription(
-                    type="string",
-                    default="",
-                    max_length=63,
-                ),
+                "host": ParameterDescription(type="string", default="", max_length=63),
                 # True when an agent asked for a terminal: the viewer's browser then
                 # opens one by itself, with their own session. No key ever opens it.
                 "start": ParameterDescription(type="boolean", default=False),

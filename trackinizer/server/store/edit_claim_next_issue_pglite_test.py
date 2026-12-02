@@ -72,9 +72,7 @@ async def workspace_issue(store: Store) -> uuid.UUID:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_concurrent_claimants_never_double_claim_an_issue(
-    store: Store,
-) -> None:
+async def test_concurrent_claimants_never_double_claim_an_issue(store: Store) -> None:
     """4 callers racing 4 issues each get a distinct one; nothing collides."""
     issues = [await _submit_issue(store, f"Task {i}") for i in range(4)]
 
@@ -90,9 +88,7 @@ async def test_concurrent_claimants_never_double_claim_an_issue(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_extra_claimants_beyond_available_issues_get_none(
-    store: Store,
-) -> None:
+async def test_extra_claimants_beyond_available_issues_get_none(store: Store) -> None:
     """More claimants than issues: the excess get "nothing claimable", not an error."""
     issues = [await _submit_issue(store, f"Task {i}") for i in range(2)]
 
@@ -191,9 +187,7 @@ async def test_claim_replay_returns_same_issue_without_a_second_audit_row(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_replay_with_a_different_actor_raises_conflict(
-    store: Store,
-) -> None:
+async def test_replay_with_a_different_actor_raises_conflict(store: Store) -> None:
     """The key names one acquisition; replaying it as someone else is reuse."""
     await _submit_issue(store, "Task")
     key = uuid.uuid4()
@@ -316,9 +310,7 @@ async def test_replay_after_deletion_raises_not_found(store: Store) -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_a_temporarily_locked_issue_becomes_claimable_again(
-    store: Store,
-) -> None:
+async def test_a_temporarily_locked_issue_becomes_claimable_again(store: Store) -> None:
     """SKIP LOCKED only skips a row while its lock is held, not permanently.
 
     A claim that aborts before commit releases its row lock along with its
@@ -328,11 +320,7 @@ async def test_a_temporarily_locked_issue_becomes_claimable_again(
     issue = await _submit_issue(store, "Task")
 
     with (
-        patch.object(
-            Store,
-            "_emit_field_change",
-            side_effect=RuntimeError("injected"),
-        ),
+        patch.object(Store, "_emit_field_change", side_effect=RuntimeError("injected")),
         pytest.raises(RuntimeError, match="injected"),
     ):
         await store.claim_next_issue(owner="worker-1", actor="worker-1")
@@ -344,18 +332,12 @@ async def test_a_temporarily_locked_issue_becomes_claimable_again(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_a_failure_before_commit_rolls_back_the_owner_write(
-    store: Store,
-) -> None:
+async def test_a_failure_before_commit_rolls_back_the_owner_write(store: Store) -> None:
     """An error mid-claim leaves the row unowned, not half-claimed."""
     issue = await _submit_issue(store, "Task")
 
     with (
-        patch.object(
-            Store,
-            "_emit_field_change",
-            side_effect=RuntimeError("injected"),
-        ),
+        patch.object(Store, "_emit_field_change", side_effect=RuntimeError("injected")),
         pytest.raises(RuntimeError, match="injected"),
     ):
         await store.claim_next_issue(owner="worker-1", actor="worker-1")

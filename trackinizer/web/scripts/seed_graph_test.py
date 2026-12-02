@@ -208,9 +208,7 @@ def test_only_a_complete_session_is_created_active() -> None:
 def test_a_kind_takes_its_built_titles_in_order() -> None:
     client, _ = _seeded()
     kinds = from_plain(
-        json_loads(GRAPH_CONTENTS.read_text(), dict[str, object]).get(
-            "kinds",
-        ),
+        json_loads(GRAPH_CONTENTS.read_text(), dict[str, object]).get("kinds"),
         dict[str, object],
     )
     titles = _titles(from_plain(kinds.get("Experiment"), dict[str, object]))
@@ -383,9 +381,7 @@ def test_the_committed_structure_has_a_showcase_and_a_title_for_every_root(
     contents = json_loads(GRAPH_CONTENTS.read_text(), dict[str, object])
     assert len(
         from_plain(contents.get("roots"), list[str], default=list[str]()),
-    ) >= len(
-        found.roots,
-    )
+    ) >= len(found.roots)
 
 
 _EXPERIMENTS = (

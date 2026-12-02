@@ -65,10 +65,7 @@ def test_main_names_the_extra_when_a_submodule_of_a_server_package_is_missing(
     assert "trackinizer[server]" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["trackinizer.nope", "not_a_server_package", None],
-)
+@pytest.mark.parametrize("name", ["trackinizer.nope", "not_a_server_package", None])
 def test_main_raises_any_other_missing_module(
     name: str | None,
     monkeypatch: pytest.MonkeyPatch,

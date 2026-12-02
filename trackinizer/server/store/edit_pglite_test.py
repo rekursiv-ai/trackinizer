@@ -46,13 +46,8 @@ async def test_app_is_stored_verbatim_replaced_and_cleared_with_an_audit(
         assert change_id is not None
         change = await store.get_change(change_id)
         assert change is not None
-        audits.append(
-            (change.kind, change.old.app, change.new.app),
-        )
-    assert audits == [
-        ("app", created, replaced),
-        ("app", replaced, None),
-    ]
+        audits.append((change.kind, change.old.app, change.new.app))
+    assert audits == [("app", created, replaced), ("app", replaced, None)]
 
 
 @pytest.mark.db_pglite
@@ -109,11 +104,7 @@ async def test_an_app_transition_writes_only_over_the_app_it_expected(
     assert change_id is not None
     change = await store.get_change(change_id)
     assert change is not None
-    assert (change.kind, change.old.app, change.new.app) == (
-        "app",
-        corrected,
-        merged,
-    )
+    assert (change.kind, change.old.app, change.new.app) == ("app", corrected, merged)
     assert change.reason == "code change"
     assert (
         await store.transition_app(
@@ -152,9 +143,7 @@ async def test_an_app_transition_compares_json_values_exactly(store: Store) -> N
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_an_app_transition_keeps_the_size_check_on_any_kind(
-    store: Store,
-) -> None:
+async def test_an_app_transition_keeps_the_size_check_on_any_kind(store: Store) -> None:
     experiment_id = await store.submit_experiment(
         SubmitExperiment(account="tester@example.com", title="run"),
     )

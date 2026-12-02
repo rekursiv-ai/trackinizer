@@ -163,7 +163,7 @@ def test_stream_stops_at_the_window_and_counts_only_data_frames(
             200,
             content=iter(
                 [
-                    b': keepalive\ndata: {"id":"a"}\ndata: {"id":"a"}\ndata: {"id":"b"}\n',
+                    b': keepalive\ndata: {"id":"a"}\ndata: {"id":"a"}\ndata: {"id":"b"}\n'
                 ],
             ),
         )
@@ -375,12 +375,7 @@ def test_an_error_answer_is_reported_but_never_timed_as_a_read() -> None:
     assert summaries[1]["statuses"] == [502]
     baseline = json_loads(
         json.dumps(
-            report(
-                [Row(name="mixed", samples=(ok,))],
-                stream=stream,
-                url="u",
-                sha="s",
-            ),
+            report([Row(name="mixed", samples=(ok,))], stream=stream, url="u", sha="s"),
         ),
         dict[str, object],
     )
@@ -395,10 +390,7 @@ def test_a_baseline_row_with_no_successful_answer_is_not_compared() -> None:
     baseline = json_loads(
         json.dumps(
             report(
-                [Row(name="r", samples=(refused,))],
-                stream=stream,
-                url="u",
-                sha="s",
+                [Row(name="r", samples=(refused,))], stream=stream, url="u", sha="s"
             ),
         ),
         dict[str, object],
@@ -475,10 +467,7 @@ def test_two_reports_in_one_second_never_overwrite_each_other(tmp_path: Path) ->
     assert first != second
     assert [
         json_loads(p.read_text(), dict[str, object])["run"] for p in (first, second)
-    ] == [
-        1,
-        2,
-    ]
+    ] == [1, 2]
 
 
 def test_a_content_coding_is_read_in_any_case_and_as_a_list() -> None:
@@ -624,10 +613,7 @@ def test_measure_preserves_request_parameters_and_sample_identities(
     since = "1970-01-01" if empty else "2026-11-01T12:34:56+00:00"
     assert (
         server.calls[
-            (
-                "/api/change_log",
-                (("kind", "status"), ("limit", "50"), ("since", since)),
-            )
+            ("/api/change_log", (("kind", "status"), ("limit", "50"), ("since", since)))
         ]
         == 2
     )
@@ -1278,11 +1264,7 @@ class _MeasurementServer:
                 {
                     "id": f"issue-{n}",
                     "seq": seq,
-                    "narrows": [
-                        {
-                            "id": "rare" if n == 0 else "popular",
-                        },
-                    ],
+                    "narrows": [{"id": "rare" if n == 0 else "popular"}],
                 }
                 for n, seq in enumerate(seqs)
             ],

@@ -16,9 +16,7 @@ import uuid
 from fastapi.responses import JSONResponse
 from starlette.datastructures import Headers
 
-from trackinizer.server.store.change_id_slot import (
-    set_client_change_id,
-)
+from trackinizer.server.store.change_id_slot import set_client_change_id
 
 
 if TYPE_CHECKING:

@@ -20,12 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
-__all__ = [
-    "IndexUnit",
-    "Settings",
-    "settings_key",
-    "text_units",
-]
+__all__ = ["IndexUnit", "Settings", "settings_key", "text_units"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

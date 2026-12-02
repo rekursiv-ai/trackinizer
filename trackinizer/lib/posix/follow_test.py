@@ -468,10 +468,7 @@ class TestSeveralDirectories:
                         break
             return woken
 
-        assert asyncio.run(run()) == {
-            first / "session.jsonl",
-            second / "session.jsonl",
-        }
+        assert asyncio.run(run()) == {first / "session.jsonl", second / "session.jsonl"}
 
     def test_a_single_directory_still_works(self, tmp_path: Path) -> None:
         """The one-directory call is the same call, not a special case."""
@@ -2253,10 +2250,7 @@ def mac_watch_state(
     monkeypatch.setattr(darwin, "os", fake_os)
     real_get_running_loop = asyncio.get_running_loop
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: loop)
-    with (
-        patch.object(loop, "add_reader"),
-        patch.object(loop, "remove_reader"),
-    ):
+    with patch.object(loop, "add_reader"), patch.object(loop, "remove_reader"):
         vnode = darwin._Vnodes(asyncio.Queue())
     monkeypatch.setattr(asyncio, "get_running_loop", real_get_running_loop)
     target = tmp_path / "log"
@@ -2310,9 +2304,7 @@ def test_mac_vnode_removes_deleted_file(mac_watch_state: _MacWatchState) -> None
     assert mac_watch_state.closed == [23]
 
 
-def test_mac_vnode_handles_open_race(
-    mac_watch_state: _MacWatchState,
-) -> None:
+def test_mac_vnode_handles_open_race(mac_watch_state: _MacWatchState) -> None:
     race = mac_watch_state.target.parent / "race"
     race.write_text("x")
     with patch.object(mac_watch_state.os, "open", side_effect=FileNotFoundError):

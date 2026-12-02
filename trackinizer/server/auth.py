@@ -50,10 +50,7 @@ from trackinizer.server.route_iter import matched_route_path
 from trackinizer.server.session import read_session_cookie
 from trackinizer.server.values import vetted_sql
 from trackinizer.wire.audience import AUDIENCES, OPEN, PRIVATE
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLLMENT_PREFIX,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLLMENT_PREFIX
 from trackinizer.wire.wire_job import BOX_CREDENTIAL_PREFIX
 from trackinizer.wire.wire_process_keys import PROCESS_KEY_ROUTES, WEBSOCKET
 from trackinizer.wire.wire_service_accounts import is_service_address
@@ -199,11 +196,7 @@ type UserStatus = Literal["active", "disabled"]
 
 # Weakest-to-strongest so role comparison is an index lookup. Viewers
 # read, writers mutate, admins manage users.
-ROLE_ORDER: Final[tuple[Role, ...]] = (
-    "viewer",
-    "writer",
-    "admin",
-)
+ROLE_ORDER: Final[tuple[Role, ...]] = ("viewer", "writer", "admin")
 
 
 class RoleCeilingError(Exception):
@@ -476,11 +469,7 @@ async def request_user(request: HTTPConnection) -> AuthIdentity:
     session = _try_read_session(request)
     if session is not None:
         require_own_page_write(request)
-        identity = await _resolve_session_identity(
-            store.engine,
-            *session,
-            staff=staff,
-        )
+        identity = await _resolve_session_identity(store.engine, *session, staff=staff)
         if identity is not None:
             _refuse_another_page(request, identity)
             return identity
@@ -969,11 +958,7 @@ async def revoke_host_process_keys(
     return [cast(uuid.UUID, row["id"]) for row in rows]
 
 
-async def revoke_host_login_keys(
-    conn: Conn,
-    *,
-    host_id: uuid.UUID,
-) -> list[uuid.UUID]:
+async def revoke_host_login_keys(conn: Conn, *, host_id: uuid.UUID) -> list[uuid.UUID]:
     """Revoke every key bound to a host that no start minted for a process: its logins.
 
     A device login binds the key it issues to the host it logged in, and a KnowHost's

@@ -31,12 +31,7 @@ if TYPE_CHECKING:
     from trackinizer.server.store.search import VectorSearch
 
 
-__all__ = [
-    "Deployment",
-    "DeploymentError",
-    "deployment_config",
-    "supervise",
-]
+__all__ = ["Deployment", "DeploymentError", "deployment_config", "supervise"]
 
 _logger = logging.getLogger(__name__)
 

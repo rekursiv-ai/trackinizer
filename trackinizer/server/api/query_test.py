@@ -536,10 +536,7 @@ class TestRoutes:
             filters.append(item)
         assert len(filters) == len(forwarded)
         triples = [(f.field, f.op, f.value) for f in filters]
-        assert triples == [
-            ("issue_kind", "isnull", ""),
-            ("owner", "notnull", ""),
-        ]
+        assert triples == [("issue_kind", "isnull", ""), ("owner", "notnull", "")]
 
     def test_list_kind_route_rejects_a_value_on_a_presence_op(
         self,
@@ -614,10 +611,7 @@ class TestRoutes:
         client, _store, _engine = route_client
         r = client.get(
             "/api/change_log",
-            params={
-                "since": "2026-01-01T00:00:00Z",
-                "limit": 5000,
-            },
+            params={"since": "2026-01-01T00:00:00Z", "limit": 5000},
         )
         assert r.status_code == 400
 
@@ -729,10 +723,7 @@ class TestRoutes:
         client, _store, engine = route_client
         a, b = new_uuid(), new_uuid()
         engine.conn.fetch = AsyncMock(
-            return_value=[
-                {"id": a, "kind": "WebResult"},
-                {"id": b, "kind": "Paper"},
-            ],
+            return_value=[{"id": a, "kind": "WebResult"}, {"id": b, "kind": "Paper"}],
         )
         r = client.post("/api/inquiries/lookup", json=[str(a), str(b)])
         assert r.status_code == 200
@@ -752,9 +743,7 @@ class TestRoutes:
         # ``missing`` rather than silently dropped (REV-OPUS-12).
         client, _store, engine = route_client
         good, bad = new_uuid(), new_uuid()
-        engine.conn.fetch = AsyncMock(
-            return_value=[{"id": good, "kind": "Issue"}],
-        )
+        engine.conn.fetch = AsyncMock(return_value=[{"id": good, "kind": "Issue"}])
         r = client.post("/api/inquiries/lookup", json=[str(good), str(bad)])
         assert r.status_code == 200
         body = json_loads(r.content, dict[str, object])
@@ -1168,11 +1157,7 @@ async def test_a_cancelled_list_query_is_logged_cancelled_and_reraised(
     bare.dependency_overrides.update(app.dependency_overrides)
     transport = httpx2.ASGITransport(app=bare)
     with (
-        patch.object(
-            store,
-            "list_kind",
-            AsyncMock(side_effect=asyncio.CancelledError),
-        ),
+        patch.object(store, "list_kind", AsyncMock(side_effect=asyncio.CancelledError)),
         caplog.at_level(logging.INFO),
     ):
         async with httpx2.AsyncClient(

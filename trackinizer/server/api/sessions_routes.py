@@ -19,11 +19,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from trackinizer.server.api._deps import (
-    get_replays,
-    get_session_relay,
-    get_store,
-)
+from trackinizer.server.api._deps import get_replays, get_session_relay, get_store
 from trackinizer.server.api._routes_shared import refusal
 from trackinizer.server.api.agent_policy_gate import refuse_line
 from trackinizer.server.api.session_access import (
@@ -32,10 +28,7 @@ from trackinizer.server.api.session_access import (
     require_session_access,
     require_session_write_access,
 )
-from trackinizer.server.api.session_identity import (
-    request_principal,
-    require_session,
-)
+from trackinizer.server.api.session_identity import request_principal, require_session
 from trackinizer.server.api.session_relay_routes import stop_process
 from trackinizer.server.auth import (
     AuthIdentity,
@@ -443,10 +436,7 @@ async def _author(
     return f"{body.from_label}#{sender.seq}"
 
 
-async def _sessions(
-    request: Request,
-    body: SendMessage,
-) -> list[UUID]:
+async def _sessions(request: Request, body: SendMessage) -> list[UUID]:
     """Return the sessions ``body``'s target names."""
     store = get_store(request)
     if body.to is None:

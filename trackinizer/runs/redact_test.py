@@ -13,11 +13,7 @@ from treekle import from_plain
 
 import pytest
 
-from trackinizer.runs.redact import (
-    Redactor,
-    redact_body,
-    redactor_from_environ,
-)
+from trackinizer.runs.redact import Redactor, redact_body, redactor_from_environ
 from trackinizer.sagent.journal.types import CONCRETE_TYPES, Attachment, UserMessage
 from trackinizer.types.session_records import SessionRecordRow
 from trackinizer.wire.wire_session_ir import RecordBody
@@ -416,12 +412,7 @@ def _body(content: str) -> RecordBody:
 
 
 def _record_body(record: UserMessage) -> RecordBody:
-    row = SessionRecordRow.of(
-        session_id=UUID(int=0),
-        part=0,
-        idx=3,
-        record=record,
-    )
+    row = SessionRecordRow.of(session_id=UUID(int=0), part=0, idx=3, record=record)
     return RecordBody.of(row)
 
 

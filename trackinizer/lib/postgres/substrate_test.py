@@ -1360,11 +1360,7 @@ async def test_postgres_notify_executes_parameterized_pg_notify(
 
     await engine.notify("updates", "payload")
 
-    execute.assert_awaited_once_with(
-        "SELECT pg_notify($1, $2)",
-        "updates",
-        "payload",
-    )
+    execute.assert_awaited_once_with("SELECT pg_notify($1, $2)", "updates", "payload")
 
 
 @pytest.mark.asyncio
@@ -1587,11 +1583,7 @@ async def test_only_a_new_database_opens_from_this_hosts_template(
     if made:
         (workdir / PGLITE_DATA_DIRNAME).mkdir(parents=True)
     workdir.mkdir(exist_ok=True)
-    engine = PGliteEngine(
-        workdir=workdir,
-        extensions=("pgvector",),
-        persist=persist,
-    )
+    engine = PGliteEngine(workdir=workdir, extensions=("pgvector",), persist=persist)
     monkeypatch.setattr(engine, "_open_conn", AsyncMock(return_value=_make_conn()))
 
     await engine._start_once(workdir)
@@ -1609,10 +1601,7 @@ def test_a_template_is_named_for_its_sorted_extensions_or_bare(tmp_path: Path) -
 
     assert [
         substrate._template(tmp_path, names) for names in ((), ("zeta", "alpha"))
-    ] == [
-        templates / f"{version}-bare.tar",
-        templates / f"{version}-alpha-zeta.tar",
-    ]
+    ] == [templates / f"{version}-bare.tar", templates / f"{version}-alpha-zeta.tar"]
 
 
 # Each initialization draws a new system identifier, so a copy keeps its original's.
@@ -1942,10 +1931,7 @@ async def test_pglite_missing_node_releases_slots_without_signalling_other_proce
     monkeypatch.setattr(os, "killpg", killpg)
     engine = PGliteEngine(workdir=tmp_path, extensions=())
 
-    with pytest.raises(
-        RuntimeError,
-        match=_FAILED_START,
-    ) as failed:
+    with pytest.raises(RuntimeError, match=_FAILED_START) as failed:
         await engine._start_with_retries()
 
     assert isinstance(failed.value.__cause__, FileNotFoundError)

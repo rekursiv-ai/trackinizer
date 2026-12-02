@@ -28,10 +28,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.api.session_test_support import (
-    ASSISTANT_CONFIG,
-    ServingRelay,
-)
+from trackinizer.server.api.session_test_support import ASSISTANT_CONFIG, ServingRelay
 from trackinizer.server.auth import create_api_key
 from trackinizer.server.config import Config
 from trackinizer.server.route_iter import iter_routes

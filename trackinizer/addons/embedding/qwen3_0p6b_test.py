@@ -17,11 +17,7 @@ import pytest
 import torch
 
 from trackinizer.addons.embedding import bucket_embed, qwen3_0p6b
-from trackinizer.addons.embedding.fakes import (
-    CapturingTokenizer,
-    FakeModel,
-    FakeOutput,
-)
+from trackinizer.addons.embedding.fakes import CapturingTokenizer, FakeModel, FakeOutput
 from trackinizer.addons.embedding.qwen3_0p6b import (
     QUERY_INSTRUCT,
     QWEN_MODEL_ID,
@@ -154,10 +150,7 @@ async def test_documents_are_bare_and_queries_carry_the_instruction(
     _ = await prefixed.embed_batch(["line"])
     _ = await prefixed.embed_query("line")
 
-    assert tokenizer.seen == [
-        ["line"],
-        [f"Instruct: {QUERY_INSTRUCT}\nQuery:line"],
-    ]
+    assert tokenizer.seen == [["line"], [f"Instruct: {QUERY_INSTRUCT}\nQuery:line"]]
     assert cast("CapturingTokenizer", prefixed.tokenizer).seen == [
         ["- line"],
         [f"Instruct: {QUERY_INSTRUCT}\nQuery:line"],

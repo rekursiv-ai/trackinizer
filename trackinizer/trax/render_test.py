@@ -20,12 +20,7 @@ import pytest
 
 from trackinizer.trax import render
 from trackinizer.trax.context import ERR_STREAM, OUT_STREAM
-from trackinizer.trax.render import (
-    _relation_title,
-    _row_value,
-    format_edge,
-    print_rows,
-)
+from trackinizer.trax.render import _relation_title, _row_value, format_edge, print_rows
 from trackinizer.trax.verbs import Kind, Next
 from trackinizer.types.edges import Edge
 
@@ -127,9 +122,7 @@ class TestOutputRouting:
         assert captured.out == ""
         assert captured.err == ""
 
-    def test_print_rows_forwards_explicit_width_over_unbounded_context(
-        self,
-    ) -> None:
+    def test_print_rows_forwards_explicit_width_over_unbounded_context(self) -> None:
         output = StringIO()
         output_token = OUT_STREAM.set(output)
         width_token = render.TERMINAL_WIDTH.set(0)
@@ -1393,11 +1386,7 @@ def _show_payload() -> dict[str, object]:
         },
         "backlinks": {"requires": [{"kind": "Issue", "seq": 2, "title": "back"}]},
         "changes": [
-            {
-                "created": "2026-05-18T00:00:00",
-                "kind": "created",
-                "actor": "system",
-            },
+            {"created": "2026-05-18T00:00:00", "kind": "created", "actor": "system"},
         ],
     }
 
@@ -1448,10 +1437,7 @@ def test_print_rows_json(capsys: pytest.CaptureFixture[str]) -> None:
 def test_show_recent_history_keeps_only_first_ten_entries() -> None:
     changes = [{"kind": "updated", "actor": f"history-{index}"} for index in range(11)]
     text = render.format_show(
-        {
-            "self": {"kind": "Issue", "seq": 17, "status": "active"},
-            "changes": changes,
-        },
+        {"self": {"kind": "Issue", "seq": 17, "status": "active"}, "changes": changes},
         changes=True,
     )
 

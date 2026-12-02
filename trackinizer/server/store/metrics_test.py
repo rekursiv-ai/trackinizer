@@ -16,12 +16,7 @@ import uuid
 
 import pytest
 
-from trackinizer.conftest import (
-    executed_sql,
-    make_conn,
-    make_store,
-    set_field_row,
-)
+from trackinizer.conftest import executed_sql, make_conn, make_store, set_field_row
 from trackinizer.server.access_policy import DefaultPolicy, Principal
 from trackinizer.server.store.metrics import _OP_TO_SQL
 from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError

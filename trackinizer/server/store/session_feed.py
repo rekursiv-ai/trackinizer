@@ -229,13 +229,7 @@ class BucketGrid:
         return self.start + timedelta(seconds=self.seconds * self.count)
 
     @classmethod
-    def covering(
-        cls,
-        since: datetime,
-        until: datetime,
-        *,
-        buckets: int,
-    ) -> BucketGrid:
+    def covering(cls, since: datetime, until: datetime, *, buckets: int) -> BucketGrid:
         """Return the finest grid of at most ``buckets`` holding ``since`` to ``until``.
 
         Widths come from a ladder of round ones -- 1, 2, 5, 10, 15 and 30
@@ -315,11 +309,7 @@ class _SessionFeedMixin(_StoreShared):
         # Audience: gated -- the records of a session ``scope.reader`` may not read are
         # in no count, so the sessions, rooms and kinds below name none of them.
         clauses.append(
-            hidden_exists_sql(
-                "e.session_id",
-                params=params,
-                reader=scope.reader,
-            ),
+            hidden_exists_sql("e.session_id", params=params, reader=scope.reader),
         )
         if scope.names_sessions:
             picked = replace(scope, kinds=()).clauses(params, kind="")

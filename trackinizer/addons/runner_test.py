@@ -176,18 +176,12 @@ def test_run_logs_the_loop_packages_at_the_chosen_level(
     level: int,
 ) -> None:
     monkeypatch.setenv("TRACKINIZER_URL", "http://127.0.0.1:9")
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["addons", "run", f"{__name__}.one_addon", *flags],
-    )
+    monkeypatch.setattr(sys, "argv", ["addons", "run", f"{__name__}.one_addon", *flags])
     assert main() == 0
     assert loop_logger.level == level
 
 
-def test_run_takes_a_named_addon(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_run_takes_a_named_addon(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TRACKINIZER_URL", "http://127.0.0.1:9")
     monkeypatch.setattr(
         sys,
@@ -244,10 +238,7 @@ def test_a_cancel_of_the_runner_itself_is_not_swallowed() -> None:
 
 
 def test_the_module_entry_point_dispatches_to_main() -> None:
-    namespace = runpy.run_module(
-        "trackinizer.addons.__main__",
-        run_name="not_main",
-    )
+    namespace = runpy.run_module("trackinizer.addons.__main__", run_name="not_main")
     assert namespace["main"] is main
 
 

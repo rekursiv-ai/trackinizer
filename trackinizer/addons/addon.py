@@ -221,11 +221,7 @@ class Addon(Protocol):
 class SharedAddon(Protocol):
     """An addon that reuses already-built sibling addons from its deployment."""
 
-    def bind_siblings(
-        self,
-        config: object,
-        built: Mapping[int, Addon],
-    ) -> None:
+    def bind_siblings(self, config: object, built: Mapping[int, Addon]) -> None:
         """Bind shared sibling addons before :meth:`Addon.manifest` runs.
 
         Args:

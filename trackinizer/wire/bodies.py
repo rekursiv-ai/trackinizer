@@ -27,12 +27,7 @@ from pydantic import (
 )
 
 from trackinizer.types.cost import Cost
-from trackinizer.types.edges import (
-    EDGE_POLICIES,
-    Edge,
-    KindGroup,
-    kind_group_members,
-)
+from trackinizer.types.edges import EDGE_POLICIES, Edge, KindGroup, kind_group_members
 from trackinizer.types.inquiries import (
     CITATION_VALENCE_DEFAULT,
     Artifact,

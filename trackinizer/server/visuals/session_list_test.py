@@ -28,11 +28,7 @@ from trackinizer.server.audience import SessionReader
 from trackinizer.server.primitives import insert_inquiry
 from trackinizer.server.session_relay import SessionRelay
 from trackinizer.server.visuals import session_list
-from trackinizer.server.visuals.session_lines import (
-    LINE_CHARS,
-    LastLine,
-    SessionLines,
-)
+from trackinizer.server.visuals.session_lines import LINE_CHARS, LastLine, SessionLines
 from trackinizer.server.visuals.session_list import (
     SessionList,
     _placed,
@@ -438,11 +434,7 @@ async def test_own_session_listing_joins_places_issues_and_liveness_without_a_da
     line = LastLine(author=None, text="Done")
     lines = AsyncMock(
         return_value={
-            chat: SessionLines(
-                goal="Ship",
-                first_line="Please fix",
-                last_line=line,
-            ),
+            chat: SessionLines(goal="Ship", first_line="Please fix", last_line=line),
         },
     )
     monkeypatch.setattr(session_list, "session_lines", lines)

@@ -100,14 +100,7 @@ class TestCompactChangeLogPostgres:
                 [],
                 child_id,
             )
-            await conn.execute(
-                insert_dep,
-                c1b_id,
-                parent_id,
-                c1a_id,
-                [],
-                child_id,
-            )
+            await conn.execute(insert_dep, c1b_id, parent_id, c1a_id, [], child_id)
             await conn.execute(
                 insert_dep,
                 c3_id,

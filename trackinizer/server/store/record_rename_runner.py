@@ -61,11 +61,7 @@ if TYPE_CHECKING:
     from trackinizer.lib.postgres import DatabaseEngine
 
 
-__all__ = [
-    "RenameStats",
-    "rename_shard",
-    "renamed_text",
-]
+__all__ = ["RenameStats", "rename_shard", "renamed_text"]
 
 
 # One scan finds each row a former name may tag; which of its tags name a record is

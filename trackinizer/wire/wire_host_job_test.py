@@ -90,10 +90,7 @@ def test_a_job_names_an_https_or_ssh_remote(url: str) -> None:
         ("https://github.com/", "repository path"),
         ("https:///o/r", "host"),
         ("https://github.com/" + "o" * 2_048, "2048"),
-        (
-            "https://github.com/" + "r" * (2_049 - len("https://github.com/")),
-            "2048",
-        ),
+        ("https://github.com/" + "r" * (2_049 - len("https://github.com/")), "2048"),
     ],
 )
 def test_a_remote_that_is_not_a_plain_https_or_ssh_url_is_refused(

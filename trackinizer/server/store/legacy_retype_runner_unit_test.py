@@ -17,11 +17,7 @@ from trackinizer.conftest import make_conn, make_store, new_uuid
 from trackinizer.sagent.journal.types import Thinking, UserMessage
 from trackinizer.server.store import legacy_retype_runner
 from trackinizer.server.store.legacy_retype import SlashCommandOut
-from trackinizer.server.store.legacy_retype_runner import (
-    RetypeStats,
-    _Output,
-    _Source,
-)
+from trackinizer.server.store.legacy_retype_runner import RetypeStats, _Output, _Source
 from trackinizer.types.session_records import payload_record, stored_payload
 
 
@@ -228,9 +224,7 @@ async def test_commands_are_written_as_parallel_arrays_after_the_existing_sequen
         await legacy_retype_runner._insert_slash_commands(
             held,
             session,
-            [
-                SlashCommandOut(timestamp=then, command="model", args="tiny"),
-            ],
+            [SlashCommandOut(timestamp=then, command="model", args="tiny")],
         )
     [call] = conn.execute.call_args_list
     # The times are bound as times, not as text the database would parse; each

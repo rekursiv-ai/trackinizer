@@ -31,11 +31,7 @@ from trackinizer.server.api.conftest import (
 )
 from trackinizer.server.config import Assistant, Config
 from trackinizer.wire import wire_terminals
-from trackinizer.wire.wire_daemon import (
-    ENROLL_PATH,
-    JOIN_PATH,
-    REVOKE_PATH,
-)
+from trackinizer.wire.wire_daemon import ENROLL_PATH, JOIN_PATH, REVOKE_PATH
 from trackinizer.wire.wire_hosts import HOSTS_PATH
 from trackinizer.wire.wire_terminals import HostsVersion, TerminalHosts
 
@@ -430,12 +426,8 @@ async def test_the_listing_names_every_live_terminal_of_the_canvas_with_its_surf
     )
 
     await world.wait()
-    first, _ = _opened(
-        await world.open(cookie, canvas=canvas, surface="chat"),
-    )
-    second, _ = _opened(
-        await world.open(cookie, canvas=canvas, surface="tile-1"),
-    )
+    first, _ = _opened(await world.open(cookie, canvas=canvas, surface="chat"))
+    second, _ = _opened(await world.open(cookie, canvas=canvas, surface="tile-1"))
     after = from_plain(
         (await world.call("GET", path, headers=world.browser(cookie))).json(),
         dict[str, object],
@@ -611,9 +603,7 @@ async def test_the_assistant_opens_no_terminal_for_anyone(
     assert [
         (each.status_code, refusal_detail_code(each))
         for each in (foreign, viewer, shell, no_asker)
-    ] == [
-        (403, "terminal_forbidden"),
-    ] * 4
+    ] == [(403, "terminal_forbidden")] * 4
 
 
 async def test_an_open_is_refused_unless_a_person_who_owns_an_online_enabled_host(
@@ -652,15 +642,11 @@ async def test_an_open_is_refused_unless_a_person_who_owns_an_online_enabled_hos
         )
     assert (await world.open(cookie)).status_code == 404
     async with world.store.engine.acquire() as conn:
-        await conn.execute(
-            "UPDATE hosts SET last_heartbeat = now(), owner = NULL",
-        )
+        await conn.execute("UPDATE hosts SET last_heartbeat = now(), owner = NULL")
     assert (await world.open(cookie)).status_code == 404
     # A host that released the host on Ctrl-C leaves it offline at once.
     async with world.store.engine.acquire() as conn:
-        await conn.execute(
-            "UPDATE hosts SET owner = 'ada@x.y', daemon_instance = NULL",
-        )
+        await conn.execute("UPDATE hosts SET owner = 'ada@x.y', daemon_instance = NULL")
     assert (await world.open(cookie)).status_code == 404
 
 
@@ -757,11 +743,7 @@ async def test_every_terminal_route_and_both_sockets_refuse_a_server_without_aut
     await world.join(cookie)
     await world.wait()
     terminal_id, _ = _opened(await world.open(cookie))
-    monkeypatch.setitem(
-        app.state._state,
-        "config",
-        Config(auth_disabled=True),
-    )
+    monkeypatch.setitem(app.state._state, "config", Config(auth_disabled=True))
     rebound = {"Host": "evil.example:8765", "Origin": "http://evil.example:8765"}
     host = wire_terminals.TERMINAL_HOSTS_PATH
     paths = [
@@ -913,11 +895,7 @@ async def test_the_host_socket_refuses_an_unknown_credential_a_stale_instance_an
     holder = _daemon_peer(world, terminal_id)
     task = asyncio.create_task(_run_host(holder, world, terminal_id))
     await asyncio.sleep(0.05)  # house-ignore[sleep] -- The relay signals no attach.
-    codes = [
-        await code(unknown),
-        await code(stale, uuid.uuid4()),
-        await code(claimed),
-    ]
+    codes = [await code(unknown), await code(stale, uuid.uuid4()), await code(claimed)]
     holder.leave()
     await task
 
@@ -927,9 +905,7 @@ async def test_the_host_socket_refuses_an_unknown_credential_a_stale_instance_an
     assert term.daemon is None
 
 
-async def test_a_revoke_closes_both_sockets_with_4410(
-    world: TerminalWorld,
-) -> None:
+async def test_a_revoke_closes_both_sockets_with_4410(world: TerminalWorld) -> None:
     ada = await world.person("ada@x.y")
     bob = await world.person("bob@x.y")
     cookie = world.cookie(ada)
@@ -1097,9 +1073,7 @@ async def test_a_terminal_is_a_shell_and_an_open_that_asks_for_files_is_refused(
     assert "kind" not in shell
 
 
-async def test_the_listing_says_which_hosts_serve_tools(
-    world: TerminalWorld,
-) -> None:
+async def test_the_listing_says_which_hosts_serve_tools(world: TerminalWorld) -> None:
     ada = await world.person("ada@x.y")
     cookie = world.cookie(ada)
     await world.join(cookie, name="served", facts={"tools": True})
@@ -1223,9 +1197,7 @@ async def test_the_servers_stun_list_reaches_the_open_the_attach_and_the_host_wa
 
     opened = await world.open(cookie)
     offered = await world.wait()
-    attach = wire_terminals.TERMINAL_ATTACH_PATH.format(
-        terminal_id=_opened(opened)[0],
-    )
+    attach = wire_terminals.TERMINAL_ATTACH_PATH.format(terminal_id=_opened(opened)[0])
     minted = await world.call("POST", attach, headers=world.browser(cookie))
 
     for response in (opened, offered, minted):

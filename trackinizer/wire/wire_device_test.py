@@ -57,11 +57,7 @@ def test_the_secrets_stay_out_of_reprs() -> None:
 
 @pytest.mark.parametrize(
     "fields",
-    [
-        {"client": "Bad"},
-        {"client": "ok", "host": "-x"},
-        {"client": "ok", "host": "A"},
-    ],
+    [{"client": "Bad"}, {"client": "ok", "host": "-x"}, {"client": "ok", "host": "A"}],
 )
 def test_a_code_request_is_checked_field_by_field(fields: dict[str, str]) -> None:
     with pytest.raises(pydantic.ValidationError):

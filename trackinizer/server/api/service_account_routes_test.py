@@ -187,8 +187,7 @@ class TestRefusedBelowAdmin:
         client, _store, engine = route_client
         install_identity(
             replace(
-                make_test_identity(role="writer"),
-                email="campaign@service.invalid",
+                make_test_identity(role="writer"), email="campaign@service.invalid"
             ),
         )
         response = client.request(method, path, json=body)
@@ -743,11 +742,7 @@ class TestAPersonIsNoServiceAccount:
 
     @pytest.mark.parametrize(
         ("method", "path"),
-        [
-            ("post", _TOKENS),
-            ("get", _TOKENS),
-            ("post", f"{_TOKENS}/{_KEY_ID}/revoke"),
-        ],
+        [("post", _TOKENS), ("get", _TOKENS), ("post", f"{_TOKENS}/{_KEY_ID}/revoke")],
         ids=["mint", "list", "revoke"],
     )
     def test_a_persons_id_is_404_and_reaches_no_key(
@@ -834,10 +829,7 @@ class TestAssistantAccount:
         self._serve_assistant(monkeypatch)
         _admin(staff=False)
         _script_mint(engine, account=_account_row(name="chat"))
-        response = client.post(
-            _TOKENS,
-            json={"name": "t", "open_into": "open"},
-        )
+        response = client.post(_TOKENS, json={"name": "t", "open_into": "open"})
         assert response.status_code == 403, response.text
         assert not any("INSERT INTO api_keys" in s for s in executed_sql(engine.conn))
 

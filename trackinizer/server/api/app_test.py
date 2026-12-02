@@ -207,11 +207,7 @@ _FAILURES: Final[tuple[tuple[Exception, int, str], ...]] = (
         409,
         "unique constraint violated",
     ),
-    (
-        asyncpg.CharacterNotInRepertoireError("private-value"),
-        422,
-        "unstorable_value",
-    ),
+    (asyncpg.CharacterNotInRepertoireError("private-value"), 422, "unstorable_value"),
     (
         RequestValidationError(
             [
@@ -568,16 +564,8 @@ class TestAuthDisabledWarning:
     ) -> None:
         """Drive the real ``lifespan`` once with engine and store stubbed."""
         store, engine = make_store()
-        monkeypatch.setattr(
-            app,
-            "build_engine",
-            Mock(return_value=engine),
-        )
-        monkeypatch.setattr(
-            app,
-            "Store",
-            Mock(return_value=store),
-        )
+        monkeypatch.setattr(app, "build_engine", Mock(return_value=engine))
+        monkeypatch.setattr(app, "Store", Mock(return_value=store))
         monkeypatch.setattr(store, "bootstrap", AsyncMock(return_value=None))
         fastapi_app = FastAPI()
         fastapi_app.state.config = Config(auth_disabled=auth_disabled)
@@ -620,16 +608,8 @@ class TestAuthDisabledWarning:
     ) -> bool:
         """Drive the lifespan and report whether the no-auth user was seeded."""
         store, engine = make_store()
-        monkeypatch.setattr(
-            app,
-            "build_engine",
-            Mock(return_value=engine),
-        )
-        monkeypatch.setattr(
-            app,
-            "Store",
-            Mock(return_value=store),
-        )
+        monkeypatch.setattr(app, "build_engine", Mock(return_value=engine))
+        monkeypatch.setattr(app, "Store", Mock(return_value=store))
         monkeypatch.setattr(store, "bootstrap", AsyncMock(return_value=None))
         fastapi_app = FastAPI()
         fastapi_app.state.config = Config(auth_disabled=auth_disabled)
@@ -729,9 +709,7 @@ async def test_lifespan_sweeps_the_terminals_tool_connections_and_live_sessions(
 
 
 @pytest.fixture
-def validation_client(
-    route_client: tuple[TestClient, Store, FakeEngine],
-) -> TestClient:
+def validation_client(route_client: tuple[TestClient, Store, FakeEngine]) -> TestClient:
     """Keep the real handlers and the two routers whose bodies are validated."""
     _, store, engine = route_client
     built = FastAPI(middleware=app.app.user_middleware)

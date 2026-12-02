@@ -110,11 +110,7 @@ async def create_service_account_route(
     held = person_audiences(email, hosted_domain=None, staff=staff)
     try:
         require_grantable(identity, reads=held, opens=held)
-        require_assistant_grant(
-            identity,
-            email=email,
-            assistant=get_assistant(request),
-        )
+        require_assistant_grant(identity, email=email, assistant=get_assistant(request))
     except AudienceCeilingError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     async with request_engine(request).acquire() as conn, tx(conn):
@@ -198,11 +194,7 @@ async def create_service_token_route(
                 email=from_plain(account["email"], str),
                 assistant=get_assistant(request),
             )
-            pin = service_token_pin(
-                held,
-                minter=identity,
-                open_into=body.open_into,
-            )
+            pin = service_token_pin(held, minter=identity, open_into=body.open_into)
             key_id, secret, prefix, role = await create_api_key(
                 conn,
                 user_id=user_id,

@@ -47,9 +47,7 @@ from trackinizer.server.api.session_test_support import (
     seed_session,
 )
 from trackinizer.server.auth import ProcessKey, current_user
-from trackinizer.server.session_reaper import (
-    STALE_AFTER,
-)
+from trackinizer.server.session_reaper import STALE_AFTER
 from trackinizer.server.session_relay import (
     InputRefusedError,
     NotLiveError,
@@ -212,14 +210,7 @@ class TestSessionEnd:
 
 
 @pytest.mark.parametrize("role", ["writer", "admin"])
-@pytest.mark.parametrize(
-    "act",
-    [
-        "end",
-        "append",
-        "attach",
-    ],
-)
+@pytest.mark.parametrize("act", ["end", "append", "attach"])
 def test_reading_another_users_run_does_not_let_a_caller_drive_it(
     route_client: tuple[TestClient, Store, FakeEngine],
     monkeypatch: pytest.MonkeyPatch,
@@ -644,12 +635,7 @@ async def _last_seen(store: Store, *, session_id: uuid.UUID) -> datetime:
     return seen
 
 
-async def _seen_ago(
-    store: Store,
-    *,
-    session_id: uuid.UUID,
-    ago: timedelta,
-) -> None:
+async def _seen_ago(store: Store, *, session_id: uuid.UUID, ago: timedelta) -> None:
     """Move the session's last sighting ``ago`` into the past."""
     seen = await _last_seen(store, session_id=session_id)
     async with store.engine.acquire() as conn:
@@ -680,10 +666,7 @@ async def _start(client: httpx2.AsyncClient) -> uuid.UUID:
     )
     assert started.status_code == 201, started.text
     return uuid.UUID(
-        from_plain(
-            json_loads(started.content, dict[str, object])["id"],
-            str,
-        ),
+        from_plain(json_loads(started.content, dict[str, object])["id"], str),
     )
 
 
@@ -1149,11 +1132,7 @@ def _numbered(seq: int, *, ended: datetime | None = None) -> AgentSession:
     return replace(live_session(), account=TEST_USER_EMAIL, seq=seq, ended=ended)
 
 
-def _held(
-    monkeypatch: pytest.MonkeyPatch,
-    store: Store,
-    *sessions: Inquiry,
-) -> None:
+def _held(monkeypatch: pytest.MonkeyPatch, store: Store, *sessions: Inquiry) -> None:
     """Have the store hold ``sessions`` alone, by id and by number."""
     by_id = {session.id: session for session in sessions}
     by_number = {

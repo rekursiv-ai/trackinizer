@@ -91,12 +91,7 @@ def _approved(
     return DeviceToken(
         status="approved",
         issued=IssuedKey.model_validate(
-            {
-                "api_key": _KEY,
-                "role": role,
-                "email": email,
-                "host_token": host_token,
-            },
+            {"api_key": _KEY, "role": role, "email": email, "host_token": host_token},
         ),
     )
 

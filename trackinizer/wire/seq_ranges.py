@@ -17,12 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-__all__ = [
-    "SeqRange",
-    "format_interval",
-    "parse_interval",
-    "parse_seq_range",
-]
+__all__ = ["SeqRange", "format_interval", "parse_interval", "parse_seq_range"]
 
 
 @dataclass(frozen=True, kw_only=True, slots=True)

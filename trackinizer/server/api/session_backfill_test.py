@@ -28,11 +28,7 @@ type _Client = tuple[httpx2.AsyncClient, Store]
 @pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize(
     "created",
-    [
-        "0001-01-01T00:00:00Z",
-        "0001-01-01T01:00:00+01:00",
-        "0001-01-01T00:00:00+01:00",
-    ],
+    ["0001-01-01T00:00:00Z", "0001-01-01T01:00:00+01:00", "0001-01-01T00:00:00+01:00"],
 )
 async def test_unrepresentable_backfill_is_rejected_before_writing(
     pglite_route_client: _Client,

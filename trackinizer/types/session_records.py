@@ -542,10 +542,7 @@ def _members(alias: object) -> list[type]:
 _BY_KIND: Final[dict[str, type[TraxRecord]]] = {
     **{cls.__name__: cast("type[TraxRecord]", cls) for cls in _members(TraxRecord)},
     **dict.fromkeys(
-        (
-            *sorted(FORMER_RESULT_KINDS & record_classes().keys()),
-            "ToolErrorResult",
-        ),
+        (*sorted(FORMER_RESULT_KINDS & record_classes().keys()), "ToolErrorResult"),
         cast("type[TraxRecord]", ToolMessage),
     ),
 }

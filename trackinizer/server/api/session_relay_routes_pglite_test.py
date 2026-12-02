@@ -42,11 +42,7 @@ from trackinizer.server.route_iter import iter_route_leaves
 from trackinizer.server.session import SESSION_COOKIE_NAME, set_session_cookie
 from trackinizer.server.session_relay import BAD_FRAME, Dropped, SessionRelay
 from trackinizer.server.store.session import RunPlace
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLL_PATH,
-    REVOKE_PATH,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLL_PATH, REVOKE_PATH
 from trackinizer.wire.wire_hosts import (
     HOST_DISCONNECT_PATH,
     HOST_LOGOUT_PATH,
@@ -1657,9 +1653,7 @@ async def test_another_hosts_report_revokes_no_key(world: _World) -> None:
             process_id=serve.process_id,
             exit_code=0,
             reason="x",
-        ).model_dump(
-            mode="json",
-        ),
+        ).model_dump(mode="json"),
     )
 
     assert ended.status_code == 204

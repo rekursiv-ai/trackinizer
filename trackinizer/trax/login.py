@@ -106,11 +106,7 @@ def login(
     validate_profile_name(name)
     request = _validated(
         DeviceCodeRequest,
-        {
-            "client": client,
-            "hostname": _hostname(),
-            "host": host,
-        },
+        {"client": client, "hostname": _hostname(), "host": host},
         where="login request",
     )
     with Client(base) as http:
@@ -134,11 +130,7 @@ def login(
         switch_profile(name)
     # Whoever approves the code first gets the key, and the host it names: say whose.
     echo(f"approved by {issued.email}: this computer now acts as {issued.email}")
-    return LoginResult(
-        profile=name,
-        role=issued.role,
-        host_token=issued.host_token,
-    )
+    return LoginResult(profile=name, role=issued.role, host_token=issued.host_token)
 
 
 def _saved_author(name: str) -> str:

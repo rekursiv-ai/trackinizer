@@ -664,12 +664,7 @@ def test_main_dry_run_and_apply_cli_flows(
     monkeypatch.setattr(
         sys,
         "argv",
-        [
-            "compact_change_log.py",
-            "--dsn",
-            "postgresql://example/db",
-            "--apply",
-        ],
+        ["compact_change_log.py", "--dsn", "postgresql://example/db", "--apply"],
     )
     monkeypatch.setattr(sys, "stdin", _TtyStringIO("nope\n"))
     assert compact_change_log.main() == 1

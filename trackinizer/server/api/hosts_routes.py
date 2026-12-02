@@ -18,11 +18,7 @@ from trackinizer.server.api._routes_shared import request_engine
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.notify import tx
 from trackinizer.server.values import canonical_strs
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.wire.wire_daemon import OFFLINE_AFTER_SEC
 from trackinizer.wire.wire_hosts import (
     HOST_LABELS_PATH,

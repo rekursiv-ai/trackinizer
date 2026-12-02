@@ -227,11 +227,7 @@ class Response:
 
         """
         return json.dumps(
-            {
-                "stdout": self.stdout,
-                "stderr": self.stderr,
-                "exit_code": self.exit_code,
-            },
+            {"stdout": self.stdout, "stderr": self.stderr, "exit_code": self.exit_code},
             separators=(",", ":"),
         ).encode()
 
@@ -357,10 +353,7 @@ def daemon_source_version() -> str:
 
     """
     root = package_root()
-    return source_version(
-        root,
-        outside=(),
-    )
+    return source_version(root, outside=())
 
 
 # The shared typed-JSON extractor is the house tool for this, but it pulls in the import

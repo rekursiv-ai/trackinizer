@@ -295,10 +295,7 @@ _PAYLOAD = ("internal_chat_message_metadata_passthrough",)
             "custom_tool_call_output",
             ("type", "id", "call_id", "name", "output", *_PAYLOAD),
         ),
-        (
-            "agent_message",
-            ("type", "id", "author", "recipient", "content", *_PAYLOAD),
-        ),
+        ("agent_message", ("type", "id", "author", "recipient", "content", *_PAYLOAD)),
         (
             "tool_search_call",
             (

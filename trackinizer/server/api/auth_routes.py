@@ -152,9 +152,7 @@ async def profile_route(
         "last_login": iso_format(last_login),
         "preferences": stored_preferences(
             None if row is None else row["preferences"],
-        ).model_dump(
-            mode="json",
-        ),
+        ).model_dump(mode="json"),
         "api_key_id": None if identity.api_key_id is None else str(identity.api_key_id),
         "host": from_plain(host, str, default=None),
         "read_audiences": _names(identity.read_audiences),

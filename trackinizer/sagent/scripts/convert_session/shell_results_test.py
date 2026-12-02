@@ -78,13 +78,7 @@ class _Node:
         # 1351 captured claude commands are cd-prefixed. A literal destination
         # composes, because that IS the file the command resolved.
         ("cd /w && /bin/cat a.txt", "body\n", ReadResult, None, "/w/a.txt"),
-        (
-            "cd /w && /usr/bin/printf body > a.txt",
-            "",
-            WriteResult,
-            "body",
-            "/w/a.txt",
-        ),
+        ("cd /w && /usr/bin/printf body > a.txt", "", WriteResult, "body", "/w/a.txt"),
         # An expanded ``cd`` destination still lifts: the path reported is the
         # operand as written, so the directory never reaches the result.
         ("cd $HOME && /bin/cat a.txt", "body\n", ReadResult, None, "a.txt"),
@@ -92,13 +86,7 @@ class _Node:
         ("/usr/bin/nl -ba a.txt", "     1\tbody\n", ReadResult, None, "a.txt"),
         # Heredoc bodies verified against /bin/bash: empty, one line, and
         # several, plus a blank line inside one.
-        (
-            "/bin/cat > a.txt << 'EOF'\nbeta\nEOF\n",
-            "",
-            WriteResult,
-            "beta\n",
-            "a.txt",
-        ),
+        ("/bin/cat > a.txt << 'EOF'\nbeta\nEOF\n", "", WriteResult, "beta\n", "a.txt"),
         (
             "/bin/cat > a.txt << 'EOF'\nbeta\ngamma\nEOF\n",
             "",
@@ -260,10 +248,7 @@ def test_an_operation_without_complete_neutral_semantics_returns_none(
     [
         ("/bin/echo more >> a.txt", "+more\n"),
         ("/bin/cat >> a.txt << 'EOF'\nadded\nEOF\n", "+added\n"),
-        (
-            "/bin/cat >> a.txt << 'EOF'\none\ntwo\nEOF\n",
-            "+one\n+two\n",
-        ),
+        ("/bin/cat >> a.txt << 'EOF'\none\ntwo\nEOF\n", "+one\n+two\n"),
     ],
     ids=["echo", "heredoc", "heredoc-multiline"],
 )
@@ -546,10 +531,7 @@ def test_a_utility_from_an_unexpected_directory_returns_none() -> None:
 
 @pytest.mark.parametrize(
     ("script", "written"),
-    [
-        ("/bin/echo \\c > a.txt", "c\n"),
-        ("/usr/bin/printf \\n > a.txt", "n"),
-    ],
+    [("/bin/echo \\c > a.txt", "c\n"), ("/usr/bin/printf \\n > a.txt", "n")],
     ids=["echo", "printf"],
 )
 def test_a_shell_consumed_escape_lifts_to_what_the_shell_wrote(
@@ -645,11 +627,7 @@ def test_replay_stencils_edited_write_content_into_the_original_command() -> Non
     edited = replace(lifted, result=replace(tool_result, content="new"))
     replay = _typed_result(shell_result_for_replay(edited), BashResult)
 
-    assert replay.command == (
-        "/bin/bash",
-        "-lc",
-        "/usr/bin/printf %s new > a.txt",
-    )
+    assert replay.command == ("/bin/bash", "-lc", "/usr/bin/printf %s new > a.txt")
 
 
 def test_replay_rewrites_the_path_not_a_trailing_flag() -> None:
@@ -911,10 +889,11 @@ def test_rewrite_stencils_a_shell_command_with_an_edited_path() -> None:
     result = ReadResult(path="new.txt")
 
     assert shell_results.rewrite_shell_source("cat old.txt", result) == "cat new.txt"
-    assert shell_results._stencil_command(
-        ("bash", "-lc", "unknown"),
-        result,
-    ) == ("bash", "-lc", "unknown")
+    assert shell_results._stencil_command(("bash", "-lc", "unknown"), result) == (
+        "bash",
+        "-lc",
+        "unknown",
+    )
 
 
 def test_shell_source_rejects_a_shell_without_a_c_flag() -> None:
@@ -946,12 +925,7 @@ def test_quoted_heredoc_requires_a_terminator() -> None:
 
 
 def test_heredoc_write_rejects_non_cat_and_invalid_body() -> None:
-    redirect = _Node(
-        kind="redirect",
-        type=">",
-        input=None,
-        output=_Node(pos=(0, 1)),
-    )
+    redirect = _Node(kind="redirect", type=">", input=None, output=_Node(pos=(0, 1)))
     word = _Node(kind="word", word="echo", parts=[], pos=(0, 4))
 
     assert shell_results._heredoc_write([word, redirect], literal=True) is None
@@ -1041,11 +1015,7 @@ def test_line_reader_supports_lines_equals_and_rejects_dash_paths() -> None:
         nodes,
     ) == ("read", "a", nodes[2].pos, None, ((1, 2),))
     assert (
-        shell_results._line_reader_operation(
-            "head",
-            ["head", "-x"],
-            [path, count],
-        )
+        shell_results._line_reader_operation("head", ["head", "-x"], [path, count])
         is None
     )
     assert shell_results._line_reader_operation(
@@ -1337,10 +1307,7 @@ def test_each_rewrite_form_names_its_file(script: str, path: str) -> None:
     assert (
         _typed_result(lifted, EditResult).path,
         tuple(item for item in lifted.stdout if isinstance(item, Splice)),
-    ) == (
-        path,
-        (),
-    )
+    ) == (path, ())
 
 
 @pytest.mark.parametrize(
@@ -1469,11 +1436,7 @@ def test_replay_keeps_a_command_it_cannot_reparse() -> None:
             result=ReadResult(),
             extra={"$shell": {"command": ["ls"]}},
         ),
-    ) == ToolMessage(
-        call_id="c1",
-        state="done",
-        result=BashResult(command=("ls",)),
-    )
+    ) == ToolMessage(call_id="c1", state="done", result=BashResult(command=("ls",)))
     assert shell_result_for_replay(
         ToolMessage(
             call_id="c1",
@@ -1481,11 +1444,7 @@ def test_replay_keeps_a_command_it_cannot_reparse() -> None:
             result=ReadResult(path="b.txt"),
             extra={"$shell": {"command": ["ls"]}},
         ),
-    ) == ToolMessage(
-        call_id="c1",
-        state="done",
-        result=BashResult(command=("ls",)),
-    )
+    ) == ToolMessage(call_id="c1", state="done", result=BashResult(command=("ls",)))
     assert shell_result_for_replay(
         ToolMessage(
             call_id="c1",
@@ -1493,11 +1452,7 @@ def test_replay_keeps_a_command_it_cannot_reparse() -> None:
             result=ReadResult(),
             extra={"$shell": {"command": []}},
         ),
-    ) == ToolMessage(
-        call_id="c1",
-        state="done",
-        result=BashResult(command=()),
-    )
+    ) == ToolMessage(call_id="c1", state="done", result=BashResult(command=()))
     assert shell_result_for_replay(
         ToolMessage(
             call_id="c1",

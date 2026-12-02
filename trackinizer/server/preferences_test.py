@@ -279,11 +279,7 @@ def test_workspace_preferences_keep_the_tab_bars_groups_tabs_and_last_canvas() -
 
 @pytest.mark.parametrize(
     "workspaces",
-    [
-        {"colors": {"g": "teal"}},
-        {"pinned": []},
-        {"tabs": ["t"] * 501},
-    ],
+    [{"colors": {"g": "teal"}}, {"pinned": []}, {"tabs": ["t"] * 501}],
 )
 def test_a_group_colour_is_one_of_chromes_and_workspace_pins_are_gone(
     workspaces: dict[str, JsonValue],
@@ -340,11 +336,7 @@ async def test_a_retired_key_reads_as_nothing_and_is_refused_on_write(
     assert key not in stored_preferences({key: stored}).model_dump()
     conn = cast(MockConnection, AsyncMock())
     with pytest.raises(ValueError, match=f"No such preference: {key}"):
-        await write_preferences(
-            cast("Conn", conn),
-            user_id=_USER,
-            change={key: sent},
-        )
+        await write_preferences(cast("Conn", conn), user_id=_USER, change={key: sent})
     conn.fetchrow.assert_not_awaited()
 
 
@@ -634,10 +626,7 @@ async def test_a_write_for_a_user_who_is_gone_is_none() -> None:
     [
         ({"colour": "red", "theme": None}, "No such preference: colour"),
         ({"theme": "blue"}, "theme: "),
-        (
-            {"chat_side": "right", "highlight_mentions": "yes"},
-            "highlight_mentions: ",
-        ),
+        ({"chat_side": "right", "highlight_mentions": "yes"}, "highlight_mentions: "),
     ],
 )
 async def test_a_key_or_value_the_preferences_do_not_take_writes_nothing(
@@ -820,12 +809,7 @@ def _change_key(change: dict[str, JsonValue]) -> str:
         {"drafts": {"d": {"text": "", "base": "x" * 100_001}}},
         {"create_draft": {**_CREATE_DRAFT, "title": "x" * 100_001}},
         {"create_draft": {**_CREATE_DRAFT, "chips": {"labels": ["x" * 100_001]}}},
-        {
-            "create_draft": {
-                **_CREATE_DRAFT,
-                "relations": [_RELATION] * 101,
-            },
-        },
+        {"create_draft": {**_CREATE_DRAFT, "relations": [_RELATION] * 101}},
         {"create_draft": {**_CREATE_DRAFT, "kind": None}},
         {"lens": 3},
     ],

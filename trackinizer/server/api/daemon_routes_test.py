@@ -184,9 +184,7 @@ def test_claim_host_expects_the_statement_to_return_a_row() -> None:
     conn.fetchrow.return_value = None
 
     with pytest.raises(ValueError, match=r"^Expected host is not None\.$"):
-        asyncio.run(
-            claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=True),
-        )
+        asyncio.run(claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=True))
 
 
 def test_claim_host_refuses_an_admin_a_name_another_person_owns() -> None:
@@ -195,9 +193,7 @@ def test_claim_host_refuses_an_admin_a_name_another_person_owns() -> None:
     conn.fetchrow.return_value = {"id": _HOST_ID, "owner": "mal@x.y"}
 
     with pytest.raises(HostOwnedError) as refused:
-        asyncio.run(
-            claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=True),
-        )
+        asyncio.run(claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=True))
 
     assert str(refused.value) == (
         "host 'dev-1' belongs to mal@x.y; enroll this computer under another name, "
@@ -215,9 +211,7 @@ def test_claim_host_refuses_anyone_else_a_host_that_is_not_theirs(
     conn.fetchrow.return_value = {"id": _HOST_ID, "owner": owner}
 
     with pytest.raises(HTTPException) as refused:
-        asyncio.run(
-            claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=False),
-        )
+        asyncio.run(claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=False))
 
     assert (refused.value.status_code, refused.value.detail) == (
         403,
@@ -440,12 +434,7 @@ def test_join_checks_the_token_unlocked_then_locks_the_host_and_claims_it(
     )
     insert, update = engine.conn.execute.call_args_list[-3:-1]
     assert insert.args[1:] == (credential.id, _HOST_ID, credential.digest)
-    assert update.args[1:] == (
-        _HOST_ID,
-        {"os": "linux"},
-        uuid.UUID(_INSTANCE),
-        "0.1",
-    )
+    assert update.args[1:] == (_HOST_ID, {"os": "linux"}, uuid.UUID(_INSTANCE), "0.1")
     assert body["credential"] not in " ".join(sent)
 
 
@@ -741,10 +730,7 @@ def test_another_hosts_credential_is_404_and_updates_nothing(
 ) -> None:
     client, _, engine = route_client
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(
-        engine.conn,
-        {**_credential_row(credential), "host_id": uuid.uuid4()},
-    )
+    set_field_row(engine.conn, {**_credential_row(credential), "host_id": uuid.uuid4()})
 
     response = _heartbeat(client, credential.token)
 

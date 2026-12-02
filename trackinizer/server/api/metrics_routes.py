@@ -29,10 +29,7 @@ from trackinizer.server.api.query import parse_filter
 from trackinizer.server.api.session_identity import request_principal
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.wire.column_shapes import lowers_into_sql
-from trackinizer.wire.routes import (
-    DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
-)
+from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from trackinizer.wire.wire_metrics import (
     EXPERIMENT_METRICS_PATH,
     LogMetricsRequest,

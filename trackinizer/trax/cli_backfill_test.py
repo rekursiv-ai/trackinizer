@@ -40,11 +40,7 @@ def test_backfill_maps_to_creation_body(client: FakeClient, argv: list[str]) -> 
     assert items == (
         (
             "Issue",
-            {
-                "title": "old",
-                "priority": 20,
-                "created": "2020-01-02T03:04:05+02:00",
-            },
+            {"title": "old", "priority": 20, "created": "2020-01-02T03:04:05+02:00"},
         ),
     )
     if "--as" in argv:

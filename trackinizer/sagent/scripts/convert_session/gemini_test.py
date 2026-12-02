@@ -161,10 +161,7 @@ def test_a_call_after_a_user_turn_gets_its_own_assistant_turn() -> None:
     gemini.denormalize(records, out)
 
     messages = json_loads(out.getvalue(), _Document)["messages"]
-    assert [message["type"] for message in messages] == [
-        "user",
-        "gemini",
-    ]
+    assert [message["type"] for message in messages] == ["user", "gemini"]
     assert "toolCalls" not in messages[0]
 
 
@@ -207,10 +204,7 @@ def test_one_incomplete_record_does_not_discard_the_session() -> None:
     gemini.denormalize(records, out)
 
     messages = json_loads(out.getvalue(), _Document)["messages"]
-    assert [m["content"] for m in messages] == [
-        "real turn",
-        "answer",
-    ]
+    assert [m["content"] for m in messages] == ["real turn", "answer"]
 
 
 def test_a_crossed_session_declares_an_id_it_can_be_recognized_by() -> None:

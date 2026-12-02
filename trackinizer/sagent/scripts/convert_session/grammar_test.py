@@ -23,11 +23,7 @@ import json
 
 import pytest
 
-from trackinizer.sagent.journal.types import (
-    ContextClear,
-    SessionContext,
-    SessionRecord,
-)
+from trackinizer.sagent.journal.types import ContextClear, SessionContext, SessionRecord
 from trackinizer.sagent.scripts.convert_session import claude, codex, gemini
 
 

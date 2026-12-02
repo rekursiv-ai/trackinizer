@@ -175,9 +175,7 @@ async def test_rows_of_another_key_are_deleted_after_a_complete_walk(
     ]
     assert [
         (idx, key) for _owner, _part, idx, _chunk, key, _md5 in await _rows(store)
-    ] == [
-        (0, new.key),
-    ]
+    ] == [(0, new.key)]
     assert await _indexes(store) == []
 
 

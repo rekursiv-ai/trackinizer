@@ -267,13 +267,7 @@ class TestPosixBracketConstructs:
 
     @pytest.mark.parametrize(
         "pattern",
-        [
-            "[[:digit:]]",
-            "[[=a=]x]",
-            "[[.hyphen.]x]",
-            "[^[:digit:]]",
-            "[a-z[:digit:]]",
-        ],
+        ["[[:digit:]]", "[[=a=]x]", "[[.hyphen.]x]", "[^[:digit:]]", "[a-z[:digit:]]"],
     )
     def test_it_is_detected(self, pattern: str) -> None:
         assert has_posix_bracket_construct(pattern) is True

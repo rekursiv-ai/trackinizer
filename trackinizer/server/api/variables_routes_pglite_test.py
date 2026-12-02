@@ -25,11 +25,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.secrets import (
-    FileSecrets,
-    SecretNotFoundError,
-    SecretRef,
-)
+from trackinizer.server.secrets import FileSecrets, SecretNotFoundError, SecretRef
 from trackinizer.wire.wire_variables import (
     MAX_VALUE_BYTES,
     VARIABLE_PATH,
@@ -55,10 +51,7 @@ _LOOP_TURNS: Final = 50
 _RELEASE_TIMEOUT_SEC: Final = 5.0
 """Bound on a held delete, so a broken test fails instead of hanging."""
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 
 @pytest.fixture

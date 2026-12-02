@@ -84,13 +84,7 @@ def _server(monkeypatch: pytest.MonkeyPatch) -> _Server:
     clock = _Clock()
     app.state.terminals = relay = TerminalRelay(alive=_alive, clock=clock)
     asyncio.run(relay.wait(_HOST, instance=_INSTANCE, wait_sec=0))
-    return _Server(
-        app=app,
-        store=store,
-        engine=engine,
-        relay=relay,
-        clock=clock,
-    )
+    return _Server(app=app, store=store, engine=engine, relay=relay, clock=clock)
 
 
 def _headers(key: UUID) -> dict[str, str]:
@@ -102,13 +96,7 @@ def test_terminal_wait_retry_returns_the_original_offer(
 ) -> None:
     server = _server(monkeypatch)
     term = server.relay.open(
-        Opening(
-            user=_IDENTITY.email,
-            host_id=_HOST,
-            host="gx10",
-            rows=24,
-            cols=80,
-        ),
+        Opening(user=_IDENTITY.email, host_id=_HOST, host="gx10", rows=24, cols=80),
     )
     headers = _headers(uuid4())
     with TestClient(server.app) as browser:

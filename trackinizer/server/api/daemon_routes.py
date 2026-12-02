@@ -30,11 +30,7 @@ from trackinizer.server.api._deps import (
     hosts_changed,
 )
 from trackinizer.server.api._routes_shared import refusal, request_engine
-from trackinizer.server.api.hosts_routes import (
-    HostName,
-    absent_host,
-    refuse_reserved,
-)
+from trackinizer.server.api.hosts_routes import HostName, absent_host, refuse_reserved
 from trackinizer.server.auth import (
     AuthIdentity,
     require_role,
@@ -163,11 +159,7 @@ async def enroll_host_route(
         )
     hosts_changed(request, owner=who)
     response.headers["Cache-Control"] = "no-store"
-    return EnrollResponse(
-        token=minted.token,
-        expires_at=expires_at,
-        owner=who,
-    )
+    return EnrollResponse(token=minted.token, expires_at=expires_at, owner=who)
 
 
 @router.post(JOIN_PATH, response_model=JoinResponse, status_code=201)
@@ -260,10 +252,7 @@ async def join_host_route(
     get_tool_relay(request).close_host(from_plain(host_id, UUID))
     await get_terminal_relay(request).close_host(from_plain(host_id, UUID))
     response.headers["Cache-Control"] = "no-store"
-    return JoinResponse(
-        host_id=from_plain(host_id, UUID),
-        credential=minted.token,
-    )
+    return JoinResponse(host_id=from_plain(host_id, UUID), credential=minted.token)
 
 
 # A daemon before ``TOLERANT_DAEMON_VERSION`` refuses an answer naming a field it does not
@@ -618,19 +607,11 @@ async def _out_of_service(conn: Conn, host_id: UUID) -> None:
         "WHERE host_id = $1 AND used_at IS NULL",
         host_id,
     )
-    await conn.execute(
-        "UPDATE hosts SET daemon_instance = NULL WHERE id = $1",
-        host_id,
-    )
+    await conn.execute("UPDATE hosts SET daemon_instance = NULL WHERE id = $1", host_id)
 
 
 # First, as nothing after the commit may keep a follower from hearing of it.
-async def _closed(
-    request: Request,
-    *,
-    host_id: UUID,
-    owner: str | None,
-) -> list[UUID]:
+async def _closed(request: Request, *, host_id: UUID, owner: str | None) -> list[UUID]:
     """Tell the owner's listing, end a revoked host's tool connections, terminals and processes; return the processes' sessions."""
     hosts_changed(request, owner=owner)
     get_store(request).forget_bearer_identities_for_host(host_id)

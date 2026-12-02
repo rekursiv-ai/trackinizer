@@ -685,10 +685,7 @@ def _union_members(alias: object) -> list[type]:
         ),
     ],
 )
-def test_a_row_is_stored_under_its_record_kind(
-    record: TraxRecord,
-    kind: str,
-) -> None:
+def test_a_row_is_stored_under_its_record_kind(record: TraxRecord, kind: str) -> None:
     """SQL policy is keyed on ``kind``, so a tool-call row keeps its legacy name."""
     row = SessionRecordRow.of(session_id=uuid4(), part=0, idx=0, record=record)
 
@@ -789,10 +786,7 @@ def test_an_offloaded_stub_is_returned_unchanged(kind: str) -> None:
 
 @pytest.mark.parametrize(
     "payload",
-    [
-        {"call_id": "c", "stdout": "ok"},
-        {"py/object": "UserMessage", "content": "hi"},
-    ],
+    [{"call_id": "c", "stdout": "ok"}, {"py/object": "UserMessage", "content": "hi"}],
     ids=["untagged", "tagged as another record"],
 )
 def test_a_tool_call_payload_that_does_not_decode_is_returned_unchanged(

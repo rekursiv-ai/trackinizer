@@ -238,10 +238,7 @@ def test_static_scan_follows_later_lazy_and_relative_imports(tmp_path: Path) -> 
         skip=frozenset({"pkg.skipped"}),
     )
 
-    assert reached == {
-        "pkg.follower": {"watchdog"},
-        "pkg.lazy": {"fastapi"},
-    }
+    assert reached == {"pkg.follower": {"watchdog"}, "pkg.lazy": {"fastapi"}}
 
 
 def test_static_scan_does_not_walk_unrelated_expression_trees(

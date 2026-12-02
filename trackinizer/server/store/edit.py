@@ -23,31 +23,18 @@ from trackinizer.server.access_policy import Resource, inquiry_read_filter
 from trackinizer.server.notify import notify_after_commit, tx
 from trackinizer.server.primitives import validate_list_references
 from trackinizer.server.projection import fetch_edges, materialize
-from trackinizer.server.setter_dispatch import (
-    COLUMN_SPECS,
-    NO_HOOKS,
-    RUNTIME_HOOKS,
-)
+from trackinizer.server.setter_dispatch import COLUMN_SPECS, NO_HOOKS, RUNTIME_HOOKS
 from trackinizer.server.sql_fragments import CLAIM_NEXT_ISSUE_SQL
 from trackinizer.server.store.cascade import _CascadeAuditMixin
 from trackinizer.server.store.change_id_slot import (
     _consume_client_change_id,
     _peek_client_change_id,
 )
-from trackinizer.server.values import (
-    empty_optional_to_none,
-    vetted_sql,
-)
+from trackinizer.server.values import empty_optional_to_none, vetted_sql
 from trackinizer.types.change_log import Change, Snapshot
 from trackinizer.types.cost import Cost
 from trackinizer.types.errors import ConflictError, NotFoundError
-from trackinizer.types.inquiries import (
-    Belief,
-    Inquiry,
-    Issue,
-    Paper,
-    is_valid_source,
-)
+from trackinizer.types.inquiries import Belief, Inquiry, Issue, Paper, is_valid_source
 
 
 if TYPE_CHECKING:
@@ -57,9 +44,7 @@ if TYPE_CHECKING:
     from trackinizer.server.access_policy import Principal
 
 
-__all__ = [
-    "_EditMixin",
-]
+__all__ = ["_EditMixin"]
 
 
 def _snapshot_field(
@@ -311,11 +296,7 @@ class _EditMixin(_CascadeAuditMixin):
                 storage_value = None
             else:
                 storage_value = hooks.encode(new_value)
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -436,11 +417,7 @@ class _EditMixin(_CascadeAuditMixin):
         """
         expected_owner = empty_optional_to_none(expected_from)
         new_owner = cast(Inquiry.Actor | None, empty_optional_to_none(to))
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -533,11 +510,7 @@ class _EditMixin(_CascadeAuditMixin):
             # which permanently excludes the row from every future
             # ``owner IS NULL`` scan. No route or verb can ever reclaim it.
             raise ConflictError("owner cannot be empty")
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # Serialize overlapping retries OF THIS REQUEST -- not all
             # claimants. Without it, two retries of one key can both miss the
             # other's uncommitted audit row and each allocate an issue, which
@@ -658,8 +631,7 @@ class _EditMixin(_CascadeAuditMixin):
         # on this one, so a changed state is reported rather than papered over.
         if row["status"] != "active" or row["owner"] != owner:
             raise ConflictError(
-                f"claimed issue {subject_id} is no longer active and owned by "
-                f"{owner!r}",
+                f"claimed issue {subject_id} is no longer active and owned by {owner!r}",
             )
         outbound, inbound = await fetch_edges(
             conn,
@@ -773,11 +745,7 @@ class _EditMixin(_CascadeAuditMixin):
           result: The UUID | None.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -866,11 +834,7 @@ class _EditMixin(_CascadeAuditMixin):
           result: The UUID | None.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -1079,11 +1043,7 @@ class _EditMixin(_CascadeAuditMixin):
             ``to`` breaks the column's check.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -1214,11 +1174,7 @@ class _EditMixin(_CascadeAuditMixin):
         validate_item: (Callable[[Conn], Awaitable[None]] | None) = None,
     ) -> UUID | None:
         """Add to or remove from a list-valued column atomically."""
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             return await self._mutate_list_field_on_conn(
                 conn,
                 target_id,
@@ -2116,11 +2072,7 @@ class _EditMixin(_CascadeAuditMixin):
         actor: Inquiry.Actor,
         reason: str = "",
     ) -> UUID | None:
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -2198,11 +2150,7 @@ class _EditMixin(_CascadeAuditMixin):
 
         """
         column = f"marginal_cost_{axis}"
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
                 target_id,

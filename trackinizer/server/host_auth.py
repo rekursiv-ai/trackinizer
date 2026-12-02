@@ -28,10 +28,7 @@ from treekle import from_plain
 from trackinizer.server import auth
 from trackinizer.server.api._routes_shared import request_engine
 from trackinizer.types.errors import NotFoundError
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLLMENT_PREFIX,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLLMENT_PREFIX
 
 
 if TYPE_CHECKING:

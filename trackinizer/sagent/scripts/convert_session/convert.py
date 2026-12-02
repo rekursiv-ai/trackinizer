@@ -170,10 +170,7 @@ def main(
     lossy = [r for r in results if r.dropped]
     if lossy and not flags.lossy:
         for result in lossy:
-            print(
-                f"{result.path}: drops {', '.join(result.dropped)}",
-                file=sys.stderr,
-            )
+            print(f"{result.path}: drops {', '.join(result.dropped)}", file=sys.stderr)
         parser.error("conversion drops records; pass --lossy to accept")
     _write(results, output=flags.output, out_dir=flags.out_dir, stream=sys.stdout)
     _report(
@@ -826,10 +823,7 @@ def _report(
     for result in results:
         if _ok(result, verifying=verifying) and not verbose:
             continue
-        print(
-            f"{result.path}: {_status(result, verifying=verifying)}",
-            file=sys.stderr,
-        )
+        print(f"{result.path}: {_status(result, verifying=verifying)}", file=sys.stderr)
         if result.diff:
             print(result.diff, file=sys.stderr)
     if not quiet:

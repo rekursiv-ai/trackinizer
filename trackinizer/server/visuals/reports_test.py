@@ -135,10 +135,7 @@ def _draft() -> dict[str, object]:
     }
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("title", "   "), ("summary", "   ")],
-)
+@pytest.mark.parametrize(("field", "value"), [("title", "   "), ("summary", "   ")])
 def test_blank_report_heading_is_rejected(field: str, value: str) -> None:
     """Publication needs a visible title and summary."""
     with pytest.raises(ValidationError):
@@ -886,11 +883,7 @@ class _FakeStore:
         )
         return self.artifact_id
 
-    async def insert_edge_and_audit(
-        self,
-        conn: Conn,
-        **kwargs: object,
-    ) -> bool:
+    async def insert_edge_and_audit(self, conn: Conn, **kwargs: object) -> bool:
         self.edges.append({"conn": conn, **kwargs})
         return True
 

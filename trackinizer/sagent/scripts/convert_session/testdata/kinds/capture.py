@@ -138,9 +138,7 @@ def capture_claude_kinds(
     )
     out.mkdir(parents=True, exist_ok=True)
     return [
-        _record_lines(
-            _emit(path, out / "claude_main.jsonl", home=home, work=work),
-        )
+        _record_lines(_emit(path, out / "claude_main.jsonl", home=home, work=work))
         for path in sorted((home / "projects").rglob("*.jsonl"))
         if path.parent.name != "subagents"
     ]

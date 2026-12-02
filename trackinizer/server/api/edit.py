@@ -36,19 +36,10 @@ from trackinizer.server.api.session_access import (
     require_session_id_change,
     require_session_row_write,
 )
-from trackinizer.server.auth import (
-    AuthIdentity,
-    assert_account_active,
-    require_role,
-)
+from trackinizer.server.auth import AuthIdentity, assert_account_active, require_role
 from trackinizer.types.cost import Cost
 from trackinizer.types.inquiries import Belief, Inquiry
-from trackinizer.wire.bodies import (
-    ActorMixin,
-    FieldMutation,
-    FieldOp,
-    FieldSet,
-)
+from trackinizer.wire.bodies import ActorMixin, FieldMutation, FieldOp, FieldSet
 from trackinizer.wire.json_types import (  # noqa: TC001 -- Handler return type resolved by FastAPI at request time.
     MutableJSON,
 )
@@ -101,11 +92,7 @@ def _make_put(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON]]
             await require_row_account(request, identity, target_id)
             require_attributable(identity, from_plain(body.value, str, default=""))
         if route.column == "cli_session_id":
-            await require_session_id_change(
-                request,
-                identity,
-                target_id,
-            )
+            await require_session_id_change(request, identity, target_id)
         await require_row_write(request, identity, target_id)
         store = get_store(request)
         if body.mode == "cas":
@@ -167,11 +154,7 @@ def _make_delete(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSO
         await require_writable(request, identity, [target_id])
         await require_session_row_write(request, identity, target_id)
         if route.column == "cli_session_id":
-            await require_session_id_change(
-                request,
-                identity,
-                target_id,
-            )
+            await require_session_id_change(request, identity, target_id)
         await require_row_write(request, identity, target_id)
         store = get_store(request)
         change_id = await _clear_value(route, target_id, body, store, identity)

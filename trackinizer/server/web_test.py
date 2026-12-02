@@ -53,16 +53,9 @@ from trackinizer.server.api.query import get_inquiry_route
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.auth import AuthIdentity, current_user
 from trackinizer.server.config import Config
-from trackinizer.server.route_iter import (
-    iter_routes,
-    registered_paths,
-)
+from trackinizer.server.route_iter import iter_routes, registered_paths
 from trackinizer.server.store.search import SessionSearchHit
-from trackinizer.server.store.session_feed import (
-    WHOLE_FEED,
-    CanvasAgents,
-    FeedScope,
-)
+from trackinizer.server.store.session_feed import WHOLE_FEED, CanvasAgents, FeedScope
 from trackinizer.types.columns import column_specs, storage_name
 from trackinizer.types.inquiries import INQUIRY_CLASSES, KIND_TO_CLASS, Inquiry
 from trackinizer.wire.bodies import (
@@ -139,8 +132,7 @@ class _FeedStore:
     )
     read_feed_facets: AsyncMockProtocol[FeedFacetsResponse] = field(
         default_factory=lambda: cast(
-            AsyncMockProtocol[FeedFacetsResponse],
-            AsyncMock(),
+            AsyncMockProtocol[FeedFacetsResponse], AsyncMock()
         ),
     )
     read_feed_histogram: AsyncMockProtocol[FeedHistogramResponse] = field(
@@ -169,10 +161,7 @@ class _Request:
 
 
 def _request(store: object, engine: object) -> _Request:
-    return _Request(
-        app=_App(state=_State(store=store, engine=engine)),
-        state=State(),
-    )
+    return _Request(app=_App(state=_State(store=store, engine=engine)), state=State())
 
 
 def _store(engine: FakeEngine) -> Store:
@@ -316,10 +305,7 @@ class TestQueryHelpers:
             "new_title": "Kept",
             "new_owner": None,
         }
-        assert web._snapshot_to_dict(
-            cast("asyncpg.Record", row),
-            prefix="new_",
-        ) == {
+        assert web._snapshot_to_dict(cast("asyncpg.Record", row), prefix="new_") == {
             "marginal_cost": {"agent_usd": 1.5, "resource_usd": 0.0},
             "title": "Kept",
         }
@@ -375,11 +361,7 @@ class TestSerialization:
         engine.conn.fetchrow = AsyncMock(return_value=row)
         engine.conn.fetch = AsyncMock(return_value=[])
         request = cast(Request, _request(store, engine))
-        canonical = await get_inquiry_route(
-            target_id,
-            request,
-            identity=_TEST_IDENTITY,
-        )
+        canonical = await get_inquiry_route(target_id, request, identity=_TEST_IDENTITY)
         detail = await web.web_get(target_id, request, identity=_TEST_IDENTITY)
         assert detail["self"] == {
             key: value for key, value in canonical.items() if key not in _EDGE_RELATIONS
@@ -837,10 +819,7 @@ class TestRoutes:
             target_id,
             cast(Request, request),
             identity=_TEST_IDENTITY,
-        ) == {
-            "kind": "Issue",
-            "id": str(target_id),
-        }
+        ) == {"kind": "Issue", "id": str(target_id)}
         engine.conn.fetchval = AsyncMock(return_value=None)
         with pytest.raises(HTTPException):
             await web.web_lookup(
@@ -977,14 +956,7 @@ class TestRoutes:
         engine.conn.fetch = AsyncMock(
             side_effect=[
                 [],
-                [
-                    {
-                        "from_id": a,
-                        "to_id": b,
-                        "edge_kind": "narrows",
-                        "valence": None,
-                    },
-                ],
+                [{"from_id": a, "to_id": b, "edge_kind": "narrows", "valence": None}],
             ],
         )
         graph = await web.web_graph(
@@ -1098,10 +1070,7 @@ class TestRoutes:
         for path in ("/api/web/search", "/api/web/graph", "/api/web/feed"):
             assert path in paths, path
 
-    def test_static_dir_serves_files_written_after_deploy(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_static_dir_serves_files_written_after_deploy(self, tmp_path: Path) -> None:
         # The runtime --static-dir serves files written after deploy from a
         # path the source tree never sees (the demo's report.html link).
         runtime = tmp_path / "runtime"
@@ -1888,9 +1857,7 @@ class TestLoginPage:
         client, _ = self._sign_in_page(tmp_path, manifest=None, with_app=False)
         assert (
             "Sign in - Trackinizer</title>Trackinizer"
-            in client.get(
-                "/auth/login_page",
-            ).text
+            in client.get("/auth/login_page").text
         )
 
     def test_the_name_is_read_on_every_request_and_escaped(
@@ -1963,10 +1930,7 @@ def _build_app_dir_app(tmp_path: Path, app_dir: Path) -> FastAPI:
 
 
 class TestAttachedRoutes:
-    def test_every_route_is_get_only_and_off_the_schema(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_every_route_is_get_only_and_off_the_schema(self, tmp_path: Path) -> None:
         # The UI's pages and redirects are not API; a stray method or schema entry
         # would publish them as endpoints.
         assets = tmp_path / "pages"
@@ -2122,10 +2086,7 @@ class TestDevicePage:
 
 
 class TestAppDir:
-    def test_signed_out_page_redirects_to_login_with_next(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_signed_out_page_redirects_to_login_with_next(self, tmp_path: Path) -> None:
         # The login page's ``next`` is the request, query included, so a
         # signed-out visitor lands back on the app after signing in.
         app = _build_app_dir_app(tmp_path, _write_build(tmp_path / "b", marker="a"))
@@ -2487,10 +2448,7 @@ class TestOldPathsWithTheApp:
             assert (r.status_code, r.headers.get("location")) == (302, location), path
             assert r.headers.get("cache-control") == "private, no-cache", path
 
-    def test_legacy_links_reach_the_app_or_the_login_page(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_legacy_links_reach_the_app_or_the_login_page(self, tmp_path: Path) -> None:
         # The server never sees a link's hash: ``#/ref/Issue/7`` stays in the
         # browser for the app's router. So each link walks to the app's page for
         # it signed in, and to the login page signed out, whose ``next`` is that
@@ -2731,9 +2689,7 @@ def test_graph_node_keeps_an_empty_title_empty_and_a_belief_verdict() -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_web_get_reports_whether_the_row_is_locked(
-    store: Store,
-) -> None:
+async def test_web_get_reports_whether_the_row_is_locked(store: Store) -> None:
     """The detail view carries ``locked`` beside ``self``, true only once set."""
     target_id = await store.submit_issue(
         SubmitIssue(account="alice@example.com", title="rules"),
@@ -2757,9 +2713,7 @@ async def test_search_keeps_backslashes_and_apostrophes_on_a_real_engine(
 ) -> None:
     r"""``\d`` reaches Postgres as a digit class, and ``'`` is a letter (R30)."""
     for title in ("build 42 passes", "don't panic", "plain words"):
-        await store.submit_issue(
-            SubmitIssue(account="alice@example.com", title=title),
-        )
+        await store.submit_issue(SubmitIssue(account="alice@example.com", title=title))
     request = cast(Request, _request(store, store.engine))
     for q, titles in (
         (r"title:\d+", ["build 42 passes"]),
@@ -3043,12 +2997,7 @@ async def test_web_graph_walks_from_every_focus_named_by_id_or_by_number(
             for each in from_plain(graph["nodes"], list[object])
         )
     }
-    assert nodes == {
-        str(ids[0]): 0,
-        str(ids[4]): 0,
-        str(ids[1]): 1,
-        str(ids[3]): 1,
-    }
+    assert nodes == {str(ids[0]): 0, str(ids[4]): 0, str(ids[1]): 1, str(ids[3]): 1}
 
 
 @pytest.mark.db_pglite
@@ -3239,10 +3188,7 @@ class TestSubscribeProbe:
             {"first_after_sec": float("nan")},
         ],
     )
-    def test_out_of_range_schedules_are_refused(
-        self,
-        params: dict[str, float],
-    ) -> None:
+    def test_out_of_range_schedules_are_refused(self, params: dict[str, float]) -> None:
         status, _, _ = self._get(**params)
         assert status == 400
 
@@ -3511,9 +3457,7 @@ def test_session_search_hit_keeps_every_record_coordinate_and_display_field() ->
     }
 
 
-def _neighbourhood_call(
-    mock: AsyncMockProtocol[dict[uuid.UUID, int]],
-) -> MockCall:
+def _neighbourhood_call(mock: AsyncMockProtocol[dict[uuid.UUID, int]]) -> MockCall:
     mock.assert_awaited_once()
     assert mock.await_args is not None
     return mock.await_args

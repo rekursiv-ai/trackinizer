@@ -35,17 +35,9 @@ import pytest_asyncio
 from trackinizer.conftest import FakeEngine, make_conn, make_store, restore
 from trackinizer.sagent.journal.types import UserMessage
 from trackinizer.server.api.app import app
-from trackinizer.server.api.session_access import (
-    SessionAccess,
-    require_session_access,
-)
+from trackinizer.server.api.session_access import SessionAccess, require_session_access
 from trackinizer.server.api.session_identity import Asker
-from trackinizer.server.auth import (
-    AuthIdentity,
-    Role,
-    create_api_key,
-    current_user,
-)
+from trackinizer.server.auth import AuthIdentity, Role, create_api_key, current_user
 from trackinizer.server.config import Assistant, Config
 from trackinizer.server.session import SESSION_COOKIE_NAME, set_session_cookie
 from trackinizer.server.session_reaper import STALE_AFTER, reap_silent_sessions
@@ -364,9 +356,7 @@ class TerminalWorld:
         wait_sec: float = 0,
     ) -> httpx2.Response:
         """Ask for the next terminal as the host does; a wait also marks it ready."""
-        path = wire_terminals.HOST_TERMINAL_WAIT_PATH.format(
-            host_id=self.host_id,
-        )
+        path = wire_terminals.HOST_TERMINAL_WAIT_PATH.format(host_id=self.host_id)
         return await self.call(
             "GET",
             f"{path}?instance={instance}&wait_sec={wait_sec}",
@@ -679,11 +669,7 @@ async def access_refused(
 # Saves the prior ``app.state`` so an integration test that ran before (and set a real
 # engine via lifespan) is not wiped out, and restores it after.
 @contextmanager
-def _serving(
-    engine: object,
-    store: Store,
-    identity: AuthIdentity,
-) -> Generator[None]:
+def _serving(engine: object, store: Store, identity: AuthIdentity) -> Generator[None]:
     """Serve ``store`` from the global ``app`` to ``identity``, for one test."""
     prev_engine = getattr(app.state, "engine", None)
     prev_store = getattr(app.state, "store", None)

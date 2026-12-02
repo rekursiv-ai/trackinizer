@@ -43,14 +43,7 @@ def envelope_keys() -> tuple[str, ...]:
       keys: Envelope key names, in the order claude writes them.
 
     """
-    return (
-        "userType",
-        "entrypoint",
-        "cwd",
-        "sessionId",
-        "version",
-        "gitBranch",
-    )
+    return ("userType", "entrypoint", "cwd", "sessionId", "version", "gitBranch")
 
 
 # Settings claude states per line that never vary within a session.

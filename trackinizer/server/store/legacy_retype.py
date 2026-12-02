@@ -58,12 +58,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
-__all__ = [
-    "LEGACY_KINDS",
-    "Retyped",
-    "SlashCommandOut",
-    "retype",
-]
+__all__ = ["LEGACY_KINDS", "Retyped", "SlashCommandOut", "retype"]
 
 
 LEGACY_KINDS: frozenset[str] = frozenset(

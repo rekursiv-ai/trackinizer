@@ -239,10 +239,7 @@ async def test_a_browser_reattaching_resumes_from_its_offset() -> None:
     second = _Socket()
     await world.relay.attach_browser(term, second, offset=2)
 
-    assert second.sent == [
-        (Frame.ACK, (2).to_bytes(8)),
-        (Frame.OUTPUT, b"cdef"),
-    ]
+    assert second.sent == [(Frame.ACK, (2).to_bytes(8)), (Frame.OUTPUT, b"cdef")]
 
 
 @pytest.mark.asyncio
@@ -496,13 +493,7 @@ async def test_a_resume_answers_the_ring_end_and_takes_over_a_stale_daemon_socke
     await world.relay.from_daemon(term, Frame.OUTPUT, b"abc")
     fresh = _Socket()
 
-    assert await world.claim(
-        term,
-        fresh,
-        instance=_SUCCESSOR,
-        ready=True,
-        resume=True,
-    )
+    assert await world.claim(term, fresh, instance=_SUCCESSOR, ready=True, resume=True)
     assert await world.relay.from_browser(term, Frame.INPUT, b"typed")
     assert fresh.sent == [(Frame.ACK, (3).to_bytes(8))]
     await world.relay.from_daemon(term, Frame.ACK, b"")
@@ -550,12 +541,7 @@ async def test_a_resume_whose_acknowledgement_fails_leaves_the_terminal_to_recla
     world.relay.daemon_lost(term, host)
     world.clock.now += 5
 
-    assert not await world.claim(
-        term,
-        _Socket(gone=True),
-        ready=True,
-        resume=True,
-    )
+    assert not await world.claim(term, _Socket(gone=True), ready=True, resume=True)
 
     assert (term.daemon, term.starting, term.daemon_lost_at) == (
         None,
@@ -703,9 +689,7 @@ async def test_a_retry_can_replace_a_claim_whose_acknowledgement_is_still_blocke
     world = _World()
     term = world.open()
     first, second = _BlockedSocket(), _Socket()
-    claiming = asyncio.create_task(
-        world.claim(term, first, ready=True),
-    )
+    claiming = asyncio.create_task(world.claim(term, first, ready=True))
     try:
         await asyncio.wait_for(first.sending.wait(), 1)
         accepted = await world.claim(term, second, ready=True)
@@ -764,12 +748,7 @@ async def test_resize_is_clamped_and_a_bad_frame_is_refused() -> None:
         bytes(wire_terminals.MAX_INPUT_FRAME_BYTES + 1),
     )
 
-    assert host.sent == [
-        (
-            Frame.RESIZE,
-            encode_winsize(1, wire_terminals.MAX_COLS),
-        ),
-    ]
+    assert host.sent == [(Frame.RESIZE, encode_winsize(1, wire_terminals.MAX_COLS))]
 
 
 @pytest.mark.asyncio
@@ -1128,10 +1107,7 @@ async def test_what_the_browser_sent_before_the_host_dialled_reaches_it_then() -
 
     assert await world.claim(term, host)
 
-    assert host.sent == [
-        (Frame.RESIZE, encode_winsize(30, 90)),
-        (Frame.INPUT, b"ls\n"),
-    ]
+    assert host.sent == [(Frame.RESIZE, encode_winsize(30, 90)), (Frame.INPUT, b"ls\n")]
 
 
 @pytest.mark.asyncio
@@ -1697,13 +1673,7 @@ async def test_an_open_reaches_only_its_host() -> None:
     world = _World()
     host = uuid.UUID(int=19)
     opened = world.relay.open(
-        Opening(
-            user="worker@x.y",
-            host_id=host,
-            host="worker",
-            rows=3,
-            cols=5,
-        ),
+        Opening(user="worker@x.y", host_id=host, host="worker", rows=3, cols=5),
     )
 
     assert await world.relay.wait(_HOST, instance=_INSTANCE, wait_sec=0) is None

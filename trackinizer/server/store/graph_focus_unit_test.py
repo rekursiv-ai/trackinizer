@@ -6,12 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from trackinizer.conftest import (
-    RecordingPolicy,
-    make_conn,
-    make_store,
-    new_uuid,
-)
+from trackinizer.conftest import RecordingPolicy, make_conn, make_store, new_uuid
 from trackinizer.server.access_policy import Principal, inquiry_read_filter
 from trackinizer.server.store.graph_focus import read_neighbourhood
 

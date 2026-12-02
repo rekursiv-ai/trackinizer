@@ -70,9 +70,7 @@ async def test_an_inserted_group_holds_its_controls_and_its_created_change(
     ]
 
 
-async def test_a_control_move_is_audited_once_per_changed_control(
-    store: Store,
-) -> None:
+async def test_a_control_move_is_audited_once_per_changed_control(store: Store) -> None:
     reader, writer, moved = uuid4(), uuid4(), uuid4()
     group = await _insert(store, read_group=reader, write_group=writer)
 

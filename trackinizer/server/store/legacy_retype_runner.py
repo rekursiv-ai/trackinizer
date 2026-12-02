@@ -54,11 +54,7 @@ from treekle import from_plain, json_loads, mutable
 
 from trackinizer.sagent.journal.types import UncategorizedRecord
 from trackinizer.server.notify import tx
-from trackinizer.server.store.legacy_retype import (
-    LEGACY_KINDS,
-    SlashCommandOut,
-    retype,
-)
+from trackinizer.server.store.legacy_retype import LEGACY_KINDS, SlashCommandOut, retype
 from trackinizer.types.session_records import SessionRecordRow
 
 
@@ -66,11 +62,7 @@ if TYPE_CHECKING:
     from trackinizer.lib.postgres import Conn, DatabaseEngine
 
 
-__all__ = [
-    "RetypeStats",
-    "retype_all",
-    "retype_session",
-]
+__all__ = ["RetypeStats", "retype_all", "retype_session"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -274,10 +266,7 @@ async def _read_sources(conn: Conn, session_id: UUID) -> list[_Source]:
     return sources
 
 
-def _source_outputs(
-    source: _Source,
-    commands: list[SlashCommandOut],
-) -> list[_Output]:
+def _source_outputs(source: _Source, commands: list[SlashCommandOut]) -> list[_Output]:
     """Return the rows one source becomes; slash commands collect into ``commands``."""
     retypable = (
         source.kind == "UncategorizedRecord" and source.legacy_kind in LEGACY_KINDS
@@ -330,10 +319,7 @@ def _source_outputs(
                 timestamp=row.timestamp,
                 model=source.model,
                 created=source.created,
-                payload_text=json.dumps(
-                    mutable(row.payload),
-                    separators=(",", ":"),
-                ),
+                payload_text=json.dumps(mutable(row.payload), separators=(",", ":")),
                 text=row.text,
                 ciphertext=row.ciphertext or "",
             ),
@@ -342,11 +328,7 @@ def _source_outputs(
 
 
 # Audience: internal -- an operator tool run on the server; no caller sees it.
-async def _replace_part(
-    conn: Conn,
-    session_id: UUID,
-    outputs: list[_Output],
-) -> None:
+async def _replace_part(conn: Conn, session_id: UUID, outputs: list[_Output]) -> None:
     """Swap the part's rows and ciphertext; rewrite the manifest bound."""
     await conn.execute(
         "DELETE FROM session_ciphertext WHERE session_id = $1 AND part = $2",

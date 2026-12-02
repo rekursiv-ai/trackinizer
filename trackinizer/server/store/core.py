@@ -31,16 +31,11 @@ else:
 from trackinizer.server import auth
 from trackinizer.server.auth import bootstrap_admin
 from trackinizer.server.notify import tx
-from trackinizer.server.schema_gen import (
-    SEQ_FOR_KIND,
-    substitute_schema_placeholders,
-)
+from trackinizer.server.schema_gen import SEQ_FOR_KIND, substitute_schema_placeholders
 from trackinizer.server.sql import schema_migrations
 from trackinizer.server.store.authority import _AuthorityMixin
 from trackinizer.server.store.cascade import _CascadeAuditMixin
-from trackinizer.server.store.edge import (
-    _EdgeMixin,
-)
+from trackinizer.server.store.edge import _EdgeMixin
 from trackinizer.server.store.edit import _EditMixin
 from trackinizer.server.store.export import _ExportMixin
 from trackinizer.server.store.metrics import _MetricsMixin
@@ -49,9 +44,7 @@ from trackinizer.server.store.session import _SessionMixin
 from trackinizer.server.store.session_feed import _SessionFeedMixin
 from trackinizer.server.store.session_ir import _SessionIRMixin
 from trackinizer.server.store.shared import _StoreShared
-from trackinizer.server.store.submit import (
-    _SubmitMixin,
-)
+from trackinizer.server.store.submit import _SubmitMixin
 from trackinizer.server.values import vetted_sql
 
 
@@ -64,10 +57,7 @@ __all__ = ["Store"]
 # error, released connection, operation in progress): a deterministic bug that
 # must surface, not be retried. Match on the connection-closed phrasing rather
 # than the (shared) exception class.
-_TRANSIENT_FAULT_MARKERS: Final = (
-    "connection is closed",
-    "closed in the middle",
-)
+_TRANSIENT_FAULT_MARKERS: Final = ("connection is closed", "closed in the middle")
 
 
 class _LifecycleMixin(_StoreShared):
@@ -159,10 +149,7 @@ class _LifecycleMixin(_StoreShared):
             and len(self._verified_bearers) >= auth.VERIFIED_BEARER_MAX_ENTRIES
         ):
             del self._verified_bearers[
-                min(
-                    self._verified_bearers,
-                    key=lambda k: self._verified_bearers[k][1],
-                )
+                min(self._verified_bearers, key=lambda k: self._verified_bearers[k][1])
             ]
         self._verified_bearers[digest] = (
             identity,

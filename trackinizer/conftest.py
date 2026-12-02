@@ -89,11 +89,7 @@ from trackinizer.types.errors import ConflictError
 
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        AsyncIterator,
-        Iterator,
-    )
+    from collections.abc import AsyncGenerator, AsyncIterator, Iterator
     from contextlib import AbstractAsyncContextManager
 
     from fastapi import FastAPI
@@ -264,11 +260,7 @@ TRANSACTION_BEGIN: Final = Says(method="execute", sql="BEGIN;", answer="BEGIN")
 TRANSACTION_COMMIT: Final = Says(method="execute", sql="COMMIT;", answer="COMMIT")
 """What asyncpg's ``conn.transaction()`` sends when its block ends cleanly."""
 
-TRANSACTION_ROLLBACK: Final = Says(
-    method="execute",
-    sql="ROLLBACK;",
-    answer="ROLLBACK",
-)
+TRANSACTION_ROLLBACK: Final = Says(method="execute", sql="ROLLBACK;", answer="ROLLBACK")
 """What asyncpg's ``conn.transaction()`` sends when its block raises."""
 
 
@@ -548,12 +540,7 @@ class Hosted:
         """
         self._app.router.routes[:] = self._routes
         self._app.state = State(
-            {
-                **self._built,
-                "engine": engine,
-                "store": store,
-                **state,
-            },
+            {**self._built, "engine": engine, "store": store, **state},
         )
         if deployment is not None:
             attach_deployment(self._app, deployment=deployment)
@@ -590,9 +577,7 @@ def pg_dsn(request: pytest.FixtureRequest) -> Iterator[str]:
 
 
 @pytest_asyncio.fixture(loop_scope="session", scope="session")
-async def integ_engine(
-    pg_dsn: str,
-) -> AsyncGenerator[postgres.PostgresEngine]:
+async def integ_engine(pg_dsn: str) -> AsyncGenerator[postgres.PostgresEngine]:
     """Session-scoped Postgres engine: one asyncpg pool for every integration test.
 
     Per-test pool/codec setup runs ~0.3s; amortizing across the suite
@@ -1114,10 +1099,7 @@ async def _copy(
     await conn.execute(_MAKE_COPIES)
     tables = [
         (str(row["schemaname"]), str(row["tablename"]))
-        for row in await conn.fetch(
-            _TABLES,
-            list(schemas),
-        )
+        for row in await conn.fetch(_TABLES, list(schemas))
     ]
     approximate = await _approximately_indexed(conn, schemas=schemas)
     script: list[str] = [*_RESET_START]

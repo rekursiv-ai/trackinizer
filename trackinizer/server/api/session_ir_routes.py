@@ -31,10 +31,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from treekle import from_plain, immutable
 
-from trackinizer.server.api._deps import (
-    get_session_relay,
-    get_store,
-)
+from trackinizer.server.api._deps import get_session_relay, get_store
 from trackinizer.server.api._routes_shared import refusal
 from trackinizer.server.api.agent_policy_gate import after_stored
 from trackinizer.server.api.session_access import (
@@ -45,10 +42,7 @@ from trackinizer.server.api.session_access import (
 from trackinizer.server.api.session_identity import require_session
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.session_reaper import revive_if_reaped
-from trackinizer.server.store.session_ir import (
-    PartFile,
-    StalePartError,
-)
+from trackinizer.server.store.session_ir import PartFile, StalePartError
 from trackinizer.server.visuals.session_usage import SessionUsage, session_usage
 from trackinizer.types.session_records import served_kind, served_payload
 from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
@@ -75,9 +69,7 @@ if TYPE_CHECKING:
 router = APIRouter()
 
 
-@router.post(
-    "/api/sessions/{session_id}/records",
-)
+@router.post("/api/sessions/{session_id}/records")
 async def append_session_records_route(
     session_id: UUID,
     request: Request,
@@ -159,11 +151,7 @@ async def append_session_records_route(
             part=appended.part,
             records=body.records,
         )
-    await store.record_session_seen(
-        session_id,
-        at=datetime.now(UTC),
-        polled=False,
-    )
+    await store.record_session_seen(session_id, at=datetime.now(UTC), polled=False)
     return AppendRecordsResponse(
         part=appended.part,
         written=len(appended.written),
@@ -400,10 +388,7 @@ async def download_session_route(
                 json.dumps(
                     {
                         "part": manifest.part,
-                        **_served(row).model_dump(
-                            mode="json",
-                            exclude={"ciphertext"},
-                        ),
+                        **_served(row).model_dump(mode="json", exclude={"ciphertext"}),
                     },
                 )
                 for row in page

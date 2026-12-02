@@ -28,10 +28,7 @@ if TYPE_CHECKING:
     from trackinizer.server.store.core import Store
 
 
-pytestmark = [
-    pytest.mark.db_postgres,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_postgres, pytest.mark.asyncio(loop_scope="session")]
 
 
 @pytest_asyncio.fixture(loop_scope="session")

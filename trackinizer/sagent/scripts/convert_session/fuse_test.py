@@ -345,9 +345,7 @@ def test_only_the_roots_opening_settings_carry_its_name() -> None:
 
     joined = list(fuse.fuse([root, second], ["a.jsonl", "b.jsonl"]))
 
-    assert [r for r in joined[:4] if "$seam" in getattr(r, "extra", {})] == [
-        joined[0],
-    ]
+    assert [r for r in joined[:4] if "$seam" in getattr(r, "extra", {})] == [joined[0]]
     assert _unfused(joined) == [root, second]
 
 

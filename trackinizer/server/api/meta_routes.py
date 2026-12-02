@@ -23,18 +23,8 @@ from fastapi import APIRouter, FastAPI, Request
 
 from trackinizer.server.auth import request_user
 from trackinizer.server.version import build_sha
-from trackinizer.types.edges import (
-    Edge,
-    edge_annotations,
-    edge_labels,
-    edge_topology,
-)
-from trackinizer.types.inquiries import (
-    Belief,
-    Inquiry,
-    Issue,
-    Paper,
-)
+from trackinizer.types.edges import Edge, edge_annotations, edge_labels, edge_topology
+from trackinizer.types.inquiries import Belief, Inquiry, Issue, Paper
 from trackinizer.wire.routes import field_owner_kind
 
 

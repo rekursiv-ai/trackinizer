@@ -90,16 +90,8 @@ class TestRoutes:
             "/api/inquiries/batch",
             json={
                 "items": [
-                    {
-                        "kind": "Issue",
-                        "title": "i1",
-                        "idempotency_key": first_key,
-                    },
-                    {
-                        "kind": "Artifact",
-                        "title": "a1",
-                        "idempotency_key": second_key,
-                    },
+                    {"kind": "Issue", "title": "i1", "idempotency_key": first_key},
+                    {"kind": "Artifact", "title": "a1", "idempotency_key": second_key},
                 ],
             },
         )

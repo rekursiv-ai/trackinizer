@@ -110,13 +110,7 @@ if TYPE_CHECKING:
         ReadReply,
         WorkOffer,
     )
-    from trackinizer.wire.wire_hosts import (
-        Facts,
-        Host,
-        HostDetail,
-        HostLogout,
-        HostRun,
-    )
+    from trackinizer.wire.wire_hosts import Facts, Host, HostDetail, HostLogout, HostRun
     from trackinizer.wire.wire_job import (
         GrantStatus,
         GrantTicket,
@@ -127,14 +121,8 @@ if TYPE_CHECKING:
         StartBody,
         SubmitBody,
     )
-    from trackinizer.wire.wire_metrics import (
-        LogMetricsResponse,
-        MetricPoint,
-    )
-    from trackinizer.wire.wire_metrics_query import (
-        MetricMaskClause,
-        MetricRankRow,
-    )
+    from trackinizer.wire.wire_metrics import LogMetricsResponse, MetricPoint
+    from trackinizer.wire.wire_metrics_query import MetricMaskClause, MetricRankRow
     from trackinizer.wire.wire_session_ir import (
         AppendRecordsResponse,
         ManifestBody,
@@ -328,12 +316,7 @@ class Client:
         # connection-pool starvation.
         self._http: httpx2.Client = httpx2.Client(
             base_url=self.base_url,
-            timeout=httpx2.Timeout(
-                connect=5.0,
-                read=timeout_sec,
-                write=10.0,
-                pool=5.0,
-            ),
+            timeout=httpx2.Timeout(connect=5.0, read=timeout_sec, write=10.0, pool=5.0),
             # Idle-socket lifetime in the pool. Kept below the smallest upstream
             # idle timeout in the path (Cloudflare's ~100s, Caddy's 2m) so the
             # client is the one that decides when to evict.
@@ -1048,10 +1031,7 @@ class Client:
                 payload["idempotency_key"] = str(uuid.uuid4())
             item_bodies.append(payload)
         where = "/api/inquiries/batch"
-        batch_body: dict[str, object] = {
-            "items": item_bodies,
-            "edges": list(edges),
-        }
+        batch_body: dict[str, object] = {"items": item_bodies, "edges": list(edges)}
         if actor is not None:
             batch_body["actor"] = actor
         response = self._request("POST", where, body=batch_body)
@@ -1259,10 +1239,7 @@ class Client:
         actor: Inquiry.Actor,
     ) -> None:
         """Remove edge."""
-        self.delete(
-            f"/api/edges/{from_id}/{edge_kind}/{to_id}",
-            body={"actor": actor},
-        )
+        self.delete(f"/api/edges/{from_id}/{edge_kind}/{to_id}", body={"actor": actor})
 
     def add_subscriber(
         self,
@@ -2108,12 +2085,7 @@ class Client:
             )
         return dict(_require_mapping(applied, where))
 
-    def navigate(
-        self,
-        canvas_id: uuid.UUID,
-        *,
-        route: str,
-    ) -> dict[str, PlainTree]:
+    def navigate(self, canvas_id: uuid.UUID, *, route: str) -> dict[str, PlainTree]:
         """Move a canvas's page to ``route``; it is an event, so no revision is read.
 
         Args:
@@ -2202,10 +2174,7 @@ class Client:
         where = f"/api/canvases/{canvas_id}/operations"
         windowed = self.post(
             where,
-            body={
-                "revision": 0,
-                "operation": {"kind": "chat", "hidden": hidden},
-            },
+            body={"revision": 0, "operation": {"kind": "chat", "hidden": hidden}},
         )
         return dict(_require_mapping(windowed, where))
 
@@ -2328,10 +2297,7 @@ class Client:
 
     def delete_host(self, name: str) -> None:
         """Unregister a host; the server answers 404 when it is absent."""
-        self._request(
-            "DELETE",
-            wire_hosts.HOST_PATH.format(name=quote(name, safe="")),
-        )
+        self._request("DELETE", wire_hosts.HOST_PATH.format(name=quote(name, safe="")))
 
     def enroll_host(self, name: str) -> EnrollResponse:
         """Register a host if new and issue a one-use enrollment token.
@@ -2459,11 +2425,7 @@ class Client:
             decode=lambda response: (
                 None
                 if response is None
-                else _validate_model(
-                    wire_terminals.TerminalWait,
-                    response,
-                    where,
-                )
+                else _validate_model(wire_terminals.TerminalWait, response, where)
             ),
         )
 
@@ -2802,19 +2764,13 @@ class Client:
         """
         self._request(
             "POST",
-            wire_exec.HOST_EXEC_RESULT_PATH.format(
-                host_id=host_id,
-                exec_id=exec_id,
-            ),
+            wire_exec.HOST_EXEC_RESULT_PATH.format(host_id=host_id, exec_id=exec_id),
             body=result.model_dump(mode="json"),
         )
 
     def revoke_host(self, name: str) -> None:
         """Take a host out of service (admin or owner); 404 when absent."""
-        self._request(
-            "POST",
-            wire_daemon.REVOKE_PATH.format(name=quote(name, safe="")),
-        )
+        self._request("POST", wire_daemon.REVOKE_PATH.format(name=quote(name, safe="")))
 
     def host_runs(self, name: str) -> list[HostRun]:
         """Return the agent processes on the caller's host; 404 for another's."""
@@ -3012,12 +2968,7 @@ class Client:
 
         """
         where = wire_job.JOB_GRANT_PATH.format(job_id=job_id)
-        response = self._request(
-            "GET",
-            where,
-            params={"wait": wait},
-            timeout=wait + 10,
-        )
+        response = self._request("GET", where, params={"wait": wait}, timeout=wait + 10)
         return _validate_secret_model(wire_job.GrantStatus, response, where)
 
     def job_read_grant(self, job_id: int, body: ReadGrantBody) -> GrantTicket:
@@ -3053,12 +3004,7 @@ class Client:
 
         """
         where = wire_job.JOB_GRANT_SERIAL_PATH.format(job_id=job_id, serial=serial)
-        response = self._request(
-            "GET",
-            where,
-            params={"wait": wait},
-            timeout=wait + 10,
-        )
+        response = self._request("GET", where, params={"wait": wait}, timeout=wait + 10)
         return _validate_secret_model(wire_job.GrantStatus, response, where)
 
     def job_start(self, job_id: int, body: StartBody) -> JobView:
@@ -3219,10 +3165,7 @@ class Client:
         """
         self._request(
             "POST",
-            wire_host_job.HOST_JOB_REPORT_PATH.format(
-                host_id=host_id,
-                job_id=job_id,
-            ),
+            wire_host_job.HOST_JOB_REPORT_PATH.format(host_id=host_id, job_id=job_id),
             body=report.model_dump(mode="json"),
         )
 
@@ -3242,10 +3185,7 @@ class Client:
         """
         self._request(
             "POST",
-            wire_host_job.HOST_READ_REPLY_PATH.format(
-                host_id=host_id,
-                read_id=read_id,
-            ),
+            wire_host_job.HOST_READ_REPLY_PATH.format(host_id=host_id, read_id=read_id),
             body=reply.model_dump(mode="json"),
         )
 

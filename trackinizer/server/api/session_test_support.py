@@ -228,11 +228,7 @@ async def seed_session(
             },
         )
     if polled:
-        await store.record_session_seen(
-            session_id,
-            at=datetime.now(UTC),
-            polled=True,
-        )
+        await store.record_session_seen(session_id, at=datetime.now(UTC), polled=True)
     return session_id
 
 

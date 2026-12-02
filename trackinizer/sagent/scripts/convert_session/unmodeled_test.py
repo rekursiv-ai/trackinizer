@@ -250,9 +250,7 @@ class TestSameJsonValue:
         assert not same_json_value({"a": 1}, {"a": 1, "b": 2})
         assert not same_json_value({"a": [True]}, {"a": [1]})
 
-    def test_sequences_compare_by_length_and_items_but_strings_stay_atoms(
-        self,
-    ) -> None:
+    def test_sequences_compare_by_length_and_items_but_strings_stay_atoms(self) -> None:
         assert same_json_value([1, [2.5, "x"]], (1, (2.5, "x")))
         assert not same_json_value([1, 2], [1, 2, 3])
         assert not same_json_value([1, 2], [1, 3])
@@ -297,9 +295,7 @@ class TestEnvelopeFormat:
             },
         }
 
-    def test_restore_keeps_a_float_spelling_its_integer_value_would_lose(
-        self,
-    ) -> None:
+    def test_restore_keeps_a_float_spelling_its_integer_value_would_lose(self) -> None:
         source = {"f": 1.0}
         state = read_field_keeping_invalid(source, "f", float)
         stored = extract_unmodeled_fields(source, fields={"f": state})

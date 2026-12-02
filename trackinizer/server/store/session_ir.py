@@ -261,11 +261,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
         """
         if file is None and not rows:
             return AppendedPart(part=None, written=(), skipped=0)
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # Kind and liveness under the row lock, so a concurrent ``end``
             # cannot slip between the check and the insert. Capture attaches
             # only to a LIVE AgentSession: ``resolve_live_sessions`` reads

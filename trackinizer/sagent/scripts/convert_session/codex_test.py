@@ -275,8 +275,7 @@ def test_reasoning_normalizes_to_a_summary_beside_its_sealed_half() -> None:
 
 def test_a_record_before_any_turn_names_the_opening_context() -> None:
     native = META + _item(
-        '{"type":"message","role":"user",'
-        '"content":[{"type":"input_text","text":"hi"}]}',
+        '{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}',
     )
 
     records = list(codex.normalize(StringIO(native)))
@@ -496,13 +495,7 @@ def test_a_constructed_peer_message_keeps_prose_and_routing() -> None:
     output = StringIO()
 
     codex.denormalize(
-        [
-            AgentMessage(
-                sender="root",
-                recipient="reviewer",
-                content="review this",
-            ),
-        ],
+        [AgentMessage(sender="root", recipient="reviewer", content="review this")],
         output,
     )
 
@@ -568,11 +561,7 @@ def test_a_nonzero_exit_is_appended_to_the_text_and_is_not_an_error() -> None:
     ("command", "stdout", "expected"),
     [
         ('["/bin/bash","-lc","/bin/cat a.txt"]', '"body\\n"', ReadResult),
-        (
-            '["/bin/bash","-lc","/usr/bin/printf body > a.txt"]',
-            '""',
-            WriteResult,
-        ),
+        ('["/bin/bash","-lc","/usr/bin/printf body > a.txt"]', '""', WriteResult),
     ],
     ids=["read", "write"],
 )
@@ -719,8 +708,7 @@ def _event(payload: str) -> str:
         META + _event('{"type":"patch_apply_end","call_id":"c","success":true}'),
         META
         + _event(
-            '{"type":"item_completed","item":{"type":"WebSearch","id":"w",'
-            '"query":"q"}}',
+            '{"type":"item_completed","item":{"type":"WebSearch","id":"w","query":"q"}}',
         ),
         META
         + _event(
@@ -943,12 +931,7 @@ def test_a_synthesized_session_denormalizes_to_codex_records() -> None:
     assert [
         former_kind(r) if isinstance(r, ToolMessage) else type(r).__name__
         for r in rebuilt
-    ] == [
-        "UserMessage",
-        "AssistantMessage",
-        "ToolCall",
-        "UncategorizedToolResult",
-    ]
+    ] == ["UserMessage", "AssistantMessage", "ToolCall", "UncategorizedToolResult"]
 
 
 @pytest.mark.parametrize(
@@ -1001,10 +984,7 @@ def test_new_search_rows_are_appended() -> None:
     records = list(codex.normalize(StringIO(native)))
     result = _result(records[-1])
     assert isinstance(result.result, WebSearchResult)
-    edited = replace(
-        result,
-        stdout=(*result.stdout, WebSearchHit(url="https://new")),
-    )
+    edited = replace(result, stdout=(*result.stdout, WebSearchHit(url="https://new")))
     output = StringIO()
 
     codex.denormalize([edited], output)
@@ -1262,10 +1242,7 @@ def test_an_edit_naming_no_file_is_only_what_the_model_read() -> None:
         ),
     ]
     assert (
-        codex._write_result(
-            replace(edited, extra={"$echoes": "item_completed"}),
-        )
-        == []
+        codex._write_result(replace(edited, extra={"$echoes": "item_completed"})) == []
     )
 
 
@@ -2436,10 +2413,7 @@ def test_codex_small_helpers_preserve_edge_shapes() -> None:
     assert codex._write_line("t", 3, "x", {}, template={}) == (
         '{"timestamp":"t","ordinal":3,"type":"x","payload":{}}\n'
     )
-    assert codex._canonical_order({"type": "Bash", "stdout": "x"}) == [
-        "type",
-        "stdout",
-    ]
+    assert codex._canonical_order({"type": "Bash", "stdout": "x"}) == ["type", "stdout"]
     assert codex._ordered("x", {"z": 1}) == {"z": 1}
     assert (
         codex._write_rows(
@@ -2453,9 +2427,7 @@ def test_codex_small_helpers_preserve_edge_shapes() -> None:
         (),
         {"$order": ["text"]},
         text_key="input_text",
-    ) == [
-        {"type": "input_text", "text": ""},
-    ]
+    ) == [{"type": "input_text", "text": ""}]
     assert codex._split("", [0]) == []
     assert codex._is_command_shape("ls") is True
     assert codex._is_command_shape(["ls"]) is True
@@ -2528,12 +2500,7 @@ def test_codex_reader_handles_multiblock_and_malformed_shapes() -> None:
 
 def test_codex_patch_and_usage_helpers_report_exact_values() -> None:
     assert (
-        codex._is_canonical_usage(
-            {"info": {}, "rate_limits": {}},
-            {},
-            ({}, {}),
-        )
-        is True
+        codex._is_canonical_usage({"info": {}, "rate_limits": {}}, {}, ({}, {})) is True
     )
     assert codex._is_canonical_usage({"other": 1}, {}, ({}, {})) is False
     assert codex._stencil_changes({"changes": {"a": 7}})["changes"] == {"a": 7}
@@ -2689,9 +2656,7 @@ def test_codex_writer_handles_empty_and_legacy_shapes() -> None:
         (),
         {"$order": ["text", "text"]},
         text_key="input_text",
-    ) == [
-        {"type": "input_text", "text": "x"},
-    ]
+    ) == [{"type": "input_text", "text": "x"}]
     assert codex._write_content(
         "x",
         (),
@@ -2926,10 +2891,7 @@ def test_a_rollout_codex_wrote_is_not_rebuilt_as_another_cli_s() -> None:
 @pytest.mark.parametrize(
     ("launch", "ordinals"),
     [
-        (
-            SessionContext(extra={"ordinal": 4, "payload": {"id": "s"}}),
-            [4, 5, 6, 7],
-        ),
+        (SessionContext(extra={"ordinal": 4, "payload": {"id": "s"}}), [4, 5, 6, 7]),
         (SessionContext(extra={"payload": {"id": "s"}}), [None, None, None, None]),
     ],
     ids=["numbered", "unnumbered"],
@@ -2980,10 +2942,7 @@ def test_a_launch_stating_a_null_ordinal_and_payload_numbers_from_zero() -> None
 
 @pytest.mark.parametrize(
     "rollout",
-    [
-        "\n\n" + "".join(FIXTURE),
-        "".join([*FIXTURE[1:3], FIXTURE[0], *FIXTURE[3:]]),
-    ],
+    ["\n\n" + "".join(FIXTURE), "".join([*FIXTURE[1:3], FIXTURE[0], *FIXTURE[3:]])],
     ids=["two-blank-lines-first", "launch-third"],
 )
 def test_the_launch_line_goes_back_where_it_sat(rollout: str) -> None:
@@ -3549,11 +3508,7 @@ def test_an_output_reads_as_the_whole_record_of_what_came_back(
             ),
         ),
         (
-            {
-                "type": "tool_search_call",
-                "call_id": "ts1",
-                "arguments": {"query": "q"},
-            },
+            {"type": "tool_search_call", "call_id": "ts1", "arguments": {"query": "q"}},
             ToolCall(
                 context_id=3,
                 call_id="ts1",
@@ -4343,16 +4298,8 @@ def _follower(call_id: str) -> ToolMessage:
             [[ContextCompaction()], [UserMessage(content="said")]],
         ),
         (
-            [
-                _edit("c1", changes={}),
-                _follower("c1"),
-            ],
-            [
-                [
-                    _edit("c1", changes={}),
-                    _follower("c1"),
-                ],
-            ],
+            [_edit("c1", changes={}), _follower("c1")],
+            [[_edit("c1", changes={}), _follower("c1")]],
         ),
         (
             [_edit("c1", changes={}), _edit("c1", changes={})],

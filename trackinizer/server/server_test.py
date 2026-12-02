@@ -22,12 +22,7 @@ from trackinizer.lib.userdirs import data_dir
 from trackinizer.server import server, web
 from trackinizer.server.api.app import app
 from trackinizer.server.auth import AuthIdentity
-from trackinizer.server.config import (
-    Assistant,
-    Config,
-    ConfigError,
-    build_engine,
-)
+from trackinizer.server.config import Assistant, Config, ConfigError, build_engine
 from trackinizer.server.route_iter import registered_paths
 from trackinizer.server.server import (
     _configure_logging,
@@ -441,11 +436,7 @@ def test_flags_parse_to_their_types_defaults_choices_and_help(
         "10.0.0.1",
     )
     assert (flags.port, flags.timeout_keep_alive) == (9000, 30)
-    assert (flags.web, flags.static_dir, flags.app_dir) == (
-        False,
-        Path("s"),
-        Path("a"),
-    )
+    assert (flags.web, flags.static_dir, flags.app_dir) == (False, Path("s"), Path("a"))
     assert (flags.session_max_age_seconds, flags.auth) == (90, False)
     assert (flags.assistant, flags.staff, flags.log_level) == (
         "scout=kb@service.invalid",
@@ -617,10 +608,7 @@ class TestLogLevelReachesUvicorn:
         main()
         assert called["log_level"] == logging.WARNING
 
-    def test_env_fallback_is_forwarded(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_env_fallback_is_forwarded(self, monkeypatch: pytest.MonkeyPatch) -> None:
         called: dict[str, object] = {}
 
         def fake_run(app: object, **kwargs: object) -> None:

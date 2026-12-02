@@ -976,12 +976,7 @@ def _write_output(
     content = "".join(text for text in item.stdout if isinstance(text, str))
     output: object = content
     if "$parts" in extra:
-        output = _write_content(
-            content,
-            item.attachments,
-            extra,
-            text_key="input_text",
-        )
+        output = _write_content(content, item.attachments, extra, text_key="input_text")
     payload: dict[str, object] = {"type": kind}
     if not call_id_absent or item.call_id:
         payload["call_id"] = item.call_id
@@ -1149,11 +1144,7 @@ def _write_completed(
             # record's own field, so an edited one has to reach its entry.
             changes = _write_changes(
                 by_path,
-                read_or_default(
-                    nested.get("changes"),
-                    dict[str, object],
-                    default=None,
-                ),
+                read_or_default(nested.get("changes"), dict[str, object], default=None),
             )
             if changes is not None:
                 nested["changes"] = changes
@@ -1645,10 +1636,7 @@ class _Reader:
             at = self._opening - self._base
             opening = self._pending[at]
             assert isinstance(opening, ContextClear)
-            self._pending[at] = replace(
-                opening,
-                system_prompt="\n".join(self._given),
-            )
+            self._pending[at] = replace(opening, system_prompt="\n".join(self._given))
             return item
         if isinstance(item, UncategorizedRecord | ContextState):
             # Bookkeeping around the opening rather than part of it: a turn
@@ -1739,9 +1727,7 @@ def _with_line_state(item: SessionRecord, outer: Mapping[str, object]) -> Sessio
         if key == "payload":
             continue
         stencil[key] = "" if key == "timestamp" and isinstance(value, str) else value
-    state: dict[str, MutablePlainTree] = {
-        "outer": mutable(stencil),
-    }
+    state: dict[str, MutablePlainTree] = {"outer": mutable(stencil)}
     if "payload" in outer:
         # Only WHERE it sat: the payload itself is the record.
         state["payload_at"] = list(outer).index("payload")
@@ -1770,9 +1756,7 @@ def _is_canonical_line(outer: Mapping[str, object]) -> bool:
     return isinstance(outer["timestamp"], str) and isinstance(outer["type"], str)
 
 
-def _pop_line_state(
-    item: Stamped,
-) -> tuple[dict[str, object], Stamped]:
+def _pop_line_state(item: Stamped) -> tuple[dict[str, object], Stamped]:
     """Remove and return record-owned Codex line replay state."""
     if isinstance(item, UncategorizedRecord):
         payload = dict(item.payload)
@@ -1833,9 +1817,7 @@ def _without_kept_spelling(item: SessionRecord) -> SessionRecord:
 
 # A summary the IR does not name stays in the residual rather than being dropped, so the
 # field means what it says and the line still rewrites.
-def _read_context(
-    payload: Mapping[str, object],
-) -> SessionContext:
+def _read_context(payload: Mapping[str, object]) -> SessionContext:
     """Read the settings line codex writes once per turn."""
     model = read_field_keeping_invalid(payload, "model", str)
     permission = read_field_keeping_invalid(payload, "approval_policy", str)
@@ -2002,10 +1984,7 @@ def _read_compacted(
     # One rule for "what was the model looking at": the last clear plus every
     # record after it.
     return [
-        ContextCompaction(
-            context_id=context_id,
-            extra=immutable(extra),
-        ),
+        ContextCompaction(context_id=context_id, extra=immutable(extra)),
         ContextClear(
             context_id=context_id,
             summary=stated or sealed,
@@ -2189,10 +2168,7 @@ def _stencil(block: Mapping[str, object], *held: str) -> PlainTree:
     }
 
 
-def _read_thinking(
-    payload: Mapping[str, object],
-    context_id: int | None,
-) -> Thinking:
+def _read_thinking(payload: Mapping[str, object], context_id: int | None) -> Thinking:
     """Read reasoning, whose readable part is a summary codex may split."""
     summary_value = payload.get("summary")
     parts: list[str] = []
@@ -2440,10 +2416,7 @@ def _read_event(
                 else {},
             ),
             rate_limits=immutable(
-                from_plain(
-                    cast(dict[str, object], rate_limits),
-                    dict[str, object],
-                )
+                from_plain(cast(dict[str, object], rate_limits), dict[str, object])
                 if isinstance(rate_limits, Mapping)
                 else {},
             ),
@@ -2916,9 +2889,7 @@ def _read_attachment(part: Mapping[str, object]) -> Attachment | None:
         return None
     header, separator, data = (
         read_or_default(part.get("image_url"), str, default="")
-    ).partition(
-        ",",
-    )
+    ).partition(",")
     if (
         not separator
         or not header.startswith("data:")

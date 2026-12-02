@@ -35,17 +35,13 @@ async def test_ended_append_revives_before_writing(
     request = Request(
         {
             "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store, config=Config()),
-            ),
+            "app": SimpleNamespace(state=SimpleNamespace(store=store, config=Config())),
         },
     )
     monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
     monkeypatch.setattr(session_ir_routes, "require_session_access", AsyncMock())
     revive = AsyncMock(return_value=True)
-    append = AsyncMock(
-        return_value=AppendedPart(part=None, written=(), skipped=0),
-    )
+    append = AsyncMock(return_value=AppendedPart(part=None, written=(), skipped=0))
     seen = AsyncMock()
     order = MagicMock()
     order.attach_mock(revive, "revive")
@@ -82,9 +78,7 @@ async def test_usage_advances_exclusive_cursor_and_resets_for_each_part(
     request = Request(
         {
             "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store, config=Config()),
-            ),
+            "app": SimpleNamespace(state=SimpleNamespace(store=store, config=Config())),
         },
     )
     monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
@@ -127,11 +121,7 @@ async def test_usage_advances_exclusive_cursor_and_resets_for_each_part(
     monkeypatch.setattr(session_ir_routes, "session_usage", usage)
     before = datetime.now(UTC).date()
     assert (
-        await session_ir_routes.read_session_usage_route(
-            session.id,
-            request,
-            identity,
-        )
+        await session_ir_routes.read_session_usage_route(session.id, request, identity)
         is expected
     )
     assert read.await_args_list == [

@@ -13,11 +13,7 @@ from trackinizer.conftest import (
     new_uuid,
     set_field_row,
 )
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 
 
 if TYPE_CHECKING:
@@ -300,10 +296,7 @@ class TestEdgeAnnotationRefusals:
         assert changed is None
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        ("column", "value"),
-        [("note", 5), ("valence", "0.5")],
-    )
+    @pytest.mark.parametrize(("column", "value"), [("note", 5), ("valence", "0.5")])
     async def test_a_stored_annotation_of_the_wrong_type_is_refused(
         self,
         column: str,

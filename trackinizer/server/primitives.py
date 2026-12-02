@@ -19,16 +19,8 @@ import math
 
 from trackinizer.server.access_policy import inquiry_read_filter
 from trackinizer.server.schema_gen import SEQ_FOR_KIND
-from trackinizer.server.setter_dispatch import (
-    COLUMN_SPECS,
-    NO_HOOKS,
-    RUNTIME_HOOKS,
-)
-from trackinizer.server.values import (
-    canonical_strs,
-    empty_optional_to_none,
-    vetted_sql,
-)
+from trackinizer.server.setter_dispatch import COLUMN_SPECS, NO_HOOKS, RUNTIME_HOOKS
+from trackinizer.server.values import canonical_strs, empty_optional_to_none, vetted_sql
 from trackinizer.types.columns import column_specs
 from trackinizer.types.edges import (
     EDGE_POLICIES,
@@ -36,16 +28,8 @@ from trackinizer.types.edges import (
     PRODUCED_INFERENCE_SUPPRESSED,
     Edge,
 )
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
-from trackinizer.types.inquiries import (
-    CITATION_VALENCE_DEFAULT,
-    Inquiry,
-    Issue,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
+from trackinizer.types.inquiries import CITATION_VALENCE_DEFAULT, Inquiry, Issue
 
 
 if TYPE_CHECKING:
@@ -469,10 +453,7 @@ def validate_edge_priority(
     raise ValidationError(f"{edge_kind} edges cannot carry priority")
 
 
-def validate_edge_valence(
-    edge_kind: Edge.Kind,
-    valence: float | None,
-) -> float | None:
+def validate_edge_valence(edge_kind: Edge.Kind, valence: float | None) -> float | None:
     """Return the storage-normalized valence for ``edge_kind``, or raise.
 
     The single storage-boundary guard for the citation-valence invariant

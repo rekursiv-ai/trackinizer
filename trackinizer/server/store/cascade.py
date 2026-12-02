@@ -28,9 +28,7 @@ from trackinizer.server.notify import (
 )
 from trackinizer.server.schema_gen import CHANGE_LOG_COLUMN_ORDER
 from trackinizer.server.setter_dispatch import COLUMN_SPECS
-from trackinizer.server.store.change_id_slot import (
-    _consume_client_change_id,
-)
+from trackinizer.server.store.change_id_slot import _consume_client_change_id
 from trackinizer.server.store.shared import _StoreShared
 from trackinizer.server.values import list_or_none, vetted_sql
 from trackinizer.types.change_log import Change, Snapshot
@@ -44,9 +42,7 @@ if TYPE_CHECKING:
     from trackinizer.lib.postgres import Conn
 
 
-__all__ = [
-    "_CascadeAuditMixin",
-]
+__all__ = ["_CascadeAuditMixin"]
 
 
 _NO_COST: Cost = Cost()
@@ -513,12 +509,7 @@ class _CascadeAuditMixin(_StoreShared):
         ] = collections.deque([(child_id, child_kind, caused_by, edge_rows)])
         while frontier:
             cur_id, cur_kind, cur_cause, cur_edges = frontier.popleft()
-            for (
-                parent_id,
-                parent_kind,
-                edge,
-                subscribed,
-            ) in await self._parent_edges(
+            for parent_id, parent_kind, edge, subscribed in await self._parent_edges(
                 conn,
                 cur_id,
                 cur_edges,
@@ -656,11 +647,7 @@ class _CascadeAuditMixin(_StoreShared):
           ConflictError: The inquiry still has an owner, or is an AccessGroup.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             row = await conn.fetchrow(
                 "SELECT kind, owner FROM inquiries WHERE id = $1 FOR UPDATE",
                 target_id,

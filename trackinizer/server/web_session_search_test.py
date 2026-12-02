@@ -35,11 +35,7 @@ from trackinizer.server.store.session_feed import FeedScope
 if TYPE_CHECKING:
     from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
-    from trackinizer.server.store.search import (
-        Kept,
-        SessionSearchHit,
-        VectorSearch,
-    )
+    from trackinizer.server.store.search import Kept, SessionSearchHit, VectorSearch
     from trackinizer.wire.wire_sessions import FeedWhose, SearchMode
 
 
@@ -479,10 +475,7 @@ async def test_search_sessions_takes_whose_and_hidden(
 
     assert [
         (each.account, each.asker, each.reader.hidden) for each in search.asked
-    ] == [
-        ("", "", True),
-        ("", _VIEWER.email, False),
-    ]
+    ] == [("", "", True), ("", _VIEWER.email, False)]
 
 
 @pytest.mark.asyncio

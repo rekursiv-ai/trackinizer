@@ -122,12 +122,7 @@ async def test_a_neighbour_joined_by_two_edges_takes_one_place(
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
 async def test_hops_bounds_the_walk(graph: PGliteEngine) -> None:
-    assert await _walk(graph, F, hops=1, limit=100) == [
-        (F, 0),
-        (C, 1),
-        (B, 1),
-        (A, 1),
-    ]
+    assert await _walk(graph, F, hops=1, limit=100) == [(F, 0), (C, 1), (B, 1), (A, 1)]
     assert await _walk(graph, F, hops=2, limit=100) == [
         (F, 0),
         (C, 1),
@@ -187,12 +182,7 @@ async def test_a_focus_with_newer_neighbours_leaves_room_for_the_others(
 ) -> None:
     # One newest-first cut over A's and E's neighbours would keep D(9) and F(5),
     # leaving E alone; each focus takes its share, so E keeps B(3).
-    assert await _walk(graph, A, E, hops=1, limit=4) == [
-        (A, 0),
-        (E, 0),
-        (D, 1),
-        (B, 1),
-    ]
+    assert await _walk(graph, A, E, hops=1, limit=4) == [(A, 0), (E, 0), (D, 1), (B, 1)]
 
 
 @pytest.mark.db_pglite
@@ -201,12 +191,7 @@ async def test_room_a_focus_leaves_unused_passes_to_the_ones_after_it(
     graph: PGliteEngine,
 ) -> None:
     # U has no neighbours, so A takes all three places left, not its half.
-    assert await _walk(graph, U, A, hops=1, limit=5) == [
-        (U, 0),
-        (A, 0),
-        (D, 1),
-        (F, 1),
-    ]
+    assert await _walk(graph, U, A, hops=1, limit=5) == [(U, 0), (A, 0), (D, 1), (F, 1)]
 
 
 @pytest.mark.db_pglite

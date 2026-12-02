@@ -60,11 +60,7 @@ from trackinizer.wire.posix_regex import posix_pattern
 from trackinizer.wire.routes import MAX_LIST_LIMIT
 
 
-__all__ = [
-    "RowFilter",
-    "match_filter",
-    "reject_inadmissible",
-]
+__all__ = ["RowFilter", "match_filter", "reject_inadmissible"]
 
 
 class RowFilter(Protocol):
@@ -107,10 +103,7 @@ class _Row(Protocol):
 # Each negated op is exactly its affirmative twin's complement, so the
 # affirmative predicate carries the semantics and the NULL handling while the
 # negation is a mechanical ``not``.
-_NEGATED_OPS: Final[dict[FilterOp, FilterOp]] = {
-    "ne": "is",
-    "nre": "re",
-}
+_NEGATED_OPS: Final[dict[FilterOp, FilterOp]] = {"ne": "is", "nre": "re"}
 
 
 def reject_inadmissible(filt: RowFilter) -> None:

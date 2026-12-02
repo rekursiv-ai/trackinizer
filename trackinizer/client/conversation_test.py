@@ -84,11 +84,7 @@ def _four_parts() -> list[Segment]:
             0,
             "assistant",
             [
-                AgentMessage(
-                    timestamp=_at(1),
-                    sender="ada@example.com",
-                    content="q1",
-                ),
+                AgentMessage(timestamp=_at(1), sender="ada@example.com", content="q1"),
                 AssistantMessage(timestamp=_at(2), content="a1"),
             ],
         ),
@@ -121,11 +117,7 @@ def _four_parts() -> list[Segment]:
                     sender="carol@example.com",
                     content="q4",
                 ),
-                AgentMessage(
-                    timestamp=_at(8),
-                    sender="dave@example.com",
-                    content="q5",
-                ),
+                AgentMessage(timestamp=_at(8), sender="dave@example.com", content="q5"),
                 AssistantMessage(timestamp=_at(9), content="a3"),
             ],
         ),
@@ -562,10 +554,7 @@ def test_a_record_with_no_stamp_keeps_its_place_in_its_part() -> None:
     claude_part = _segment(
         1,
         "claude",
-        [
-            _delivered("cl1", "bob", at=_at(3)),
-            no_offset,
-        ],
+        [_delivered("cl1", "bob", at=_at(3)), no_offset],
     )
 
     texts = [
@@ -757,10 +746,7 @@ def test_consecutive_turns_of_one_role_are_one_turn_with_the_first_stamp() -> No
         (record.content, record.timestamp)
         for record in written
         if isinstance(record, UserMessage | AssistantMessage)
-    ] == [
-        ("ada: q1\nbob: q2", _at(1)),
-        ("x\ny", _at(3)),
-    ]
+    ] == [("ada: q1\nbob: q2", _at(1)), ("x\ny", _at(3))]
 
 
 def test_every_projected_record_is_timestamped_and_the_switch_is_noted() -> None:
@@ -1020,10 +1006,7 @@ def test_read_part_aligns_each_record_with_its_ciphertext() -> None:
 
     records, ciphertexts = read_part(server, _SESSION, 0, plaintext_only=False)
 
-    assert [type(record).__name__ for record in records] == [
-        "Thinking",
-        "UserMessage",
-    ]
+    assert [type(record).__name__ for record in records] == ["Thinking", "UserMessage"]
     assert ciphertexts == ["gAAAA-sealed", None]
     assert server.reads == [(0, False)]
 

@@ -42,18 +42,10 @@ def _caller(
 class TestServiceTokenPin:
     def test_a_token_cannot_pin_an_audience_its_account_does_not_hold(self) -> None:
         with pytest.raises(AudienceCeilingError, match="account"):
-            _ = service_token_pin(
-                _OPEN,
-                minter=_caller(reads=_BOTH),
-                open_into="staff",
-            )
+            _ = service_token_pin(_OPEN, minter=_caller(reads=_BOTH), open_into="staff")
 
     def test_a_staff_account_holds_a_token_pinned_to_staff(self) -> None:
-        pin = service_token_pin(
-            _BOTH,
-            minter=_caller(reads=_BOTH),
-            open_into="staff",
-        )
+        pin = service_token_pin(_BOTH, minter=_caller(reads=_BOTH), open_into="staff")
         assert pin == "staff"
 
     def test_a_token_named_no_pin_stays_unpinned_for_a_caller_holding_all(self) -> None:
@@ -76,19 +68,11 @@ class TestServiceTokenPin:
         assert service_token_pin(_BOTH, minter=reads_both, open_into="open") == "open"
         # A pin does not narrow what a key reads, so a caller reading less is refused.
         with pytest.raises(AudienceCeilingError, match="reads"):
-            _ = service_token_pin(
-                _BOTH,
-                minter=_caller(reads=_OPEN),
-                open_into="open",
-            )
+            _ = service_token_pin(_BOTH, minter=_caller(reads=_OPEN), open_into="open")
 
     def test_a_caller_naming_staff_beyond_its_audiences_is_refused(self) -> None:
         with pytest.raises(AudienceCeilingError):
-            _ = service_token_pin(
-                _BOTH,
-                minter=_caller(reads=_OPEN),
-                open_into="staff",
-            )
+            _ = service_token_pin(_BOTH, minter=_caller(reads=_OPEN), open_into="staff")
 
     def test_a_pinned_key_hands_its_pin_on(self) -> None:
         pinned = _caller(reads=_BOTH, opens=_OPEN, pin="open")
@@ -161,11 +145,7 @@ def test_assistant_grant_requires_every_read_and_open_audience() -> None:
         email="other@service.invalid",
         assistant=assistant,
     )
-    require_assistant_grant(
-        _caller(reads=_OPEN),
-        email=assistant.email,
-        assistant=None,
-    )
+    require_assistant_grant(_caller(reads=_OPEN), email=assistant.email, assistant=None)
 
 
 if __name__ == "__main__":

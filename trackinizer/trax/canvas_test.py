@@ -158,12 +158,7 @@ class _CanvasClient:
             ],
         }
 
-    def navigate(
-        self,
-        canvas_id: uuid.UUID,
-        *,
-        route: str,
-    ) -> dict[str, object]:
+    def navigate(self, canvas_id: uuid.UUID, *, route: str) -> dict[str, object]:
         self._at(canvas_id)
         self.navigations.append(route)
         return self._state(8, visuals=[])
@@ -178,12 +173,7 @@ class _CanvasClient:
         self.highlights.append(list(ids))
         return self._state(8, visuals=[])
 
-    def chat_window(
-        self,
-        canvas_id: uuid.UUID,
-        *,
-        hidden: bool,
-    ) -> dict[str, object]:
+    def chat_window(self, canvas_id: uuid.UUID, *, hidden: bool) -> dict[str, object]:
         self._at(canvas_id)
         self.chat_windows.append(hidden)
         return self._state(8, visuals=[])
@@ -386,11 +376,7 @@ def test_canvas_show_reads_each_param_as_the_type_the_catalog_gives_it() -> None
             "params": {"label": "123", "count": -5, "flag": True},
         },
         {"kind": "show", "visual_type": "x.demo", "params": {"flag": False}},
-        {
-            "kind": "show",
-            "visual_type": "x.demo",
-            "params": {"label": "left=right"},
-        },
+        {"kind": "show", "visual_type": "x.demo", "params": {"label": "left=right"}},
     ]
     assert client.reads == ["/api/visuals"] * 3
 
@@ -550,9 +536,7 @@ def test_canvas_key_to_value_sets_the_owners_preference_as_json_or_text(
         ["theme", "to", "light", "--param", "a=b"],
     ],
 )
-def test_canvas_key_to_takes_one_value_and_nothing_else(
-    arguments: list[str],
-) -> None:
+def test_canvas_key_to_takes_one_value_and_nothing_else(arguments: list[str]) -> None:
     client = _CanvasClient()
 
     with pytest.raises(
@@ -622,14 +606,7 @@ def test_canvas_param_is_refused_off_show() -> None:
     client = _RecordingCanvas(canvas_id)
     with pytest.raises(ClientError, match="only with show"):
         cli.parse_and_run(
-            [
-                "canvas",
-                str(canvas_id),
-                "hide",
-                str(uuid.uuid4()),
-                "--param",
-                "hops=3",
-            ],
+            ["canvas", str(canvas_id), "hide", str(uuid.uuid4()), "--param", "hops=3"],
             client_factory=lambda: cast(Client, client),
         )
     assert client.operations == []

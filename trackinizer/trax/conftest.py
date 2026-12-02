@@ -15,20 +15,11 @@ from trackinizer.client.client import ArtifactRevision, Client, EdgeWrite
 from trackinizer.lib.userdirs import config_dir
 from trackinizer.trax import cli
 from trackinizer.types.inquiries import Inquiry
-from trackinizer.wire.filters import (
-    FILTER_FIELD_ALIASES,
-    Filter,
-)
+from trackinizer.wire.filters import FILTER_FIELD_ALIASES, Filter
 from trackinizer.wire.refs import Ref, SeqRef, UuidRef
-from trackinizer.wire.routes import (
-    DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
-)
+from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from trackinizer.wire.row_filter import match_filter
-from trackinizer.wire.wire_metrics import (
-    LogMetricsResponse,
-    MetricPoint,
-)
+from trackinizer.wire.wire_metrics import LogMetricsResponse, MetricPoint
 from trackinizer.wire.wire_session_ir import (
     AppendRecordsResponse,
     ManifestBody,
@@ -50,10 +41,7 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from trackinizer.wire.seq_ranges import SeqRange
-    from trackinizer.wire.wire_metrics_query import (
-        MetricMaskClause,
-        MetricRankRow,
-    )
+    from trackinizer.wire.wire_metrics_query import MetricMaskClause, MetricRankRow
     from trackinizer.wire.wire_sessions import MessageKind, SessionAgent
     from trackinizer.wire.wire_terminals import OpenTerminal
 
@@ -414,11 +402,7 @@ class FakeClient:
     ) -> list[uuid.UUID]:
         """Submit batch."""
         self.calls.append(
-            (
-                "submit_batch",
-                (tuple(items),),
-                {"edges": tuple(edges), "actor": actor},
-            ),
+            ("submit_batch", (tuple(items),), {"edges": tuple(edges), "actor": actor}),
         )
         # One distinct id per item so callers can map inline targets back.
         return [self.target_id if i == 0 else uuid.uuid4() for i in range(len(items))]
@@ -474,10 +458,7 @@ class FakeClient:
         # historically depended on insertion order).
         rows = sorted(
             rows,
-            key=lambda r: (
-                str(r.get("created") or ""),
-                str(r.get("id") or ""),
-            ),
+            key=lambda r: (str(r.get("created") or ""), str(r.get("id") or "")),
             reverse=True,
         )
         # Server-side filter evaluation, mirroring the real ``/api/list``
@@ -576,11 +557,7 @@ class FakeClient:
             tuple[Inquiry.InquiryKind, uuid.UUID, dict[str, PlainTree]],
             cast(
                 object,
-                (
-                    row.get("kind", "Issue"),
-                    target_id,
-                    detail,
-                ),
+                (row.get("kind", "Issue"), target_id, detail),
             ),  # -- fake detail payload is JSON-shaped.
         )
 
@@ -898,19 +875,11 @@ class FakeClient:
             (
                 "append_records",
                 (session_id,),
-                {
-                    "name": name,
-                    "manifest": manifest,
-                    "records": records,
-                },
+                {"name": name, "manifest": manifest, "records": records},
             ),
         )
         part = self._parts.setdefault(name, len(self._parts)) if name else None
-        return AppendRecordsResponse(
-            part=part,
-            written=len(list(records)),
-            skipped=0,
-        )
+        return AppendRecordsResponse(part=part, written=len(list(records)), skipped=0)
 
     def read_session_parts(self, session_id: uuid.UUID) -> list[PartBody]:
         """Read session parts."""
@@ -1104,20 +1073,11 @@ class FakeClient:
     ) -> dict[str, PlainTree]:
         """Apply canvas operation."""
         self.calls.append(
-            (
-                "apply_canvas_operation",
-                (canvas_id,),
-                {"operation": dict(operation)},
-            ),
+            ("apply_canvas_operation", (canvas_id,), {"operation": dict(operation)}),
         )
         return {"id": str(canvas_id), "revision": 1, "visuals": []}
 
-    def navigate(
-        self,
-        canvas_id: uuid.UUID,
-        *,
-        route: str,
-    ) -> dict[str, PlainTree]:
+    def navigate(self, canvas_id: uuid.UUID, *, route: str) -> dict[str, PlainTree]:
         """Navigate."""
         self.calls.append(("navigate", (canvas_id,), {"route": route}))
         return {"id": str(canvas_id), "revision": 0, "visuals": []}
@@ -1149,9 +1109,7 @@ class FakeClient:
         change: Mapping[str, object],
     ) -> dict[str, PlainTree]:
         """Change the canvas owner's preferences."""
-        self.calls.append(
-            ("set_preferences", (canvas_id,), {"change": dict(change)}),
-        )
+        self.calls.append(("set_preferences", (canvas_id,), {"change": dict(change)}))
         return {"id": str(canvas_id), "revision": 0, "visuals": []}
 
     def list_canvases(self) -> list[dict[str, PlainTree]]:
@@ -1272,7 +1230,4 @@ def client() -> FakeClient:
 
 def run(argv: list[str], client: FakeClient) -> None:
     """Run."""
-    cli.parse_and_run(
-        argv,
-        client_factory=lambda: cast(Client, client),
-    )
+    cli.parse_and_run(argv, client_factory=lambda: cast(Client, client))

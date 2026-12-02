@@ -21,13 +21,7 @@ from typing import Final, TypeGuard, cast
 
 import math
 
-from treekle import (
-    Invalid,
-    PlainTree,
-    ReadError,
-    from_plain,
-    immutable,
-)
+from treekle import Invalid, PlainTree, ReadError, from_plain, immutable
 from treekle.absent import ABSENT, Absent
 
 

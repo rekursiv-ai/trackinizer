@@ -735,11 +735,9 @@ class SessionEnd(BaseModel):
 
     actor: str | None = None
 
-    _reject_blank_scalars = field_validator(
-        "cli_session_id",
-        "actor",
-        mode="after",
-    )(staticmethod(_reject_blank))
+    _reject_blank_scalars = field_validator("cli_session_id", "actor", mode="after")(
+        staticmethod(_reject_blank),
+    )
 
 
 class SessionEndResponse(BaseModel):
