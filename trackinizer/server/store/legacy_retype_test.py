@@ -98,7 +98,8 @@ class TestSystemMessage:
     def test_maps_text_and_preserves_role(self) -> None:
         out = retype(
             _legacy(
-                "legacy/SystemMessage", {"text": "sandbox on", "role": "developer"}
+                "legacy/SystemMessage",
+                {"text": "sandbox on", "role": "developer"},
             ),
         )
         record = out.records[0]

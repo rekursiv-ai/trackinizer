@@ -132,7 +132,8 @@ class _FeedStore:
     )
     read_feed_facets: AsyncMockProtocol[FeedFacetsResponse] = field(
         default_factory=lambda: cast(
-            AsyncMockProtocol[FeedFacetsResponse], AsyncMock()
+            AsyncMockProtocol[FeedFacetsResponse],
+            AsyncMock(),
         ),
     )
     read_feed_histogram: AsyncMockProtocol[FeedHistogramResponse] = field(

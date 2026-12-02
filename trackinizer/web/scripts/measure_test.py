@@ -163,7 +163,7 @@ def test_stream_stops_at_the_window_and_counts_only_data_frames(
             200,
             content=iter(
                 [
-                    b': keepalive\ndata: {"id":"a"}\ndata: {"id":"a"}\ndata: {"id":"b"}\n'
+                    b': keepalive\ndata: {"id":"a"}\ndata: {"id":"a"}\ndata: {"id":"b"}\n',
                 ],
             ),
         )
@@ -390,7 +390,10 @@ def test_a_baseline_row_with_no_successful_answer_is_not_compared() -> None:
     baseline = json_loads(
         json.dumps(
             report(
-                [Row(name="r", samples=(refused,))], stream=stream, url="u", sha="s"
+                [Row(name="r", samples=(refused,))],
+                stream=stream,
+                url="u",
+                sha="s",
             ),
         ),
         dict[str, object],

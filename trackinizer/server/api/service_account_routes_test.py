@@ -187,7 +187,8 @@ class TestRefusedBelowAdmin:
         client, _store, engine = route_client
         install_identity(
             replace(
-                make_test_identity(role="writer"), email="campaign@service.invalid"
+                make_test_identity(role="writer"),
+                email="campaign@service.invalid",
             ),
         )
         response = client.request(method, path, json=body)

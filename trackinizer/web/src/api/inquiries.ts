@@ -1,4 +1,5 @@
 import { type CallOptions, client, send, TIMEOUT_MS } from "./client";
+import { PAGE_ACCOUNT_HEADER } from "./signedIn";
 import type { DetailRow } from "./detail";
 import type { components, paths } from "./generated/schema";
 import { type Keyed, keyed } from "./idempotency";
@@ -176,7 +177,7 @@ export type ListPage<Field extends keyof InquiryRow = keyof InquiryRow> = {
  */
 export async function listInquiries<Field extends keyof InquiryRow = keyof InquiryRow>(
   { kinds, filters, limit, offset, fields, ancestors }: ListPage<Field>,
-  { signal }: CallOptions = {},
+  { signal, account }: CallOptions = {},
 ): Promise<ListedRow<Field>[]> {
   const rows = await send(TIMEOUT_MS.read, signal, (signal) =>
     client.GET("/api/inquiries", {
@@ -190,6 +191,7 @@ export async function listInquiries<Field extends keyof InquiryRow = keyof Inqui
           ...(ancestors && { ancestors }),
         },
       },
+      headers: { [PAGE_ACCOUNT_HEADER]: account },
       signal,
     }),
   );

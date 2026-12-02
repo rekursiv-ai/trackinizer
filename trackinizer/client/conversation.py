@@ -259,7 +259,10 @@ def read_segments(client: PartReader, session_id: UUID) -> list[Segment]:
         records, _ = read_part(client, session_id, part.part, plaintext_only=True)
         segments.append(
             Segment(
-                part=part.part, name=part.name, format=part.format, records=records
+                part=part.part,
+                name=part.name,
+                format=part.format,
+                records=records,
             ),
         )
     return segments
@@ -651,7 +654,8 @@ def _projected(
         if record.call_id in typed_calls or (own and record.call_id in names):
             return [
                 replace(
-                    record, extra=immutable({"is_error": failed} if failed else {})
+                    record,
+                    extra=immutable({"is_error": failed} if failed else {}),
                 ),
             ]
         name = names.get(record.call_id, "a tool")

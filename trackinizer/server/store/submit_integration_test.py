@@ -388,7 +388,9 @@ class TestAgainstPostgres:
                     # Declared as Paper but actually an Experiment.
                     proved_by=[
                         Citation(
-                            artifact_id=exp_id, artifact_kind="Paper", valence=1.0
+                            artifact_id=exp_id,
+                            artifact_kind="Paper",
+                            valence=1.0,
                         ),
                     ],
                 ),

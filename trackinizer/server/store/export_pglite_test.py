@@ -274,7 +274,9 @@ async def _seed_partitioned(store: Store) -> dict[str, UUID]:
     """Two orgs plus a device-scoped row, the partition the request describes."""
     ours = await store.submit_issue(
         SubmitIssue(
-            account="tester@example.com", title="Ours", labels=["org:rekursiv"]
+            account="tester@example.com",
+            title="Ours",
+            labels=["org:rekursiv"],
         ),
     )
     ours_child = await store.submit_issue(

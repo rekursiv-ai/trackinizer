@@ -123,7 +123,8 @@ def test_a_converted_legacy_row_crosses_the_wire_under_its_stored_kind() -> None
 
     body = RecordBody.of(
         replace(
-            legacy_row, payload=served_payload(legacy_row.kind, legacy_row.payload)
+            legacy_row,
+            payload=served_payload(legacy_row.kind, legacy_row.payload),
         ),
     )
 
