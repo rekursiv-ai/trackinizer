@@ -678,6 +678,13 @@ class Preferences(_Strict):
             "unread, by canvas id: each shows a dot until you open it."
         ),
     )
+    viewed_tabs: Annotated[list[_Id], Field(max_length=500)] = Field(
+        default=list[_Id](),
+        description=(
+            "Other people's canvases you opened, by canvas id: each keeps a tab in "
+            "your bar, on every device, until you close it."
+        ),
+    )
     lens: _Id | None = Field(
         default=None,
         description="The detail lens you used last; none until you pick one.",

@@ -115,6 +115,7 @@ _DEFAULTS: dict[str, object] = {
     "collapsed": [],
     "dismissed": [],
     "unread_tabs": [],
+    "viewed_tabs": [],
     "lens": None,
     "drafts": {},
     "create_draft": None,
