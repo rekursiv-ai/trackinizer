@@ -160,6 +160,14 @@
       "title": "Line",
       "type": "string"
      },
+     "lost": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Lost",
+      "type": "array"
+     },
      "pending": {
       "default": [],
       "items": {

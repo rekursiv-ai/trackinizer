@@ -290,6 +290,11 @@ class AgentState(BaseModel):
     not ended: it ends once the turn the job's result starts does. A job that runs
     until it is stopped, as a watch for news does, holds no turn open."""
 
+    lost: tuple[str, ...] = ()
+    """The label of each agent that ran in the session and that the process restoring
+    it could not bring back: its records read, but it takes no message. Empty from a
+    process too old to say."""
+
     @computed_field
     @property
     def working(self) -> bool:
