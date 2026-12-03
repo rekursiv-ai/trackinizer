@@ -2092,7 +2092,8 @@ The key is absent, not empty, when nothing was selected, so a whole-graph
 export is byte-identical to one written before selectors existed.
 
 The first line is the header: `migrations` names the applied schema files,
-so a reader knows which columns the rows carry, and `audiences` names, sorted,
+so a reader knows which columns the rows carry, less the two columns no export
+carries (below), and `audiences` names, sorted,
 the audiences the caller reads. A session outside them has no row in
 `session_manifests`, `session_records` or `session_slash_commands`, though its
 `inquiries` row is there, so a file whose `audiences` lacks one the deployment
@@ -2109,7 +2110,11 @@ decoded value.
 
 Not exported: the embedding add-on's `embedding.vectors` (derived), `session_ciphertext`
 (encrypted, retention-managed), and `users` / `api_keys` / `allowlist`
-(credentials and access control).
+(credentials and access control). Nor two columns of exported tables:
+`inquiries.last_turn_at`, when a session last took a turn, since a session's
+row reaches readers its transcript is withheld from and the time would tell
+them when it was last spoken in; and `session_records.search`, a `tsvector`
+the database derives from `text`, which is exported.
 
 ### 3.25 Variables
 

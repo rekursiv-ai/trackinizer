@@ -114,7 +114,7 @@ async def test_store_preserves_selected_rows_external_references() -> None:
 
 @pytest.mark.asyncio
 async def test_the_catalog_drops_derived_columns_and_decodes_json_ones() -> None:
-    """Derived columns are neither read nor exported; a ``json`` column arrives decoded."""
+    """Skipped columns are neither read nor exported; ``json`` ones arrive decoded."""
     store, engine = make_store()
     catalog = [
         {"table_name": "inquiries", "column_name": "id", "data_type": "uuid"},

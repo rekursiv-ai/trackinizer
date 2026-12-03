@@ -11,7 +11,11 @@ Line 1 is the header::
      "audiences": [...], "withheld_sessions": 0}
 
 ``migrations`` names the applied schema files, oldest first, so a reader knows
-which column set the rows were written under. ``audiences`` names, sorted, the
+which column set the rows were written under, less two columns no export carries:
+``inquiries.last_turn_at``, when a session last took a turn, since a session's row
+reaches readers its transcript is withheld from and the time would tell them when
+it was last spoken in; and ``session_records.search``, a ``tsvector`` the database
+derives from ``text``, which is exported. ``audiences`` names, sorted, the
 audiences the caller reads: the session tables hold no row of a session outside
 them, so a file that names fewer than the deployment has is a partial backup.
 ``withheld_sessions`` counts the sessions whose transcripts the file leaves out,
@@ -91,7 +95,8 @@ EXPORT_FORMAT: Final = "trackinizer-export"
 
 EXPORT_VERSION: Final = 1
 """Bumped when the line shape changes, not when a column is added: a new
-column is visible in ``migrations`` and in the rows themselves."""
+column is visible in ``migrations`` and in the rows themselves, unless it is one
+the export skips (the module docstring names them)."""
 
 EXPORT_TABLES: Final = (
     "inquiries",
@@ -118,8 +123,8 @@ Left out on purpose, and why:
   a value that lives outside the database, so a restored export could not
   carry it.
 * ``visual_canvases``, ``visual_canvas_operations`` -- per-user canvases
-  (named canvases) and operation receipts, not account-agnostic graph records. A Chat conversation is an
-  AgentSession, so its lines export with the sessions.
+  (named canvases) and operation receipts, not account-agnostic graph records. A
+  Chat conversation is an AgentSession, so its lines export with the sessions.
 * ``science_chat_shares``, ``science_chat_tombstones`` -- who may post into which
   science chat, and which chats were deleted: access control, like ``allowlist``.
   A row's ``filed_from_chat`` is a column of ``inquiries`` and is exported, so a
