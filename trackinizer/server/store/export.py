@@ -43,7 +43,10 @@ Four choices worth knowing before changing this:
   dump does.
 
 Columns come from the catalog rather than a list kept here, so a column added
-by a migration is exported without touching this file. A new TABLE is a
+by a migration is exported without touching this file. Only
+:data:`_SKIPPED_COLUMNS` holds one back: ``inquiries.last_turn_at``, which would
+tell a reader its transcript is withheld from when a session was last spoken in,
+and ``session_records.search``, derived from the exported ``text``. A new TABLE is a
 decision, not a default: ``export_pglite_test`` fails until it is named in
 ``EXPORT_TABLES`` or in that test's list of deliberate omissions.
 """
