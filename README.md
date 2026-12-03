@@ -20,7 +20,7 @@ message to an agent in the console, answered live.
 uvx 'trackinizer[server]@latest'
 ```
 
-See [Install](#install) for additional details.
+See [Install](#install) or [Docker Compose](#docker-compose) for additional details.
 
 Centralized agent database for inquiries (Issues + Artifacts), work, and
 knowledge. Three core tables (`inquiries`, `edges`, `change_log`) backed
@@ -125,6 +125,61 @@ Optionally, for a real Postgres backend (default uses the pglite engine),
   PG_MAJOR="$(apt-cache depends postgresql | grep -m1 -oP 'postgresql-\K\d+')"
   sudo apt install -y postgresql "postgresql-$PG_MAJOR-pgvector"
   ```
+
+### Docker Compose
+
+From a checkout with Docker and the Compose plugin installed, run:
+
+```bash
+docker compose up --build --wait
+```
+
+Open http://127.0.0.1:8765/trax/ for the web app. The API is on the same
+port. Compose builds the app and starts PostgreSQL 18 with pgvector. The
+database stays on the Compose network. Compose publishes the app on localhost
+and runs it in single-user mode, where every request has admin access.
+
+Set `TRACKINIZER_PORT` in `.env` to use a different host port. You can also set
+`TRACKINIZER_DB_PASSWORD` before the first start. PostgreSQL uses that password
+when it initializes a new volume. To change it later, change the PostgreSQL
+role's password as well.
+
+`docker compose down` stops the stack and keeps its data. `docker compose down -v`
+deletes the database and app data volumes.
+
+To run the image against an existing PostgreSQL database, enable pgvector in
+that database and supply the DSN through `TRACKINIZER_DSN`. The image defaults
+to requiring authentication.
+
+```bash
+docker build -t trackinizer .
+# Export TRACKINIZER_DSN with the connection string first.
+docker run --rm -p 127.0.0.1:8765:8765 -e TRACKINIZER_DSN trackinizer
+```
+
+#### Hosting on Coolify
+
+**Enable authentication before adding a public domain.** Coolify's proxy
+reaches the container over Docker's network, so the localhost port binding
+doesn't restrict requests through the proxy. Remove `TRACKINIZER_NO_AUTH: "1"`
+from your deployment's Compose file for public hosting. Keep single-user mode
+behind private access because every visitor has admin permissions. With
+authentication enabled, `trax` and agents use bearer tokens, and browser
+sign-in requires a separate provider integration. See the [auth docs](trackinizer/docs/api.md#116-auth).
+
+- Deploy the repository as a Git-based Docker Compose application. Assign a
+  dedicated HTTPS hostname to `trackinizer` and set the internal port to `8765`.
+  In Coolify, `https://trackinizer.example.com:8765` routes visitors from
+  `https://trackinizer.example.com` to the container. Route the whole hostname
+  so `/trax/`, `/api/`, and `/auth/` all work. Remove the app's host port mapping
+  if Coolify handles all access, and keep the database service internal.
+  [Coolify Compose docs](https://coolify.io/docs/applications/builds/docker-compose)
+- Set a strong `TRACKINIZER_DB_PASSWORD` in Coolify before the first deploy.
+  If you rotate it after PostgreSQL initializes, change the database role's
+  password too.
+- Preserve the `postgres-data` and `app-data` volumes across redeploys and
+  back up PostgreSQL separately.
+  [Coolify persistent storage docs](https://coolify.io/docs/applications/configuration/persistent-storage)
 
 ## The model
 

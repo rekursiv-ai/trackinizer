@@ -26,10 +26,12 @@ const identity = TRACKINIZER;
 // The commit this app is built from. The bundle carries it for Copy details
 // (src/debug/details.ts) and dist/version.json for the deploy: read at run time,
 // version.json could already name a newer build than the one the tab loaded.
-const commit = execFileSync("git", ["rev-parse", "HEAD"], {
-  cwd: fileURLToPath(new URL(".", import.meta.url)),
-  encoding: "utf8",
-}).trim();
+const commit =
+  process.env.TRACKINIZER_BUILD_COMMIT ??
+  execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: fileURLToPath(new URL(".", import.meta.url)),
+    encoding: "utf8",
+  }).trim();
 
 export default defineConfig({
   base: APP_BASE,
