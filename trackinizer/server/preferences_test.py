@@ -101,6 +101,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "collapsed": [],
     "dismissed": [],
     "unread_tabs": [],
+    "viewed_tabs": [],
     "lens": None,
     "drafts": {},
     "create_draft": None,
@@ -677,6 +678,7 @@ def test_the_user_data_keys_round_trip_whole() -> None:
         "people": {"dan": {"name": "Dan", "type": "person"}},
         "read": {"boundary": "2026-10-01T00:00:00Z", "marks": ["c1"]},
         "collapsed": ["open"],
+        "viewed_tabs": ["c1"],
         "lens": "graph",
         "drafts": {"i1:description": {"text": "hi", "base": {"a": [1, None]}}},
         "create_draft": {
@@ -804,6 +806,7 @@ def _change_key(change: dict[str, JsonValue]) -> str:
         {"read": {"boundary": None, "marks": ["m"] * 5_001}},
         {"read": {"boundary": None}},
         {"collapsed": ["c"] * 501},
+        {"viewed_tabs": ["c"] * 501},
         {"drafts": {f"d{n}": {"text": "", "base": None} for n in range(201)}},
         {"drafts": {"d": {"text": "x" * 100_001, "base": None}}},
         {"drafts": {"d": {"text": "", "base": "x" * 100_001}}},

@@ -82,6 +82,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   collapsed: [],
   dismissed: [],
   unread_tabs: [],
+  viewed_tabs: [],
   lens: null,
   drafts: {},
   create_draft: null,

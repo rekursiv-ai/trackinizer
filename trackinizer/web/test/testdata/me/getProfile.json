@@ -88,6 +88,7 @@
         "terminal_tab_chords": false,
         "theme": "dark",
         "unread_tabs": [],
+        "viewed_tabs": [],
         "views": [],
         "watcher": true,
         "workspaces": {
