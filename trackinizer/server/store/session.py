@@ -170,7 +170,12 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
     the MRO; it is kept as documentation of the direct dependency.
     """
 
-    async def reserve_session_actor(self, requested: str) -> str:
+    async def reserve_session_actor(
+        self,
+        requested: str,
+        *,
+        conn: Conn | None = None,
+    ) -> str:
         """Return a routing name reserved for the session's lifetime, never reused.
 
         The routing handle is the session ``owner`` (an :class:`Inquiry.Actor`
@@ -190,20 +195,18 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
 
         Args:
           requested: Desired routing name (e.g., "claude", "gemini").
+          conn: The caller's connection, inside its transaction, so the names of the
+            sessions it inserted are taken too; ``None`` reads on one of its own.
 
         Returns:
           granted: Requested name or name#N if requested is taken.
 
         """
-        async with self.engine.acquire() as conn:
-            taken = {
-                row["owner"]
-                for row in await conn.fetch(
-                    "SELECT owner FROM inquiries WHERE kind = 'AgentSession' "
-                    "AND (owner = $1 OR starts_with(owner, $1 || '#'))",
-                    requested,
-                )
-            }
+        if conn is not None:
+            taken = await _owners_named(conn, requested)
+        else:
+            async with self.engine.acquire() as own_conn:
+                taken = await _owners_named(own_conn, requested)
         if requested not in taken:
             return requested
         suffix = 2
@@ -1387,3 +1390,15 @@ def _optional_str(value: object) -> str | None:
     if value is not None and not isinstance(value, str):
         raise ValueError("Expected value is None or isinstance(value, str).")
     return value
+
+
+async def _owners_named(conn: Conn, requested: str) -> set[str]:
+    """Return every session handle that is ``requested`` or it with a ``#N`` suffix."""
+    return {
+        from_plain(row["owner"], str)
+        for row in await conn.fetch(
+            "SELECT owner FROM inquiries WHERE kind = 'AgentSession' "
+            "AND (owner = $1 OR starts_with(owner, $1 || '#'))",
+            requested,
+        )
+    }
