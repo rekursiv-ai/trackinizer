@@ -1032,13 +1032,18 @@
       "type": "string"
      },
      "messages": {
-      "default": "open",
+      "default": "folded",
       "enum": [
        "open",
        "folded"
       ],
       "title": "Messages",
       "type": "string"
+     },
+     "nested": {
+      "default": false,
+      "title": "Nested",
+      "type": "boolean"
      },
      "output_lines": {
       "anyOf": [
@@ -1073,7 +1078,7 @@
       "type": "boolean"
      },
      "tool_groups": {
-      "default": "open",
+      "default": "folded",
       "enum": [
        "open",
        "folded"
@@ -5379,11 +5384,12 @@
       "$ref": "#/components/schemas/ChatView",
       "default": {
        "density": "auto",
-       "messages": "open",
+       "messages": "folded",
+       "nested": false,
        "output_lines": "tool",
        "thinking": false,
        "times": false,
-       "tool_groups": "open",
+       "tool_groups": "folded",
        "view": "chat"
       },
       "description": "How Chat draws a chat: its own lines or the terminal's rows (view), how much of the tool calls shows (density), whether reasoning shows (thinking), how much of a tool's output shows (output_lines), when each line was written (times), and whether each group of tool calls (tool_groups) and each message (messages) starts open or folded.",

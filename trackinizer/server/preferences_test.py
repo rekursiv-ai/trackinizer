@@ -85,8 +85,9 @@ _DEFAULTS: dict[str, JsonValue] = {
         "thinking": False,
         "output_lines": "tool",
         "times": False,
-        "tool_groups": "open",
-        "messages": "open",
+        "tool_groups": "folded",
+        "messages": "folded",
+        "nested": False,
     },
     "autofix": True,
     "automerge": False,
@@ -349,6 +350,7 @@ _TERMINAL: Final = {
     "times": True,
     "tool_groups": "folded",
     "messages": "folded",
+    "nested": False,
 }
 """A ``chat_view`` that sets every option away from its default."""
 
