@@ -304,7 +304,8 @@ def _request(argv: Sequence[str], source_version: str) -> Request:
 #
 # ``start_new_session`` detaches the daemon from the caller's process group so it
 # survives the shell that started it and does not hold the terminal open -- without it,
-# the invoking shell hangs on exit.
+# the invoking shell hangs on exit. A systemd scope of its own, where one can be had,
+# keeps it out of the terminal's scope, which closing the terminal stops whole.
 #
 # ``cwd`` is the root THIS module was imported from, because ``-m`` puts the working
 # directory first on ``sys.path``. Inherited from a caller inside another checkout, the
@@ -324,9 +325,13 @@ def _spawn(path: Path, *, source_version: str) -> bool:
     # invocation connects to a daemon that is already up.
     import subprocess  # noqa: PLC0415 -- The daemon dependency is imported only when the command starts.
 
+    from trackinizer.lib.posix.systemd import Scoping  # noqa: PLC0415 -- Likewise.
+
     try:
         subprocess.Popen(  # noqa: S603 -- fixed interpreter and module path.
-            [sys.executable, "-m", _CLI_MODULE, SERVE_FLAG, source_version],
+            Scoping().argv(
+                [sys.executable, "-m", _CLI_MODULE, SERVE_FLAG, source_version],
+            ),
             cwd=_CWD.parents[__name__.count(".") - 1],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
