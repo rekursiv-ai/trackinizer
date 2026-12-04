@@ -1018,7 +1018,7 @@
    },
    "ChatView": {
     "additionalProperties": false,
-    "description": "How Chat draws a chat: which view, and what each view shows of it.\n\nA write replaces the whole object, as it does any top-level key.",
+    "description": "How Chat draws a chat: which view, and what each view shows of it.\n\nA write replaces the whole object, as it does any top-level key, and keeps only\nthe options that differ from their defaults.",
     "properties": {
      "density": {
       "default": "auto",

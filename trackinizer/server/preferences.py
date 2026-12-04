@@ -327,7 +327,8 @@ _GREEN_ON_BLACK: Final = TerminalColors(
 class ChatView(_Strict):
     """How Chat draws a chat: which view, and what each view shows of it.
 
-    A write replaces the whole object, as it does any top-level key.
+    A write replaces the whole object, as it does any top-level key, and keeps only
+    the options that differ from their defaults.
     """
 
     view: Literal["chat", "terminal"] = "chat"
@@ -871,16 +872,24 @@ async def write_preferences(
     """
     chosen = {key: value for key, value in change.items() if value is not None}
     checked = checked_change(change)
+    # Every field dumps alike in either mode today; "json" keeps a later
+    # non-JSON type (a datetime, a set) storable as jsonb.
+    written = checked.model_dump(
+        mode="json",  # pragma: no mutate -- Fields are JSON-native.
+        include=set(chosen),
+    )
+    # Chat's view keeps only the options that differ from their defaults, so a
+    # default changed later reaches each user who never chose that option.
+    if "chat_view" in written:
+        written["chat_view"] = checked.chat_view.model_dump(
+            mode="json",  # pragma: no mutate -- Fields are JSON-native.
+            exclude_defaults=True,
+        )
     stored = await conn.fetchrow(
         "UPDATE users SET preferences = "
         "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
         "WHERE id = $3 RETURNING preferences",
-        # Every field dumps alike in either mode today; "json" keeps a later
-        # non-JSON type (a datetime, a set) storable as jsonb.
-        checked.model_dump(
-            mode="json",  # pragma: no mutate -- Fields are JSON-native.
-            include=set(chosen),
-        ),
+        written,
         # A retired key goes with the next write, so a stored value never lingers.
         [
             *sorted(key for key, value in change.items() if value is None),
