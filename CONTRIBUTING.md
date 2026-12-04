@@ -31,13 +31,25 @@ uv build
 
 ### Docker Compose smoke test
 
-Run this when changing the Docker build, Compose configuration, or CLI
-packaging. It checks the installed entry point without provider credentials.
+Run this when changing the Docker build, Compose configuration, or how the
+server and web app are packaged. See the [Docker Compose setup](README.md#docker-compose)
+for prerequisites. Use the `trackinizer-smoke` project so the test has its own
+containers and volumes.
 
 ```bash
-docker compose -p sagent-smoke build
-docker compose -p sagent-smoke run --rm -T --no-deps sagent --help
-docker compose -p sagent-smoke down --volumes
+TRACKINIZER_PORT=18765 docker compose -p trackinizer-smoke up --build --wait --wait-timeout 90
+for path in /openapi.json /trax/; do
+  curl --fail --silent --show-error --max-time 10 --output /dev/null \
+    --write-out "%{http_code} $path\n" "http://127.0.0.1:18765$path"
+done
+```
+
+Each URL should return HTTP 200. If the stack fails, check
+`docker compose -p trackinizer-smoke logs`. Remove the test stack and its
+volumes when finished.
+
+```bash
+docker compose -p trackinizer-smoke down --volumes
 ```
 
 ## Public contribution flow

@@ -1,0 +1,45 @@
+name: Compose smoke test
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: trackinizer-smoke
+      TRACKINIZER_PORT: "18765"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start the stack
+        run: docker compose up --build --wait --wait-timeout 90
+
+      - name: Check the API and packaged web app
+        run: |
+          for path in /openapi.json /trax/; do
+            status=$(curl --fail --silent --show-error --max-time 10 \
+              --output /dev/null --write-out '%{http_code}' \
+              "http://127.0.0.1:${TRACKINIZER_PORT}${path}")
+            if [ "$status" != 200 ]; then
+              echo "Expected HTTP 200 from $path, got $status" >&2
+              exit 1
+            fi
+          done
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Remove the smoke test stack and volumes
+        if: always()
+        run: docker compose down --volumes
