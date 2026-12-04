@@ -353,14 +353,20 @@ class ChatView(_Strict):
     times: bool = False
     """Whether each line shows when it was written."""
 
-    tool_groups: Literal["open", "folded"] = "open"
+    tool_groups: Literal["open", "folded"] = "folded"
     """Whether each run of tool calls Chat groups under one line starts open, its
-    calls listed under it, or folded to that line."""
+    calls listed under it, or folded to that line, as it does until the person
+    opens them."""
 
-    messages: Literal["open", "folded"] = "open"
-    """Whether each message between agents, or between an agent and the person,
-    starts open, its words shown, or folded to its one line. Another agent's, drawn
-    among a chat's own lines, starts folded either way."""
+    messages: Literal["open", "folded"] = "folded"
+    """Whether each message between agents, or from the person to agents, starts
+    open, its words shown, or folded to its one line, as it does until the person
+    opens them. Another agent's, drawn among a chat's own lines, starts folded
+    either way, and one to the person, an answer, open."""
+
+    nested: bool = False
+    """Whether every chat's tabs draw, among their lines, the work of the agents each
+    tab's agent spawned, dim and indented; hidden until the person shows them."""
 
 
 _CHAT_VIEW: Final = ChatView()
