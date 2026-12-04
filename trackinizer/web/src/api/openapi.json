@@ -11658,7 +11658,7 @@
   },
   "/api/artifacts/{artifact_id}/html": {
    "get": {
-    "description": "Serve one HTML Artifact revision as a page: the link an agent shares.\n\nv2 embeds this same URL in its Artifact frame. The ``sandbox`` directive\ngives the page an opaque origin even when opened directly, so its scripts\ncannot read Trackinizer cookies or storage, nor call the API.\n\nAn Artifact the caller may not read answers 404, as a missing one does.\n\nArgs:\n  artifact_id: Canonical Artifact identity for the revision.\n  request: Request carrying the graph Store.\n  identity: Authenticated teammate.\n\nReturns:\n  page: The stored HTML, with the script that answers the canvas's request for\n    a picture, under the sandbox Content Security Policy.",
+    "description": "Serve one HTML Artifact revision as a page: the link an agent shares.\n\nv2 embeds this same URL in its Artifact frame. The ``sandbox`` directive\ngives the page an opaque origin even when opened directly, so its scripts\ncannot read Trackinizer cookies or storage, nor call the API.\n\nAn Artifact the caller may not read answers 404, as a missing one does.\n\nArgs:\n  artifact_id: Canonical Artifact identity for the revision.\n  request: Request carrying the graph Store.\n  identity: Authenticated teammate.\n\nReturns:\n  page: The stored HTML, with the app's scrollbar and the script that answers\n    the canvas's request for a picture, under the sandbox Content Security\n    Policy.",
     "operationId": "read_artifact_html_route_api_artifacts__artifact_id__html_get",
     "parameters": [
      {
