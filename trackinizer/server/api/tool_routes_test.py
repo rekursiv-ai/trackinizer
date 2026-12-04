@@ -731,7 +731,21 @@ async def test_calls_from_a_rejected_frame_are_not_recorded(
     assert _logged(caplog, "tool call:") == []
 
 
-def _gated() -> tuple[Inbound, ToolRelay]:
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser", [True, False])
+async def test_media_requires_browser_authorization(browser: bool) -> None:
+    inbound, _ = _gated(browser=browser)
+    connection = _pipe()
+    _ = await inbound(connection, _HELLO)
+    media = _CALL_LINE.replace(b'"bash"', b'"Media"')
+
+    to_host, to_client = await inbound(connection, media)
+
+    assert to_host == (media if browser else b"")
+    assert bool(to_client) is not browser
+
+
+def _gated(*, browser: bool = False) -> tuple[Inbound, ToolRelay]:
     """Return the agent socket's check of a tool connection to gx10, and the relay it tells of calls."""
     relay = _relay()
     inbound = tool_routes._gated(
@@ -739,6 +753,7 @@ def _gated() -> tuple[Inbound, ToolRelay]:
         host="gx10",
         line_bytes=1 << 20,
         relay=relay,
+        browser=browser,
     )
     return inbound, relay
 

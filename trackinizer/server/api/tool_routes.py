@@ -39,7 +39,7 @@ from trackinizer.server.api.terminal_routes import StarletteSocket
 from trackinizer.server.api.tool_access import tool_access
 from trackinizer.server.host_auth import request_host
 from trackinizer.server.terminals import SocketClosedError
-from trackinizer.server.tool_lines import GatedCall, ToolLines, authorize
+from trackinizer.server.tool_lines import GatedCall, ToolLines, Verdict, authorize
 from trackinizer.server.tool_relay import (
     Inbound,
     ToolConnection,
@@ -146,6 +146,7 @@ async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
                 host=name,
                 line_bytes=get_tool_line_bytes(websocket),
                 relay=relay,
+                browser=api_key_id is None,
             ),
         )
     except ToolConnectionUnavailableError:
@@ -243,16 +244,32 @@ _REFUSED: Final[Mapping[Check, str]] = {
 }
 
 
+def _authorize(call: GatedCall, *, browser: bool) -> Verdict:
+    if call.tool == "Media" and not browser:
+        return Verdict(
+            outcome="deny",
+            reason="Media previews require a signed-in browser.",
+        )
+    return authorize(call)
+
+
 # Never a line's text: an argument may hold a secret, and a log is read more widely
 # than the session. A field the agent chose is quoted, so no line it sends can forge one.
 # A call let through runs on the host until its result or the agent's ack of it; a
 # denied one never reaches it.
-def _gated(*, asker: str, host: str, line_bytes: int, relay: ToolRelay) -> Inbound:
+def _gated(
+    *,
+    asker: str,
+    host: str,
+    line_bytes: int,
+    relay: ToolRelay,
+    browser: bool,
+) -> Inbound:
     """Return the check of one tool connection's agent socket: read, log each call, then let through."""
     lines = ToolLines(
         asker=asker,
         host=host,
-        authorize=authorize,
+        authorize=partial(_authorize, browser=browser),
         line_bytes=line_bytes,
     )
 
