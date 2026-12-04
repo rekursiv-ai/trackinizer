@@ -21,7 +21,9 @@ import time
 
 import pytest
 
+from trackinizer.lib.posix import systemd
 from trackinizer.lib.posix.sockets import socket_address
+from trackinizer.lib.posix.systemd import Scoping
 from trackinizer.trax.daemon import client
 from trackinizer.trax.daemon.client import (
     DaemonRequestLostError,
@@ -39,7 +41,7 @@ from trackinizer.trax.daemon.protocol import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
 
 
 class _Terminal(io.StringIO):
@@ -48,6 +50,17 @@ class _Terminal(io.StringIO):
     @override
     def isatty(self) -> bool:
         return True
+
+
+@pytest.fixture(autouse=True)
+def no_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer the spawn's scope probe here, not through the clock and sockets tests fake."""
+    monkeypatch.setattr(systemd, "Scoping", functools.partial(Scoping, run=_no_systemd))
+
+
+def _no_systemd(argv: Sequence[str]) -> tuple[int, str]:
+    del argv
+    return 127, ""
 
 
 @pytest.fixture(autouse=True)
@@ -657,16 +670,19 @@ class TestDelegate:
                 delegate(["issue"], socket_override=sock, source_version="v2") is None
             )
 
+    @pytest.mark.parametrize("scoped", [True, False], ids=["systemd", "no-systemd"])
     def test_spawns_the_daemon_with_the_callers_fingerprint(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
+        scoped: bool,
     ) -> None:
         """The daemon serves the fingerprint taken before it imported anything.
 
         Fingerprinting in the daemon, after it imported the CLI, would vouch
         for an edit that landed during those imports, and it would serve the
-        code from before the edit under a matching version.
+        code from before the edit under a matching version. Where systemd runs,
+        it gets a scope of its own: closing a terminal stops the terminal's.
         """
         spawned: list[dict[str, object]] = []
         monkeypatch.setattr(
@@ -675,9 +691,20 @@ class TestDelegate:
             functools.partial(_refuse_spawn, spawned),
         )
 
+        def systemd_run(argv: Sequence[str]) -> tuple[int, str]:
+            del argv
+            return (0 if scoped else 127), ""
+
+        monkeypatch.setattr(
+            systemd,
+            "Scoping",
+            functools.partial(Scoping, run=systemd_run),
+        )
+
         delegate(["issue"], socket_override=tmp_path / "s.sock", source_version="v1")
 
         assert spawned[0]["argv"] == [
+            *(["systemd-run", "--user", "--scope", "--quiet", "--"] if scoped else []),
             sys.executable,
             "-m",
             "trackinizer.trax",
@@ -803,7 +830,7 @@ class TestSpawnReadiness:
         connect.assert_called_with(str(path))
         assert connect.call_count == 2
         assert close.call_count == 2
-        pause.assert_called_once()
+        pause.assert_called_once_with(0.01)
 
     def test_stops_waiting_when_the_deadline_passes(
         self,
@@ -819,7 +846,8 @@ class TestSpawnReadiness:
         monkeypatch.setattr(
             time,
             "monotonic",
-            Mock(side_effect=[0.0, 0.0, client._SPAWN_TIMEOUT_SEC + 1.0]),
+            # The deadline itself is past it.
+            Mock(side_effect=[0.0, 0.0, client._SPAWN_TIMEOUT_SEC]),
         )
         monkeypatch.setattr(time, "sleep", Mock())
 
