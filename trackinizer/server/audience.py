@@ -33,8 +33,8 @@ hears of: those of the sessions it reads.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Final, cast
 from uuid import UUID
 
 import time
@@ -63,6 +63,7 @@ __all__ = [
     "hidden_exists_sql",
     "key_audiences",
     "may_hide",
+    "member_names",
     "person_audiences",
     "reads_session",
     "visible_sql",
@@ -368,6 +369,61 @@ async def reads_session(conn: Conn, *, reader: SessionReader, session_id: UUID) 
             *params,
         ),
     )
+
+
+async def member_names(
+    conn: Conn,
+    *,
+    session_id: UUID,
+    emails: Collection[str],
+    staff: Sequence[str],
+    orgs: ChatOrgs,
+    assistant: str,
+) -> dict[str, str]:
+    """Return the account name of each of ``emails`` who reads a session as a member.
+
+    A line's author is stamped by whoever writes the session, so naming any email a
+    stamp holds would tell that writer the name of every account. A person is named
+    only when the transcript test lets them read the session as its owner, one it is
+    shared with, or by the organisation mode; never by oversight, which reads every
+    session.
+
+    Args:
+      conn: A database connection.
+      session_id: The session whose lines name them.
+      emails: The emails its stamps hold, in any case.
+      staff: The configured staff patterns.
+      orgs: The server's organisation mode.
+      assistant: The configured assistant's email; empty when none.
+
+    Returns:
+      names: Each active account's name, by its lowercase email.
+
+    """
+    rows = await conn.fetch(
+        "SELECT lower(email) AS email, name, hosted_domain FROM users "
+        "WHERE lower(email) = ANY($1::text[]) AND status = 'active'",
+        sorted({email.lower() for email in emails}),
+    )
+    names: dict[str, str] = {}
+    for row in rows:
+        email = cast(str, row["email"])
+        hosted_domain = cast(str | None, row["hosted_domain"])
+        member = caller_reader(
+            email,
+            audiences=person_audiences(email, hosted_domain=hosted_domain, staff=staff),
+            admin=False,
+            orgs=orgs,
+            assistant=assistant,
+            hosted_domain=hosted_domain,
+        )
+        if await reads_session(
+            conn,
+            reader=replace(member, oversight=False),
+            session_id=session_id,
+        ):
+            names[email] = cast(str, row["name"])
+    return names
 
 
 def may_hide(caller: str, *, owners: Collection[str], audience: str | None) -> bool:

@@ -23,15 +23,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, NotRequired, TypedDict
 from uuid import UUID
 
 import json
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from treekle import from_plain, immutable
+from treekle import ReadError, from_plain, immutable
 
-from trackinizer.server.api._deps import get_session_relay, get_store
+from trackinizer.server.api._deps import (
+    get_assistant,
+    get_chat_orgs,
+    get_session_relay,
+    get_staff,
+    get_store,
+)
 from trackinizer.server.api._routes_shared import refusal
 from trackinizer.server.api.agent_policy_gate import after_stored
 from trackinizer.server.api.session_access import (
@@ -40,6 +46,7 @@ from trackinizer.server.api.session_access import (
     resolve_asker,
 )
 from trackinizer.server.api.session_identity import require_session
+from trackinizer.server.audience import member_names
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.session_reaper import revive_if_reaped
 from trackinizer.server.store.session_ir import PartFile, StalePartError
@@ -61,7 +68,9 @@ from trackinizer.wire.wire_session_relay import STALE_PART
 
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
+
+    from treekle import PlainTree
 
     from trackinizer.types.session_records import SessionRecordRow
 
@@ -140,7 +149,11 @@ async def append_session_records_route(
         relay.publish_records(
             session_id,
             part=appended.part,
-            records=[_served(row) for row in stored if row.idx in shown],
+            records=await _served_records(
+                request,
+                session_id=session_id,
+                rows=[row for row in stored if row.idx in shown],
+            ),
         )
     # After the store commits, so the policy is shown only records that are kept.
     if appended.part is not None:
@@ -324,7 +337,10 @@ async def read_session_records_route(
         limit=limit,
         plaintext_only=plaintext_only,
     )
-    return ReadRecordsResponse(part=part, records=[_served(row) for row in rows])
+    return ReadRecordsResponse(
+        part=part,
+        records=await _served_records(request, session_id=session_id, rows=rows),
+    )
 
 
 @router.get("/api/sessions/{session_id}/download")
@@ -388,10 +404,14 @@ async def download_session_route(
                 json.dumps(
                     {
                         "part": manifest.part,
-                        **_served(row).model_dump(mode="json", exclude={"ciphertext"}),
+                        **record.model_dump(mode="json", exclude={"ciphertext"}),
                     },
                 )
-                for row in page
+                for record in await _served_records(
+                    request,
+                    session_id=session_id,
+                    rows=page,
+                )
             )
             if len(page) < MAX_LIST_LIMIT:
                 break
@@ -453,6 +473,78 @@ async def read_recent_session_turns_route(
             for turn in turns
         ],
     )
+
+
+# One lookup for the page: of the people the rows' stamps name, those who read the
+# session (:func:`~trackinizer.server.audience.member_names`).
+async def _served_records(
+    request: Request,
+    *,
+    session_id: UUID,
+    rows: Sequence[SessionRecordRow],
+) -> list[RecordBody]:
+    """Return ``rows`` as a client reads them, each naming whose line it is."""
+    stamped = [_senders(row.payload) for row in rows]
+    asked = {email for senders in stamped for email in senders}
+    names: dict[str, str] = {}
+    if asked:
+        assistant = get_assistant(request)
+        async with get_store(request).engine.acquire() as conn:
+            names = await member_names(
+                conn,
+                session_id=session_id,
+                emails=asked,
+                staff=get_staff(request),
+                orgs=get_chat_orgs(request),
+                assistant="" if assistant is None else assistant.email,
+            )
+    return [
+        _served(row).model_copy(
+            update={
+                "names": {
+                    email: names[email.lower()]
+                    for email in senders
+                    if email.lower() in names
+                },
+            },
+        )
+        for row, senders in zip(rows, stamped, strict=True)
+    ]
+
+
+# The stamps Chat reads a person's line by (``chat/kinds.ts``): its author, a runner's
+# delivery, a refused line's and a command's sender, and an old chat's ``sender``. A
+# client writes them, so one that does not read as a string names no one rather than
+# failing the whole page.
+def _senders(payload: Mapping[str, PlainTree]) -> set[str]:
+    """Return what a record's stamps name as whose line it is."""
+    try:
+        sender = from_plain(payload.get("sender", ""), str)
+        extra = from_plain(payload.get("extra", {}), _Extra)
+    except ReadError:
+        return set()
+    stamps = (
+        extra.get("$inbound") or _Stamp(),
+        extra.get("$delivery") or _Stamp(),
+        extra.get("$command") or _Stamp(),
+    )
+    found = {sender, extra.get("author"), *(stamp.get("source") for stamp in stamps)}
+    return {each for each in found if each is not None} - {""}
+
+
+class _Stamp(TypedDict):
+    source: NotRequired[str | None]
+
+
+_Extra = TypedDict(
+    "_Extra",
+    {
+        "author": NotRequired[str | None],
+        "$inbound": NotRequired[_Stamp | None],
+        "$delivery": NotRequired[_Stamp | None],
+        "$command": NotRequired[_Stamp | None],
+    },
+)
 
 
 # A legacy tool-call row holds a retired record class's payload, and clients read

@@ -94,6 +94,13 @@ class RecordBody(BaseModel):
     every session's ciphertext without rewriting a single record.
     """
 
+    names: dict[str, str] = Field(default_factory=dict)
+    """The account name of each person the record's stamps name as whose line it is,
+    by the email as stamped; only those who read the session themselves.
+
+    Served, never stored: a read fills it, and an append's is ignored.
+    """
+
     @classmethod
     def of(cls, row: SessionRecordRow) -> RecordBody:
         """Build a wire body from a stored row.
