@@ -327,7 +327,8 @@ _GREEN_ON_BLACK: Final = TerminalColors(
 class ChatView(_Strict):
     """How Chat draws a chat: which view, and what each view shows of it.
 
-    A write replaces the whole object, as it does any top-level key.
+    A write replaces the whole object, as it does any top-level key, and keeps only
+    the options that differ from their defaults.
     """
 
     view: Literal["chat", "terminal"] = "chat"
@@ -353,14 +354,20 @@ class ChatView(_Strict):
     times: bool = False
     """Whether each line shows when it was written."""
 
-    tool_groups: Literal["open", "folded"] = "open"
+    tool_groups: Literal["open", "folded"] = "folded"
     """Whether each run of tool calls Chat groups under one line starts open, its
-    calls listed under it, or folded to that line."""
+    calls listed under it, or folded to that line, as it does until the person
+    opens them."""
 
-    messages: Literal["open", "folded"] = "open"
-    """Whether each message between agents, or between an agent and the person,
-    starts open, its words shown, or folded to its one line. Another agent's, drawn
-    among a chat's own lines, starts folded either way."""
+    messages: Literal["open", "folded"] = "folded"
+    """Whether each message between agents, or from the person to agents, starts
+    open, its words shown, or folded to its one line, as it does until the person
+    opens them. Another agent's, drawn among a chat's own lines, starts folded
+    either way, and one to the person, an answer, open."""
+
+    nested: bool = False
+    """Whether every chat's tabs draw, among their lines, the work of the agents each
+    tab's agent spawned, dim and indented; hidden until the person shows them."""
 
 
 _CHAT_VIEW: Final = ChatView()
@@ -678,6 +685,13 @@ class Preferences(_Strict):
             "unread, by canvas id: each shows a dot until you open it."
         ),
     )
+    viewed_tabs: Annotated[list[_Id], Field(max_length=500)] = Field(
+        default=list[_Id](),
+        description=(
+            "Other people's canvases you opened, by canvas id: each keeps a tab in "
+            "your bar, on every device, until you close it."
+        ),
+    )
     lens: _Id | None = Field(
         default=None,
         description="The detail lens you used last; none until you pick one.",
@@ -858,16 +872,24 @@ async def write_preferences(
     """
     chosen = {key: value for key, value in change.items() if value is not None}
     checked = checked_change(change)
+    # Every field dumps alike in either mode today; "json" keeps a later
+    # non-JSON type (a datetime, a set) storable as jsonb.
+    written = checked.model_dump(
+        mode="json",  # pragma: no mutate -- Fields are JSON-native.
+        include=set(chosen),
+    )
+    # Chat's view keeps only the options that differ from their defaults, so a
+    # default changed later reaches each user who never chose that option.
+    if "chat_view" in written:
+        written["chat_view"] = checked.chat_view.model_dump(
+            mode="json",  # pragma: no mutate -- Fields are JSON-native.
+            exclude_defaults=True,
+        )
     stored = await conn.fetchrow(
         "UPDATE users SET preferences = "
         "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
         "WHERE id = $3 RETURNING preferences",
-        # Every field dumps alike in either mode today; "json" keeps a later
-        # non-JSON type (a datetime, a set) storable as jsonb.
-        checked.model_dump(
-            mode="json",  # pragma: no mutate -- Fields are JSON-native.
-            include=set(chosen),
-        ),
+        written,
         # A retired key goes with the next write, so a stored value never lingers.
         [
             *sorted(key for key, value in change.items() if value is None),

@@ -8,7 +8,7 @@ or Linux outside a user session) runs the command as it is.
 
 Typical usage example:
 
-  argv = Scoping().argv(["chrome", "--headless=new"], unit="")
+  argv = Scoping().argv(["chrome", "--headless=new"])
   subprocess.Popen(argv, start_new_session=True)
 """
 
@@ -84,7 +84,7 @@ class Scoping:
         self._scoped: bool | None = None
         """Whether a process gets a scope of its own; ``None`` until first asked."""
 
-    def argv(self, argv: list[str], *, unit: str) -> list[str]:
+    def argv(self, argv: list[str], *, unit: str = "") -> list[str]:
         """Return ``argv`` run in the scope ``unit`` where ``systemd-run`` works.
 
         Args:

@@ -1137,6 +1137,24 @@ async def _close_audit(
 
 
 @pytest.mark.asyncio
+async def test_actor_reservation_reads_on_the_callers_connection_when_given() -> None:
+    """Inside the caller's transaction, the handles it inserted are taken too."""
+    store, engine = make_store()
+    conn = make_conn()
+    conn.fetch.return_value = [{"owner": "agent"}]
+    assert await store.reserve_session_actor("agent", conn=conn) == "agent#2"
+    assert conn.fetch.await_args is not None
+    assert conn.fetch.await_args.args == (
+        (
+            "SELECT owner FROM inquiries WHERE kind = 'AgentSession' "
+            "AND (owner = $1 OR starts_with(owner, $1 || '#'))"
+        ),
+        "agent",
+    )
+    assert engine.conn.fetch.await_args_list == []
+
+
+@pytest.mark.asyncio
 async def test_actor_reservation_uses_the_first_gap_in_taken_suffixes() -> None:
     store, engine = make_store()
     engine.conn.fetch.return_value = [

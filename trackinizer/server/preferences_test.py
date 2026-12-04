@@ -85,8 +85,9 @@ _DEFAULTS: dict[str, JsonValue] = {
         "thinking": False,
         "output_lines": "tool",
         "times": False,
-        "tool_groups": "open",
-        "messages": "open",
+        "tool_groups": "folded",
+        "messages": "folded",
+        "nested": False,
     },
     "autofix": True,
     "automerge": False,
@@ -101,6 +102,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "collapsed": [],
     "dismissed": [],
     "unread_tabs": [],
+    "viewed_tabs": [],
     "lens": None,
     "drafts": {},
     "create_draft": None,
@@ -346,8 +348,9 @@ _TERMINAL: Final = {
     "thinking": True,
     "output_lines": [3, 1],
     "times": True,
-    "tool_groups": "folded",
-    "messages": "folded",
+    "tool_groups": "open",
+    "messages": "open",
+    "nested": True,
 }
 """A ``chat_view`` that sets every option away from its default."""
 
@@ -608,6 +611,48 @@ async def test_a_write_sets_and_resets_keys_in_one_statement() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_chat_view_is_stored_as_the_options_that_differ_from_their_defaults() -> (
+    None
+):
+    # As VS Code's settings.json and Firefox's prefs.js: an option at its default is
+    # not kept, so a default changed later reaches everyone who did not choose it.
+    # Any other key keeps what was saved, a default too.
+    conn = cast(
+        MockConnection,
+        AsyncMock(fetchrow=AsyncMock(return_value={"preferences": {}})),
+    )
+    chat_view = from_plain(_DEFAULTS["chat_view"], dict[str, JsonValue])
+
+    await write_preferences(
+        cast("Conn", conn),
+        user_id=_USER,
+        change={
+            "chat_view": {**chat_view, "thinking": True},
+            "theme": "dark",
+            "read": _DEFAULTS["read"],
+            "workspaces": {"order": ["w1"], "hidden": []},
+        },
+    )
+
+    conn.fetchrow.assert_awaited_once_with(
+        "UPDATE users SET preferences = "
+        "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
+        "WHERE id = $3 RETURNING preferences",
+        {
+            "chat_view": {"thinking": True},
+            "theme": "dark",
+            "read": _DEFAULTS["read"],
+            "workspaces": {
+                **from_plain(_DEFAULTS["workspaces"], dict[str, JsonValue]),
+                "order": ["w1"],
+            },
+        },
+        ["chat_style", "chat_tool_calls", "chat_provider", "terminal_placement"],
+        _USER,
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_write_for_a_user_who_is_gone_is_none() -> None:
     conn = cast(MockConnection, AsyncMock(fetchrow=AsyncMock(return_value=None)))
     assert (
@@ -677,6 +722,7 @@ def test_the_user_data_keys_round_trip_whole() -> None:
         "people": {"dan": {"name": "Dan", "type": "person"}},
         "read": {"boundary": "2026-10-01T00:00:00Z", "marks": ["c1"]},
         "collapsed": ["open"],
+        "viewed_tabs": ["c1"],
         "lens": "graph",
         "drafts": {"i1:description": {"text": "hi", "base": {"a": [1, None]}}},
         "create_draft": {
@@ -804,6 +850,7 @@ def _change_key(change: dict[str, JsonValue]) -> str:
         {"read": {"boundary": None, "marks": ["m"] * 5_001}},
         {"read": {"boundary": None}},
         {"collapsed": ["c"] * 501},
+        {"viewed_tabs": ["c"] * 501},
         {"drafts": {f"d{n}": {"text": "", "base": None} for n in range(201)}},
         {"drafts": {"d": {"text": "x" * 100_001, "base": None}}},
         {"drafts": {"d": {"text": "", "base": "x" * 100_001}}},

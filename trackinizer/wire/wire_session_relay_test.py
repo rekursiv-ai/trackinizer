@@ -211,6 +211,7 @@ def test_what_a_socket_frame_is_written_as_is_unchanged() -> None:
             "jobs": None,
             "team": None,
             "turn_ended": None,
+            "lost": [],
             "working": True,
         },
     }
@@ -300,6 +301,20 @@ def test_a_state_says_when_it_began_and_holds_no_pending_line_unless_given() -> 
     assert idle.pending == ()
     with pytest.raises(pydantic.ValidationError):
         AgentState.model_validate({"line": "[done]", "busy": False})
+
+
+def test_a_state_names_the_agents_a_restore_lost_and_none_from_an_older_process() -> (
+    None
+):
+    """A process too old to say names none; a viewer reads the rest as before."""
+    said = {"line": "", "busy": False, "since": "2026-11-10T12:00:00Z"}
+
+    assert AgentState.model_validate(said).lost == ()
+    lost = AgentState.model_validate(said | {"lost": ["helper", "reviewer"]})
+    assert lost.lost == ("helper", "reviewer")
+    assert StateLine.model_validate_json(StateLine(state=lost).model_dump_json()) == (
+        StateLine(state=lost)
+    )
 
 
 def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:

@@ -30,11 +30,12 @@
         "chat_text_size": 13,
         "chat_view": {
           "density": "auto",
-          "messages": "open",
+          "messages": "folded",
+          "nested": false,
           "output_lines": "tool",
           "thinking": false,
           "times": false,
-          "tool_groups": "open",
+          "tool_groups": "folded",
           "view": "chat"
         },
         "cli_folder": "",
@@ -88,6 +89,7 @@
         "terminal_tab_chords": false,
         "theme": "dark",
         "unread_tabs": [],
+        "viewed_tabs": [],
         "views": [],
         "watcher": true,
         "workspaces": {

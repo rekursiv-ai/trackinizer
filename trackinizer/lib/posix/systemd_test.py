@@ -144,10 +144,12 @@ def test_scoping_asks_systemd_once_and_scopes_each_command_where_it_can() -> Non
 
     first = scoping.argv(["a"], unit="demo-terminal-1")
     second = scoping.argv(["b"], unit="demo-terminal-2")
+    unnamed = scoping.argv(["c"])
 
     assert fake.seen == [scope_argv(memory_mb=None, argv=["true"])]
     assert first == scope_argv(unit="demo-terminal-1", memory_mb=None, argv=["a"])
     assert second[-2:] == ["--", "b"]
+    assert unnamed == ["systemd-run", "--user", "--scope", "--quiet", "--", "c"]
 
 
 def test_scoping_asks_its_own_systemd_whether_a_dollar_must_be_kept() -> None:

@@ -160,6 +160,14 @@
       "title": "Line",
       "type": "string"
      },
+     "lost": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Lost",
+      "type": "array"
+     },
      "pending": {
       "default": [],
       "items": {
@@ -1010,7 +1018,7 @@
    },
    "ChatView": {
     "additionalProperties": false,
-    "description": "How Chat draws a chat: which view, and what each view shows of it.\n\nA write replaces the whole object, as it does any top-level key.",
+    "description": "How Chat draws a chat: which view, and what each view shows of it.\n\nA write replaces the whole object, as it does any top-level key, and keeps only\nthe options that differ from their defaults.",
     "properties": {
      "density": {
       "default": "auto",
@@ -1024,13 +1032,18 @@
       "type": "string"
      },
      "messages": {
-      "default": "open",
+      "default": "folded",
       "enum": [
        "open",
        "folded"
       ],
       "title": "Messages",
       "type": "string"
+     },
+     "nested": {
+      "default": false,
+      "title": "Nested",
+      "type": "boolean"
      },
      "output_lines": {
       "anyOf": [
@@ -1065,7 +1078,7 @@
       "type": "boolean"
      },
      "tool_groups": {
-      "default": "open",
+      "default": "folded",
       "enum": [
        "open",
        "folded"
@@ -5371,11 +5384,12 @@
       "$ref": "#/components/schemas/ChatView",
       "default": {
        "density": "auto",
-       "messages": "open",
+       "messages": "folded",
+       "nested": false,
        "output_lines": "tool",
        "thinking": false,
        "times": false,
-       "tool_groups": "open",
+       "tool_groups": "folded",
        "view": "chat"
       },
       "description": "How Chat draws a chat: its own lines or the terminal's rows (view), how much of the tool calls shows (density), whether reasoning shows (thinking), how much of a tool's output shows (output_lines), when each line was written (times), and whether each group of tool calls (tool_groups) and each message (messages) starts open or folded.",
@@ -5648,6 +5662,17 @@
       },
       "maxItems": 500,
       "title": "Unread Tabs",
+      "type": "array"
+     },
+     "viewed_tabs": {
+      "default": [],
+      "description": "Other people's canvases you opened, by canvas id: each keeps a tab in your bar, on every device, until you close it.",
+      "items": {
+       "maxLength": 100,
+       "type": "string"
+      },
+      "maxItems": 500,
+      "title": "Viewed Tabs",
       "type": "array"
      },
      "views": {
