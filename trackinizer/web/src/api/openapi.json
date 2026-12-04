@@ -6063,6 +6063,13 @@
       ],
       "title": "Model"
      },
+     "names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "object"
+     },
      "payload": {
       "$ref": "#/components/schemas/JSON-Input"
      },
@@ -6137,6 +6144,13 @@
        }
       ],
       "title": "Model"
+     },
+     "names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "object"
      },
      "payload": {
       "$ref": "#/components/schemas/JSON-Output"

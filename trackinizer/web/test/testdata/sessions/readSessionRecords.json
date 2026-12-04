@@ -31,6 +31,7 @@
           "idx": 0,
           "kind": "UserMessage",
           "model": null,
+          "names": {},
           "payload": {
             "content": "What does **Issue#1** ask for?",
             "extra": {},
@@ -45,6 +46,7 @@
           "idx": 1,
           "kind": "ToolCall",
           "model": null,
+          "names": {},
           "payload": {
             "arguments": {
               "command": "trax issue 1"
@@ -63,6 +65,7 @@
           "idx": 2,
           "kind": "AssistantMessage",
           "model": null,
+          "names": {},
           "payload": {
             "content": "Fixtures for the web app.",
             "extra": {},

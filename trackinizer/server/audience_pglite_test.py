@@ -21,6 +21,7 @@ from trackinizer.server.audience import (
     SessionReader,
     caller_reader,
     hidden_exists_sql,
+    member_names,
     reads_session,
     visible_sql,
 )
@@ -141,6 +142,59 @@ async def test_the_visibility_table_holds(
     assert listed == expected
     assert unhidden == expected
     assert by_id == expected
+
+
+async def test_a_name_is_given_only_for_one_who_reads_the_session_as_a_member(
+    store: Store,
+) -> None:
+    """Olu reads Ann's open session by her organisation; Lee too, holding staff.
+
+    Ada, an admin, and Sid, who holds staff, read it only by oversight: neither is
+    named, so a session's writer who stamps their email on a line learns nothing of
+    them.
+    Nor is Ola, whose account is disabled.
+    """
+    sessions = await _seed_cast(store)
+    async with store.engine.acquire() as conn:
+        for name in ("ann", "olu", "lee", "sid", "ada"):
+            email, _, admin, hosted_domain = CAST[name]
+            await conn.execute(
+                "INSERT INTO users (id, email, name, role, status, hosted_domain) "
+                "VALUES ($1, $2, $3, $4, 'active', $5)",
+                uuid4(),
+                email,
+                name.title(),
+                "admin" if admin else "writer",
+                hosted_domain,
+            )
+        await conn.execute(
+            "INSERT INTO users (id, email, name, role, status, hosted_domain) "
+            "VALUES ($1, 'ola@lab.example', 'Ola', 'writer', 'disabled', "
+            "'lab.example')",
+            uuid4(),
+        )
+        names = await member_names(
+            conn,
+            session_id=sessions["s_open"],
+            emails=[
+                "Ann@Lab.example",
+                "olu@lab.example",
+                "lee@lab.example",
+                "sid@else.example",
+                "ada@else.example",
+                "ola@lab.example",
+                "nobody@lab.example",
+            ],
+            staff=("lee@lab.example", "sid@else.example"),
+            orgs="domain",
+            assistant=ASSISTANT,
+        )
+
+    assert names == {
+        "ann@lab.example": "Ann",
+        "olu@lab.example": "Olu",
+        "lee@lab.example": "Lee",
+    }
 
 
 async def test_a_store_read_that_names_no_reader_reads_nothing(store: Store) -> None:
