@@ -445,11 +445,13 @@ async def test_html_route_serves_the_revision_as_a_sandboxed_page(
 
     response = await client.get(f"/api/artifacts/{artifact_id}/html")
     assert response.status_code == 200
-    # The page is the author's, then the script that answers the canvas's request
-    # for a picture; the policy that runs both is the unchanged Artifact policy.
+    # The page is the author's, then the app's scrollbar and the script that answers
+    # the canvas's request for a picture; the policy that runs them is the unchanged
+    # Artifact policy.
     assert response.text.startswith(page)
     assert response.text.count("<script>") == 1
     assert "trax-capture" in response.text
+    assert response.text.count("scrollbar-width:thin") == 1
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
     assert response.headers["content-type"] == "text/html; charset=utf-8"
     policy = [
