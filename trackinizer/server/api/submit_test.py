@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
@@ -14,6 +15,8 @@ import asyncpg
 import pytest
 
 from trackinizer.conftest import executed_sql
+from trackinizer.server.api.conftest import install_identity, make_test_identity
+from trackinizer.server.auth import ProcessKey
 from trackinizer.wire.bodies import SubmitBase
 
 
@@ -103,6 +106,59 @@ class TestRoutes:
         ids = from_plain(body["ids"], list[str])
         assert len(ids) == 2
         assert all(_is_uuid(s) for s in ids)
+
+    def test_process_batch_links_only_fresh_rows(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        client, store, engine = route_client
+        prior, replay_key, session = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        install_identity(
+            replace(
+                make_test_identity(),
+                process=ProcessKey(
+                    process_id=uuid.uuid4(),
+                    session_id=session,
+                    host_id=uuid.uuid4(),
+                ),
+            ),
+        )
+        monkeypatch.setattr(
+            store,
+            "_lookup_existing_by_change",
+            AsyncMock(side_effect=[None, prior]),
+        )
+        edge = AsyncMock(return_value=(None, True))
+        monkeypatch.setattr(store, "_add_edge_on_conn", edge)
+        r = client.post(
+            "/api/inquiries/batch",
+            json={
+                "items": [
+                    {
+                        "kind": "Issue",
+                        "title": "new",
+                        "idempotency_key": str(uuid.uuid4()),
+                    },
+                    {
+                        "kind": "Issue",
+                        "title": "old",
+                        "idempotency_key": str(replay_key),
+                    },
+                ],
+                "edges": [
+                    {"from_index": 0, "to_id": str(prior), "edge_kind": "narrows"},
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        made, retried = from_plain(r.json(), dict[str, list[uuid.UUID]])["ids"]
+        assert retried == prior
+        assert all(c.args == (engine.conn,) for c in edge.await_args_list)
+        assert {
+            (c.kwargs["from_id"], c.kwargs["edge_kind"], c.kwargs["to_id"])
+            for c in edge.await_args_list
+        } == {(made, "narrows", prior), (made, "produced_by", session)}
 
     def test_submit_batch_forwards_per_item_actor(
         self,

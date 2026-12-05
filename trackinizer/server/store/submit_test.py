@@ -1871,6 +1871,34 @@ async def test_codechange_carries_its_sha_to_the_insert_columns(
 
 
 @pytest.mark.asyncio
+async def test_a_batch_stamps_the_producer_as_part_of_creating_the_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, engine = make_store()
+    session, key = new_uuid(), new_uuid()
+    edge_write = AsyncMock(return_value=(None, True))
+    monkeypatch.setattr(store, "_add_edge_on_conn", edge_write)
+
+    (made,) = await store.submit_batch(
+        [SubmitIssue(title="new", account="tester@example.com")],
+        api_key_id=key,
+        actor="author",
+        producer_session=session,
+    )
+    await store.submit_issue(
+        SubmitIssue(title="unrelated", account="tester@example.com"),
+    )
+
+    (edge,) = edge_write.await_args_list
+    assert edge.args == (engine.conn,)
+    assert edge.kwargs["from_id"] == made
+    assert edge.kwargs["to_id"] == session
+    assert edge.kwargs["edge_kind"] == "produced_by"
+    assert edge.kwargs["api_key_id"] == key
+    assert edge.kwargs["actor"] == "author"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("indexed", [False, True])
 async def test_batch_edges_resolve_ids_and_forward_edge_metadata(
     monkeypatch: pytest.MonkeyPatch,
