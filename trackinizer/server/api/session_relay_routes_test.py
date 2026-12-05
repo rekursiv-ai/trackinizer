@@ -127,6 +127,45 @@ def test_a_body_the_wire_refuses_is_refused_before_the_route_runs(
     assert response.status_code == 422
 
 
+def test_a_foreground_key_is_capped_and_minted_for_the_named_session(
+    route_client: tuple[TestClient, Store, FakeEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, store, engine = route_client
+    session = live_session()
+    monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
+    allowed = AsyncMock()
+    monkeypatch.setattr(session_relay_routes, "_require_writer", allowed)
+    secret = str(UUID(int=8))
+    mint = AsyncMock(return_value=(UUID(int=7), secret, "prefix", "writer"))
+    monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
+
+    response = client.post(SESSION_PROCESS_PATH.format(session_id=session.id))
+
+    assert response.status_code == 200, response.text
+    reply = from_plain(response.json(), dict[str, str])
+    assert reply["token"] == secret
+    process_id = UUID(reply["process_id"])
+    (call,) = mint.await_args_list
+    assert call.args == (engine.conn,)
+    assert call.kwargs["name"] == process_key_name(process_id, session_id=session.id)
+    assert call.kwargs["ceiling"] == "writer"
+    assert call.kwargs["foreground"] is True
+    allowed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_foreground_key_mint_requires_an_account_bearer() -> None:
+    identity = replace(_ADMIN, api_key_id=None)
+    with pytest.raises(HTTPException) as refused:
+        _ = await session_relay_routes.foreground_process_key_route(
+            _SESSION,
+            cast("Request", SimpleNamespace(app=app)),
+            identity,
+        )
+    assert refused.value.status_code == 403
+
+
 def test_the_app_serves_the_routes_and_registers_them_as_session_content() -> None:
     assert session_relay_routes.router in ROUTERS
     assert set(_ROUTES) <= SESSION_CONTENT_ROUTES
@@ -525,6 +564,7 @@ async def test_a_socket_hands_the_relay_the_key_it_was_opened_with(
 _MINTED: Final = vetted_sql(
     "SELECT 1 FROM api_keys AS credential WHERE starts_with(credential.name, $1) AND ",
     PROCESS_KEY_SQL,
+    " AND credential.host_id IS NOT NULL",
 )
 _OWN_HOST: Final = "SELECT id FROM hosts WHERE name = $1 AND owner = $2"
 _HELLO: Final = Hello(process_id=UUID(int=2), version="1", host="laptop")

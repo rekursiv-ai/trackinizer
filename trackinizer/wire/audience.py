@@ -60,6 +60,7 @@ SESSION_CONTENT_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         # until it is built, and reads nothing.
         ("GET", "/api/sessions/{session_id}/lines"),
         ("POST", "/api/sessions/{session_id}/inputs"),
+        ("POST", "/api/sessions/{session_id}/process"),
         ("PUT", "/api/sessions/{session_id}/process"),
         ("GET", "/api/sessions/{session_id}/process"),
         ("DELETE", "/api/sessions/{session_id}/process"),

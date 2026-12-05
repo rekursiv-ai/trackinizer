@@ -25,6 +25,7 @@ from unittest.mock import AsyncMock, MagicMock
 import itertools
 import logging
 import os
+import secrets
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request
@@ -1440,6 +1441,47 @@ async def _let_through(
 
 class TestProcessKeyRoutes:
     """A process key reaches only what its process calls, for its own session's tree."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("cheap_scrypt")
+    @pytest.mark.parametrize(
+        ("path", "allowed"),
+        [("/api/inquiries/batch", True), ("/api/messages", False)],
+    )
+    async def test_foreground_bearer_reaches_records_only(
+        self,
+        path: str,
+        *,
+        allowed: bool,
+    ) -> None:
+        secret = f"enr_run_{uuid.uuid4().hex}"
+        engine = FakeEngine()
+        process_id = uuid.UUID(int=7)
+        engine.conn.fetch.return_value = [
+            _row(
+                secret_hash=hash_secret(secret),
+                process=True,
+                name=process_key_name(process_id, session_id=_OWN_SESSION),
+            ),
+        ]
+        request = _request_with(
+            engine,
+            f"Bearer {secret}",
+            method="POST",
+            route=dict(iter_route_leaves(_served_app()))[path],
+        )
+
+        if allowed:
+            identity = await current_user(request)
+            assert identity.process == ProcessKey(
+                process_id=process_id,
+                session_id=_OWN_SESSION,
+                host_id=None,
+            )
+        else:
+            with pytest.raises(HTTPException) as raised:
+                _ = await current_user(request)
+            assert raised.value.status_code == 403
 
     @pytest.mark.asyncio
     async def test_every_route_of_the_server_refuses_it_unless_listed(self) -> None:
@@ -2952,7 +2994,7 @@ class TestCreateApiKey:
     async def test_rejects_role_above_ceiling(self) -> None:
         conn = make_conn()
         conn.fetchval = AsyncMock(return_value="writer")
-        with pytest.raises(RoleCeilingError):
+        with pytest.raises(RoleCeilingError, match=r"'admin'.*'writer'"):
             await create_api_key(
                 cast(Conn, conn),
                 user_id=uuid.uuid4(),
@@ -3528,6 +3570,42 @@ class TestProcessKeys:
 
         assert found == [True, True, False, False]
 
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("cheap_scrypt")
+    async def test_foreground_key_uses_a_server_generated_prefix(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        engine = FakeEngine()
+        engine.conn.fetchval.return_value = "writer"
+        entropy = MagicMock(wraps=secrets.token_urlsafe)
+        monkeypatch.setattr(secrets, "token_urlsafe", entropy)
+        user = uuid.UUID(int=7)
+        name = process_key_name(uuid.UUID(int=8), session_id=_OWN_SESSION)
+
+        _, secret, prefix, role = await create_api_key(
+            engine.conn,
+            user_id=user,
+            name=name,
+            ceiling="writer",
+            foreground=True,
+        )
+
+        assert secret.startswith("enr_run_")
+        assert len(secret.removeprefix("enr_run_")) == 43
+        assert prefix == secret[:TOKEN_PREFIX_LEN]
+        assert role == "writer"
+        entropy.assert_called_once_with(32)
+        (write,) = engine.conn.execute.await_args_list
+        assert write.args[0] == (
+            "INSERT INTO api_keys "
+            "(id, user_id, name, secret_hash, prefix, role, open_into, host_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
+        )
+        stored_hash = cast(str, write.args[4])
+        assert verify_secret(secret, stored_hash)
+        assert write.args[2:] == (user, name, stored_hash, prefix, role, None, None)
+
     def test_the_name_holds_the_process_and_its_session(self) -> None:
         process = uuid.UUID(int=7)
         assert (
@@ -3544,6 +3622,7 @@ class TestProcessKeys:
             "SELECT 1 FROM api_keys AS credential "
             "WHERE starts_with(credential.name, $1) AND ",
             PROCESS_KEY_SQL,
+            " AND credential.host_id IS NOT NULL",
         )
         engine = ExchangeEngine(
             *(

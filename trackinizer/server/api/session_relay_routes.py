@@ -290,6 +290,43 @@ async def send_input_route(
     return InputSent(id=sent)
 
 
+@router.post(SESSION_PROCESS_PATH, include_in_schema=False)
+async def foreground_process_key_route(
+    session_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(require_role("writer"))],
+) -> dict[str, str]:
+    """Mint a record key for a foreground process serving a writable session.
+
+    Args:
+      session_id: Session to attribute the process's records to.
+      request: Request carrying the key store.
+      identity: The writer who will attach the terminal.
+
+    Returns:
+      key: The foreground process id and its record key, shown once.
+
+    """
+    if identity.api_key_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail="a foreground process serves by key",
+        )
+    session = await _session(request, session_id)
+    await _require_writer(request, identity, session=session)
+    process_id = uuid4()
+    async with request_engine(request).acquire() as conn:
+        _, token, _, _ = await create_api_key(
+            conn,
+            user_id=identity.user_id,
+            name=process_key_name(process_id, session_id=session_id),
+            ceiling="writer",
+            minter=identity,
+            foreground=True,
+        )
+    return {"process_id": str(process_id), "token": token}
+
+
 @router.put(SESSION_PROCESS_PATH, response_model=AgentProcess)
 async def start_process_route(
     session_id: UUID,
@@ -571,9 +608,10 @@ async def process_socket(websocket: WebSocket, session_id: UUID) -> None:
         await socket.close(CLOSE_REFUSED, "another key serves this process")
         return
     # A person's own key runs on their own host; a minted key's host says the rest.
-    remote = identity.process is not None and await _serves_others(
-        websocket,
-        host_id=identity.process.host_id,
+    remote = (
+        identity.process is not None
+        and identity.process.host_id is not None
+        and await _serves_others(websocket, host_id=identity.process.host_id)
     )
     relay = get_session_relay(websocket)
     current = relay.process(session_id)
