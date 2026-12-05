@@ -101,7 +101,7 @@ def capture_claude_kinds(
         "Agent",
         "Skill",
     )
-    home, work = _prepare(root, real_home=Path.home() / ".claude")  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+    home, work = _prepare(root, real_home=Path.home() / ".claude")
     skill = work / ".claude" / "skills" / "probe" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_bytes(
@@ -170,7 +170,7 @@ def capture_codex_kinds(
       written: The fixture paths, one per rollout: the session's and its fork's.
 
     """
-    home, work = _prepare(root, real_home=Path.home() / ".codex")  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+    home, work = _prepare(root, real_home=Path.home() / ".codex")
     flags = [*_codex_flags(work), "-c", 'web_search="live"']
     env = {"CODEX_HOME": str(home)}
     _drive(

@@ -330,7 +330,7 @@ def _destination(target: Target, *, project: bool, root: Path) -> Path:
         raise InstallError(
             f"{target.label} reads project-local skills only; re-run with --project",
         )
-    return Path.home() / target.user  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Agent CLI's fixed skill dir, not ours (AGENTS.md rule 3).
+    return Path.home() / target.user
 
 
 def _location(
