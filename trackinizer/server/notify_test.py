@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Final, cast, override
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from trackinizer.server.notify import (
     SSE_PING,
     Notification,
     _publish_notifications,
+    guard_transactions,
     iter_changed_ids,
     iter_sse_events,
     mark_filed,
@@ -29,6 +31,8 @@ from trackinizer.server.notify import (
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
+
+    from trackinizer.mock_test_support import MockConnection
 
 
 class TestTx:
@@ -45,6 +49,32 @@ class TestTx:
         with pytest.raises(ValueError, match="boom"):
             async with tx(cast(Conn, conn)):
                 raise ValueError("boom")
+        assert executed_sql(conn) == ["BEGIN", "ROLLBACK"]
+
+    @pytest.mark.asyncio
+    async def test_each_guard_runs_first_in_each_transaction_of_its_block(self) -> None:
+        """In the order the blocks were entered; none outside its block."""
+        conn = make_conn()
+        ran: list[str] = []
+        async with guard_transactions(partial(_note_guard, ran, "outer")):
+            async with guard_transactions(partial(_note_guard, ran, "inner")):
+                for _ in range(2):
+                    async with tx(cast(Conn, conn)):
+                        await conn.execute("UPDATE written")
+            async with tx(cast(Conn, conn)):
+                pass
+        async with tx(cast(Conn, conn)):
+            pass
+
+        assert ran == ["outer BEGIN", "inner BEGIN"] * 2 + ["outer BEGIN"]
+        assert executed_sql(conn).count("UPDATE written") == 2
+
+    @pytest.mark.asyncio
+    async def test_a_guards_refusal_rolls_back_before_the_write(self) -> None:
+        conn = make_conn()
+        with pytest.raises(PermissionError, match="refused"):
+            async with guard_transactions(_refuse), tx(cast(Conn, conn)):
+                await conn.execute("UPDATE written")
         assert executed_sql(conn) == ["BEGIN", "ROLLBACK"]
 
     @pytest.mark.asyncio
@@ -506,6 +536,16 @@ class _QueueEngine(FakeEngine):
                 yield await self.queue.get()
         finally:
             self.listening -= 1
+
+
+async def _note_guard(ran: list[str], name: str, conn: Conn) -> None:
+    """Note that guard ``name`` ran, and the last statement its transaction sent."""
+    ran.append(f"{name} {executed_sql(cast('MockConnection', conn))[-1]}")
+
+
+async def _refuse(conn: Conn) -> None:
+    del conn
+    raise PermissionError("refused")
 
 
 if __name__ == "__main__":

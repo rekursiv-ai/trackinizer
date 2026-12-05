@@ -17,7 +17,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from trackinizer.server.api._deps import get_store
-from trackinizer.server.api.session_access import require_readable, require_row_write
+from trackinizer.server.api.session_access import checked_row_writes, require_readable
 from trackinizer.server.api.session_identity import request_principal, session_reader
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.store.code_store import (
@@ -146,15 +146,15 @@ async def code_put_snapshot_route(
     await require_readable(request, identity, [row for row in named if row is not None])
     # Not instead of the owner rule above, which says whose code it is: this asks
     # whether the caller may write the record the code is filed on.
-    await require_row_write(request, identity, record_id)
     try:
-        return await put_snapshot(
-            get_store(request).engine,
-            record_id=record_id,
-            body=body,
-            created_by=identity.user_id,
-            replace_others=STAFF in identity.read_audiences,
-        )
+        async with checked_row_writes(request, identity, [record_id]):
+            return await put_snapshot(
+                get_store(request).engine,
+                record_id=record_id,
+                body=body,
+                created_by=identity.user_id,
+                replace_others=STAFF in identity.read_audiences,
+            )
     except SnapshotOwnerError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
 

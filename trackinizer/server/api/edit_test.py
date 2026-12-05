@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
@@ -17,6 +18,7 @@ from trackinizer.conftest import make_store, new_uuid, set_field_row
 from trackinizer.server.api.conftest import TEST_USER_EMAIL, make_test_identity
 from trackinizer.server.api.edit import _run_compare_and_set
 from trackinizer.server.auth import AuthIdentity
+from trackinizer.server.notify import tx
 from trackinizer.wire.bodies import FieldSet
 from trackinizer.wire.routes import inquiry_field_path, inquiry_field_routes
 
@@ -72,6 +74,7 @@ if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
     from trackinizer.conftest import FakeEngine
+    from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
     from trackinizer.types.inquiries import Inquiry
 
@@ -584,7 +587,7 @@ class TestRoutes:
     ) -> None:
         client, store, _engine = route_client
         target = new_uuid()
-        set_axis = AsyncMock(return_value=new_uuid())
+        set_axis = AsyncMock(side_effect=partial(_written, store.engine, new_uuid()))
         with patch.object(store, "set_cost_axis", set_axis):
             path = inquiry_field_path("marginal_cost_agent_usd").format(
                 target_id=target,
@@ -619,7 +622,7 @@ class TestRoutes:
     ) -> None:
         client, store, _engine = route_client
         target = new_uuid()
-        transition = AsyncMock(return_value=new_uuid())
+        transition = AsyncMock(side_effect=partial(_written, store.engine, new_uuid()))
         with patch.object(store, "transition_judgement", transition):
             r = client.put(
                 inquiry_field_path("judgement").format(target_id=target),
@@ -762,6 +765,18 @@ async def test_app_compare_and_set_preserves_objects_audit_and_noop(
         actor="editor",
         reason="correct",
     )
+
+
+async def _written(
+    engine: DatabaseEngine,
+    result: object,
+    *args: object,
+    **kwargs: object,
+) -> object:
+    """Answer ``result`` from a transaction, as the store write it stands for does."""
+    del args, kwargs
+    async with engine.acquire() as conn, tx(conn):
+        return result
 
 
 if __name__ == "__main__":

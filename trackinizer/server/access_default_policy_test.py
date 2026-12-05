@@ -91,6 +91,15 @@ class _RecordingPolicy:
     deny_writes: bool = False
     refuse_states: bool = False
     hide_reads: bool = False
+    refuse_purges: bool = False
+    refuse_rows: frozenset[str] = frozenset()
+    """The resource ids ``check`` refuses, whatever ``deny_writes`` says."""
+
+    note_transactions: bool = False
+    """Whether ``check`` notes its transaction's id, which assigns it one."""
+
+    checked_in: list[str] = field(default_factory=list)
+    """The transaction id each ``check`` ran in, when it notes them."""
 
     async def groups(self, conn: Conn, principal: Principal) -> frozenset[str]:
         del conn
@@ -117,9 +126,11 @@ class _RecordingPolicy:
         resource: Resource,
         action: Action,
     ) -> None:
-        del conn
         self.calls.append(("check", (principal, resource, action)))
-        if self.deny_writes:
+        if self.note_transactions:
+            noted = await conn.fetchval("SELECT pg_current_xact_id()::text")
+            self.checked_in.append(from_plain(noted, str))
+        if self.deny_writes or resource.id in self.refuse_rows:
             raise AccessDeniedError("The row's write grant excludes the caller.")
 
     async def on_create(
@@ -160,9 +171,34 @@ class _RecordingPolicy:
         del conn
         self.calls.append(("on_audience", (principal, resource)))
 
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: uuid.UUID | None,
+    ) -> None:
+        # Asked inside the purge's transaction: the row is still there to forget.
+        present = await conn.fetchval(
+            "SELECT count(*) FROM inquiries WHERE id = $1",
+            uuid.UUID(resource.id),
+        )
+        self.calls.append(("on_purge", (resource, actor, api_key_id, present)))
+        if self.refuse_purges:
+            raise ConflictError("The grants could not be forgotten.")
+
     def of(self, name: str) -> list[object]:
         """Return the recorded arguments of every call to ``name``, in order."""
         return [args for called, args in self.calls if called == name]
+
+    def of_create(self) -> list[tuple[Principal | None, Resource]]:
+        """Return who each ``on_create`` named, with the resource, in order."""
+        return [
+            cast("tuple[Principal | None, Resource]", args)
+            for called, args in self.calls
+            if called == "on_create"
+        ]
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -357,10 +393,86 @@ async def test_each_edge_metric_and_code_write_asks_the_policy_about_its_row(
     ]
     assert policy.of("check") == [
         *[(ada, source, "write")] * 5,
-        (ada, target, "write"),
+        # The batch asks of its source before any edge, then again in the edge's.
+        *[(ada, target, "write")] * 2,
         *[(ada, experiment, "write")] * 2,
         (ada, source, "write"),
     ]
+
+
+async def test_each_guarded_write_is_asked_inside_the_transaction_that_writes(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    """A check in a transaction of its own answers for a grant the write may outlive."""
+    client, store, policy = recorded
+    _as(ADA)
+    rows = _Rows(
+        source=await _issue(client, "Ada's source"),
+        target=await _issue(client, "Ada's target"),
+        experiment=await _experiment(client, "Ada's run"),
+    )
+    row = await _issue(client, "Ada's row")
+    policy.note_transactions = True
+
+    answers = [
+        *await _row_writes(client, rows, owner=ADA),
+        await client.put(f"/api/inquiries/{row}/description", json={"value": "d"}),
+        await client.patch(
+            f"/api/inquiries/{row}/labels",
+            json={"op": "add", "value": "x"},
+        ),
+        await client.request("DELETE", f"/api/inquiries/{row}/description", json={}),
+        await client.request("DELETE", f"/api/inquiries/{row}", json={}),
+    ]
+
+    assert [answer.status_code for answer in answers] == [200] * 13, [
+        answer.text for answer in answers
+    ]
+    async with store.engine.acquire() as conn:
+        wrote = [
+            from_plain(
+                await conn.fetchval(
+                    "SELECT EXISTS (SELECT 1 FROM change_log WHERE xmin::text = $1) "
+                    "OR EXISTS (SELECT 1 FROM experiment_metrics WHERE xmin::text = $1) "
+                    "OR EXISTS (SELECT 1 FROM code_snapshots WHERE xmin::text = $1)",
+                    checked,
+                ),
+                bool,
+            )
+            for checked in policy.checked_in
+        ]
+    # The batch's check of every source, before any edge, writes nothing itself.
+    assert wrote == [True] * 5 + [False] + [True] * 8
+
+
+async def test_a_batch_with_one_refused_source_writes_no_edge(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    """Every source is asked before the first edge, as each edge's write asks again."""
+    client, store, policy = recorded
+    _as(ADA)
+    allowed, refused, target = [
+        await _issue(client, title) for title in ("allowed", "refused", "target")
+    ]
+    policy.refuse_rows = frozenset({str(refused)})
+
+    answer = await client.post(
+        "/api/edges/batch",
+        json={
+            "items": [
+                {"from_id": str(source), "to_id": str(target), "edge_kind": "narrows"}
+                for source in (allowed, refused)
+            ],
+        },
+    )
+
+    assert answer.status_code == 403, answer.text
+    async with store.engine.acquire() as conn:
+        written = await conn.fetchval(
+            "SELECT count(*) FROM edges WHERE from_id = ANY($1)",
+            [allowed, refused],
+        )
+    assert written == 0
 
 
 async def test_a_refused_edge_metric_or_code_write_is_a_403_and_writes_nothing(
@@ -457,6 +569,29 @@ async def test_with_no_addon_a_stream_hears_of_a_row_from_no_chat_unasked(
     assert asked.conn.fetchval.await_count == 0
 
 
+async def test_a_purge_tells_the_policy_inside_its_transaction(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    """A refusal there rolls the purge back with it."""
+    client, _, policy = recorded
+    _as(ADA)
+    kept = await _issue(client, "Ada's kept row")
+    purged = await _issue(client, "Ada's purged row")
+
+    policy.refuse_purges = True
+    refused = await client.request("DELETE", f"/api/inquiries/{kept}", json={})
+    still = await client.get(f"/api/inquiries/{kept}")
+    policy.refuse_purges = False
+    done = await client.request("DELETE", f"/api/inquiries/{purged}", json={})
+    gone = await client.get(f"/api/inquiries/{purged}")
+
+    assert (refused.status_code, still.status_code) == (409, 200), refused.text
+    assert (done.status_code, gone.status_code) == (200, 404), done.text
+    assert policy.of("on_purge") == [
+        (Resource(kind="inquiry", id=str(row)), ADA, None, 1) for row in (kept, purged)
+    ]
+
+
 async def test_a_hidden_row_reads_by_seq_as_an_absent_one(
     recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
 ) -> None:
@@ -537,6 +672,32 @@ async def test_every_new_row_is_created_with_the_policy(
         (viewer, Resource(kind="inquiry", id=session, account=VIEWER)),
         (None, Resource(kind="inquiry", id=str(system), account=ADA)),
     ]
+
+
+async def test_a_workspace_a_default_and_a_chat_are_created_by_their_caller(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    """A browser's workspace, the default a new canvas files into, and a chat's
+    session each name the browser's person; none is the system's.
+    """
+    client, _, policy = recorded
+    _as(ADA)
+    made = await client.post("/api/workspaces", json={"title": "Lab"})
+    canvas = await client.post("/api/canvases/new", json={})
+    canvas_id = json_loads(canvas.content, dict[str, object])["id"]
+    chat = await client.post(
+        "/api/chats",
+        json={"canvas_id": canvas_id},
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+
+    assert [made.status_code, canvas.status_code, chat.status_code] == [200] * 3, [
+        made.text,
+        canvas.text,
+        chat.text,
+    ]
+    creators = [principal for principal, _ in policy.of_create()]
+    assert creators == [Principal(email=ADA, role="writer", groups=GROUPS)] * 3
 
 
 async def test_every_audience_move_tells_the_policy_who_made_it(

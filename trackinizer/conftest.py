@@ -440,6 +440,16 @@ class RecordingPolicy:
     ) -> None:
         self._called(conn, "on_audience", (principal, resource))
 
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: uuid.UUID | None,
+    ) -> None:
+        self._called(conn, "on_purge", (resource, actor, api_key_id))
+
     def of(self, name: str) -> list[object]:
         """Return the recorded arguments of every call to ``name``, in order."""
         return [args for called, args in self.calls if called == name]

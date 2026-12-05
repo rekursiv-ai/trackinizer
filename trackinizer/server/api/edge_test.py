@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast, override
 from unittest.mock import AsyncMock
 
 import asyncio
@@ -21,9 +21,10 @@ from trackinizer.conftest import (
     queue_field_rows,
     set_field_row,
 )
-from trackinizer.server.access_policy import DefaultPolicy
+from trackinizer.server.access_policy import AccessDeniedError, DefaultPolicy
 from trackinizer.server.api.app import app
 from trackinizer.server.api.edge import _edge_response, _set_edge_annotation
+from trackinizer.server.notify import tx
 from trackinizer.types.errors import ConflictError
 
 
@@ -107,6 +108,7 @@ if TYPE_CHECKING:
 
     from fastapi.testclient import TestClient
 
+    from trackinizer.lib.postgres import Conn
     from trackinizer.server.store.core import Store
     from trackinizer.types.edges import Edge
     from trackinizer.types.inquiries import Inquiry, Issue
@@ -155,7 +157,7 @@ class _StubEdgeStore:
 class _PartialEdgeStore(_StubEdgeStore):
     def __init__(self) -> None:
         super().__init__()
-        self.calls = 0
+        self.calls: int = 0
 
     async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
@@ -178,9 +180,37 @@ class _PartialEdgeStore(_StubEdgeStore):
         del from_id, to_id, edge_kind, priority, note, valence, labels, reason
         del api_key_id, actor
         self.calls += 1
-        if self.calls == 2:
-            raise RuntimeError("boom")
-        return uuid.uuid4(), True
+        async with self.engine.acquire() as conn, tx(cast("Conn", conn)):
+            if self.calls == 2:
+                raise RuntimeError("boom")
+            return uuid.uuid4(), True
+
+
+class _RefusingEdgeStore(_PartialEdgeStore):
+    """Edge store whose second write the access policy refuses, inside its write."""
+
+    @override
+    async def add_edge(
+        self,
+        *,
+        from_id: uuid.UUID,
+        to_id: uuid.UUID,
+        edge_kind: Edge.Kind,
+        priority: Issue.Priority | None = None,
+        note: str = "",
+        valence: float | None = None,
+        labels: Sequence[str] = (),
+        reason: str = "",
+        api_key_id: uuid.UUID | None = None,
+        actor: Inquiry.Actor,
+    ) -> tuple[uuid.UUID | None, bool]:
+        del from_id, to_id, edge_kind, priority, note, valence, labels, reason
+        del api_key_id, actor
+        self.calls += 1
+        async with self.engine.acquire() as conn, tx(cast("Conn", conn)):
+            if self.calls == 2:
+                raise AccessDeniedError("The row's write grant excludes the caller.")
+            return uuid.uuid4(), True
 
 
 class _ConflictEdgeStore(_StubEdgeStore):
@@ -300,9 +330,10 @@ class TestBatch:
     ) -> None:
         client, _store, engine = route_client
         # The write gate over every endpoint, the policy's lookup of each source,
-        # then two edges, each: lookup_kind(from) + lookup_kind(to) + cycle +
-        # INSERT RETURNING.
+        # then two edges, each in its own transaction: the policy's lookup of its
+        # source, lookup_kind(from) + lookup_kind(to) + cycle + INSERT RETURNING.
         engine.conn.fetchval.side_effect = [
+            None,
             None,
             None,
             None,
@@ -310,6 +341,7 @@ class TestBatch:
             "Issue",
             False,
             new_uuid(),  # First edge.
+            None,
             "Issue",
             "Issue",
             False,
@@ -336,6 +368,27 @@ class TestBatch:
         )
         assert r.status_code == 200
         assert r.json() == {"ok": True, "items": [{"ok": True}, {"ok": True}]}
+
+    def test_a_refused_item_is_a_403_not_a_failed_item(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+    ) -> None:
+        """The batch stops there; the items before it stay written."""
+        client, _store, _engine = route_client
+        store = _RefusingEdgeStore()
+        app.state.store = store
+        item = {"to_id": str(new_uuid()), "edge_kind": "narrows", "actor": "u"}
+        r = client.post(
+            "/api/edges/batch",
+            json={
+                "items": [
+                    {**item, "from_id": str(new_uuid())},
+                    {**item, "from_id": str(new_uuid())},
+                    {**item, "from_id": str(new_uuid())},
+                ],
+            },
+        )
+        assert (r.status_code, store.calls) == (403, 2)
 
     def test_create_edge_batch_reports_partial_success(
         self,

@@ -583,7 +583,10 @@ async def test_structured_content_freezes_cited_rows_and_signed_edges() -> None:
 
 @pytest.mark.asyncio
 async def test_publish_reads_its_issue_and_citations_as_the_publisher_does() -> None:
-    """A publisher can neither file from nor cite a row they may not read."""
+    """A publisher can neither file from nor cite a row they may not read.
+
+    The Artifact the publication files is created as theirs.
+    """
     run = _Run()
     record_id = uuid.uuid4()
     principal = Principal(email=_AUTHOR, role="writer")
@@ -604,6 +607,8 @@ async def test_publish_reads_its_issue_and_citations_as_the_publisher_does() -> 
 
     assert run.db.calls[3] == ("fetchval", issue_sql, issue_params)
     assert ("fetchrow", record_sql, record_params) in run.db.calls
+    # The new Artifact's grants name its publisher, not the system.
+    assert run.store.creators == [principal]
 
 
 @pytest.mark.asyncio
@@ -861,6 +866,7 @@ class _FakeStore:
         default_factory=list,
     )
     edges: list[dict[str, object]] = field(default_factory=list)
+    creators: list[Principal | None] = field(default_factory=list)
 
     @property
     def engine(self) -> Self:
@@ -877,10 +883,12 @@ class _FakeStore:
         api_key_id: uuid.UUID | None,
         actor: str,
         conn: Conn,
+        principal: Principal | None,
     ) -> uuid.UUID:
         self.submitted.append(
             (req, {"api_key_id": api_key_id, "actor": actor, "conn": conn}),
         )
+        self.creators.append(principal)
         return self.artifact_id
 
     async def insert_edge_and_audit(self, conn: Conn, **kwargs: object) -> bool:

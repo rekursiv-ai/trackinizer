@@ -42,14 +42,16 @@ other account rewrites its lines. A chat is known by its ``chat:`` id alone, who
 opened it and whether or not an assistant is configured.
 
 Every rule above stays where it is. On top of them, a field edit, a lock and a
-purge by id ask the deployment's access policy (:func:`require_row_write`), whose
-default allows what these rules allow. A write naming a row the caller may not read
+purge by id ask the deployment's access policy inside the write's transaction
+(:func:`checked_row_writes`), whose default allows what these rules allow. A write naming a row the caller may not read
 answers 404, as a read of it does (:func:`require_readable`).
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 
 import uuid
@@ -68,7 +70,7 @@ from trackinizer.server.api.session_identity import (
     session_reader,
 )
 from trackinizer.server.audience import person_audiences, reads_session
-from trackinizer.server.notify import tx
+from trackinizer.server.notify import guard_transactions
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.errors import NotFoundError
 from trackinizer.wire.audience import OPEN, PRIVATE
@@ -76,7 +78,7 @@ from trackinizer.wire.wire_service_accounts import is_service_address
 
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import AsyncGenerator, Collection
 
     from fastapi import Request
     from starlette.requests import HTTPConnection
@@ -89,19 +91,24 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SessionAccess",
+    "UncheckedWriteError",
     "check_row_write",
+    "checked_row_writes",
     "granted_audience",
     "require_attributable",
     "require_readable",
     "require_row_account",
     "require_row_purge",
-    "require_row_write",
     "require_session_access",
     "require_session_id_change",
     "require_session_row_write",
     "require_session_write_access",
     "resolve_asker",
 ]
+
+
+class UncheckedWriteError(RuntimeError):
+    """A :func:`checked_row_writes` block opened no transaction, so asked nothing."""
 
 
 type SessionAccess = Literal["read", "write", "input", "post"]
@@ -301,33 +308,51 @@ async def require_session_access(
     raise hidden_session(session.audience)
 
 
-async def require_row_write(
+@asynccontextmanager
+async def checked_row_writes(
     request: Request,
     identity: AuthIdentity,
-    target_id: uuid.UUID,
-) -> None:
-    """Ask the access policy whether the caller may write the row ``target_id``.
+    target_ids: Collection[uuid.UUID],
+) -> AsyncGenerator[None]:
+    """Ask the access policy, inside each write the block makes, about these rows.
 
-    Runs before the route's write, on a transaction of its own; a route that
-    already holds a connection calls :func:`check_row_write` on it instead.
+    Each transaction the block opens asks first whether the caller may write every
+    row of ``target_ids`` (axiom A8), so a refusal rolls the write back and a grant
+    the check read cannot move before the write commits. A read's transaction asks
+    too. A block that ends without opening one wrote, if at all, unasked, so it
+    fails closed. A route that already holds a connection calls
+    :func:`check_row_write` on it instead.
 
     Args:
       request: The request, which carries the store and its policy.
       identity: Authenticated caller.
-      target_id: The row a route is about to change or delete.
+      target_ids: The rows the block is about to change or delete.
+
+    Yields:
+      item: (nothing; the block's writes are checked).
 
     Raises:
       AccessDeniedError: The policy refuses; the app answers 403.
+      UncheckedWriteError: The block ended without opening a transaction; the app
+        answers 500, as for any defect.
 
     """
     principal = await request_principal(request, identity)
-    store = get_store(request)
-    async with store.engine.acquire() as conn, tx(conn):
-        await check_row_write(
-            conn,
-            store.access_policy,
+    asked = _Asked()
+    async with guard_transactions(
+        partial(
+            _check_rows,
+            policy=get_store(request).access_policy,
             principal=principal,
-            target_id=target_id,
+            target_ids=tuple(target_ids),
+            asked=asked,
+        ),
+    ):
+        yield
+    # Reached only when the block ended without raising.
+    if not asked.ran:
+        raise UncheckedWriteError(
+            "A checked write opened no transaction to check it in.",
         )
 
 
@@ -559,12 +584,33 @@ class _Row:
     audience: str | None
 
 
+@dataclass(slots=True, kw_only=True)
+class _Asked:
+    """Whether one :func:`checked_row_writes` block's check has run."""
+
+    ran: bool = False
+
+
 def _not_held(audience: str) -> HTTPException:
     """Build the refusal of a session opened into an audience the caller may not."""
     return HTTPException(
         status_code=403,
         detail={"code": "audience_not_held", "audience": audience},
     )
+
+
+async def _check_rows(
+    conn: Conn,
+    *,
+    policy: AccessPolicy,
+    principal: Principal,
+    target_ids: tuple[uuid.UUID, ...],
+    asked: _Asked,
+) -> None:
+    """Ask ``policy`` on ``conn`` whether ``principal`` may write each row."""
+    asked.ran = True
+    for target_id in target_ids:
+        await check_row_write(conn, policy, principal=principal, target_id=target_id)
 
 
 async def _require_asker_reads(

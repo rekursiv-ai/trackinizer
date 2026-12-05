@@ -49,9 +49,12 @@ __all__ = [
     "NOTIFICATION_BUFFER",
     "NOTIFY_CHANNEL",
     "SSE_PING",
+    "TX_GUARDS",
     "Hears",
     "Notification",
+    "TxGuard",
     "changed_id",
+    "guard_transactions",
     "iter_changed_ids",
     "iter_sse_events",
     "mark_filed",
@@ -97,6 +100,15 @@ NOTIFICATION_BUFFER: ContextVar[list[Notification] | None] = ContextVar(
     default=None,
 )
 
+type TxGuard = Callable[[Conn], Awaitable[None]]
+"""A check run first inside a transaction, on its connection; it raises to refuse."""
+
+TX_GUARDS: ContextVar[tuple[TxGuard, ...]] = ContextVar(
+    "trackinizer_tx_guards",
+    default=(),
+)
+"""The guards each :func:`tx` in the current context runs right after ``BEGIN``."""
+
 
 @asynccontextmanager
 async def tx(conn: Conn) -> AsyncGenerator[None]:
@@ -110,6 +122,9 @@ async def tx(conn: Conn) -> AsyncGenerator[None]:
     ``ROLLBACK`` sent right after, crashing asyncpg's parser and swallowing the
     real error the caller is mid-raise on. ``BEGIN``/``COMMIT`` follow a
     *successful* statement, so they stay on the simple path.
+
+    Right after ``BEGIN`` it runs the guards :func:`guard_transactions` set, so a
+    guard's refusal rolls the transaction back before it writes anything.
 
     The error-path ``ROLLBACK`` is best-effort. The statement that aborted the
     transaction can also leave the connection itself dead, so even the
@@ -128,6 +143,8 @@ async def tx(conn: Conn) -> AsyncGenerator[None]:
     """
     await conn.execute("BEGIN")
     try:
+        for guard in TX_GUARDS.get():
+            await guard(conn)
         yield
     except BaseException:
         with suppress(*_DEAD_CONN_ERRORS):
@@ -135,6 +152,26 @@ async def tx(conn: Conn) -> AsyncGenerator[None]:
         raise
     else:
         await conn.execute("COMMIT")
+
+
+@asynccontextmanager
+async def guard_transactions(guard: TxGuard) -> AsyncGenerator[None]:
+    """Run ``guard`` first inside each transaction :func:`tx` opens in the block.
+
+    A write outside :func:`tx` is not guarded; every store write opens one.
+
+    Args:
+      guard: The check; it gets the transaction's connection and raises to refuse.
+
+    Yields:
+      item: (nothing; the block's transactions are guarded).
+
+    """
+    token = TX_GUARDS.set((*TX_GUARDS.get(), guard))
+    try:
+        yield
+    finally:
+        TX_GUARDS.reset(token)
 
 
 @asynccontextmanager

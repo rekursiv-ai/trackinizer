@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Final
 from unittest.mock import AsyncMock
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
@@ -28,6 +29,7 @@ from trackinizer.server.api import code_routes
 from trackinizer.server.api.conftest import install_identity, make_test_identity
 from trackinizer.server.api.session_identity import session_reader
 from trackinizer.server.auth import AuthIdentity
+from trackinizer.server.notify import tx
 from trackinizer.server.store.code_store import SnapshotOwnerError
 from trackinizer.wire.audience import AUDIENCES, OPEN, PRIVATE
 from trackinizer.wire.wire_code import (
@@ -49,6 +51,7 @@ from trackinizer.wire.wire_code import (
 if TYPE_CHECKING:
     import httpx2
 
+    from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.auth import Role
     from trackinizer.server.store.core import Store
 
@@ -375,7 +378,7 @@ async def test_snapshot_write_checks_both_records_and_staff_replacement(
     )
     head = _unit_snapshot(record)
     readable = AsyncMock()
-    put = AsyncMock(return_value=head)
+    put = AsyncMock(side_effect=partial(_written, head))
     monkeypatch.setattr(code_routes, "require_readable", readable)
     monkeypatch.setattr(code_routes, "put_snapshot", put)
 
@@ -483,6 +486,18 @@ def _unit_snapshot(record: UUID) -> CodeSnapshot:
         updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         files=[],
     )
+
+
+async def _written(
+    result: object,
+    engine: DatabaseEngine,
+    *args: object,
+    **kwargs: object,
+) -> object:
+    """Answer ``result`` from a transaction on ``engine``, as ``put_snapshot`` does."""
+    del args, kwargs
+    async with engine.acquire() as conn, tx(conn):
+        return result
 
 
 if __name__ == "__main__":

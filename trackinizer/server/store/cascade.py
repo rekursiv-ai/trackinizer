@@ -20,6 +20,7 @@ from treekle import from_plain
 
 import asyncpg
 
+from trackinizer.server.access_policy import Resource
 from trackinizer.server.notify import (
     NOTIFICATION_BUFFER,
     Notification,
@@ -715,6 +716,12 @@ class _CascadeAuditMixin(_StoreShared):
         sessions, whose routing name is their owner. Wrap the transaction in
         ``notify_after_commit``.
 
+        The access policy forgets the row's grants in the same transaction
+        (``on_purge``), taking its own lock after the caller's row lock, as
+        ``on_create`` takes it after a create's. An account change or audience move
+        takes the policy's lock before the row's, so either can still deadlock with
+        a purge of the same row.
+
         Args:
           conn: The connection, inside the transaction that locked the row.
           target_id: Inquiry to delete.
@@ -766,6 +773,12 @@ class _CascadeAuditMixin(_StoreShared):
                 api_key_id=api_key_id,
                 actor=actor,
             )
+        await self.access_policy.on_purge(
+            conn,
+            resource=Resource(kind="inquiry", id=str(target_id)),
+            actor=actor,
+            api_key_id=api_key_id,
+        )
         await conn.execute("DELETE FROM inquiries WHERE id = $1", target_id)
         return cause
 

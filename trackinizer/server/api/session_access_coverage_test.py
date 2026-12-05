@@ -1,6 +1,9 @@
 """Unit coverage for session write guards and transactional policy checks."""
 
+from __future__ import annotations
+
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException, Request
@@ -16,7 +19,13 @@ from trackinizer.conftest import (
 from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import session_access
 from trackinizer.server.api.conftest import make_test_identity
+from trackinizer.server.notify import tx
 from trackinizer.types.inquiries import AgentSession
+
+
+if TYPE_CHECKING:
+    from trackinizer.server.auth import AuthIdentity
+    from trackinizer.server.store.core import Store
 
 
 @pytest.mark.parametrize("key", [None, UUID(int=1), UUID(int=2)])
@@ -56,11 +65,11 @@ async def test_row_write_asks_policy_inside_transaction(
     identity, target_id = make_test_identity(), uuid4()
     if deny and account is not None:
         with pytest.raises(AccessDeniedError, match="write grant"):
-            await session_access.require_row_write(request, identity, target_id)
+            await _write_one(store, request, identity, target_id)
         assert executed_sql(engine.conn) == ["BEGIN", "ROLLBACK"]
     else:
-        await session_access.require_row_write(request, identity, target_id)
-        assert executed_sql(engine.conn) == ["BEGIN", "COMMIT"]
+        await _write_one(store, request, identity, target_id)
+        assert executed_sql(engine.conn) == ["BEGIN", "UPDATE written", "COMMIT"]
     engine.conn.fetchval.assert_awaited_once_with(
         "SELECT account FROM inquiries WHERE id = $1",
         target_id,
@@ -152,6 +161,45 @@ async def test_absent_row_purge_does_not_require_ownership() -> None:
     )
     assert engine.conn.fetchrow.await_count == 1
     assert executed_sql(engine.conn) == []
+
+
+@pytest.mark.asyncio
+async def test_a_block_that_writes_outside_a_transaction_fails_closed() -> None:
+    """Its write went unasked, so the block raises rather than answer success."""
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=True)
+    store.access_policy = policy
+    request = Request(
+        {
+            "type": "http",
+            "app": SimpleNamespace(state=SimpleNamespace(store=store)),
+            "state": {},
+        },
+    )
+
+    with pytest.raises(session_access.UncheckedWriteError, match="no transaction"):
+        async with (
+            session_access.checked_row_writes(request, make_test_identity(), [uuid4()]),
+            store.engine.acquire() as conn,
+        ):
+            await conn.execute("UPDATE written")
+
+    assert (policy.of("check"), executed_sql(engine.conn)) == ([], ["UPDATE written"])
+
+
+async def _write_one(
+    store: Store,
+    request: Request,
+    identity: AuthIdentity,
+    target_id: UUID,
+) -> None:
+    """Write once inside a block checked for ``target_id``, as a route does."""
+    async with (
+        session_access.checked_row_writes(request, identity, [target_id]),
+        store.engine.acquire() as conn,
+        tx(conn),
+    ):
+        await conn.execute("UPDATE written")
 
 
 if __name__ == "__main__":

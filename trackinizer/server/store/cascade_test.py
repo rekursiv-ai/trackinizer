@@ -13,6 +13,7 @@ import asyncpg
 import pytest
 
 from trackinizer.conftest import (
+    RecordingPolicy,
     executed_sql,
     make_conn,
     make_store,
@@ -20,6 +21,7 @@ from trackinizer.conftest import (
     queue_field_rows,
     set_field_row,
 )
+from trackinizer.server.access_policy import Resource
 from trackinizer.server.notify import NOTIFICATION_BUFFER, notify_after_commit
 from trackinizer.server.store import cascade
 from trackinizer.server.store.change_id_slot import set_client_change_id
@@ -104,6 +106,32 @@ class TestPurge:
             str(target_id),
             str(parent_id),
         ]
+
+
+class TestPurgeAsksThePolicy:
+    @pytest.mark.asyncio
+    async def test_it_forgets_the_rows_grants_after_its_lock_and_before_the_delete(
+        self,
+    ) -> None:
+        """The policy's lock comes after the row's, as a create's does."""
+        conn = make_conn()
+        queue_field_rows(conn, {"kind": "Issue", "owner": None})
+        store, _engine = make_store(conn)
+        policy = RecordingPolicy()
+        store.access_policy = policy
+        target, key = new_uuid(), new_uuid()
+
+        await store.purge(target, api_key_id=key, actor="alice")
+
+        assert policy.calls == [
+            ("on_purge", (Resource(kind="inquiry", id=str(target)), "alice", key)),
+        ]
+        (sent,) = policy.sent
+        assert sent[0] == "BEGIN"
+        assert not [s for s in sent if "DELETE FROM inquiries" in s]
+        locked = conn.fetchrow.await_args_list[0].args[0]
+        assert locked == "SELECT kind, owner FROM inquiries WHERE id = $1 FOR UPDATE"
+        assert [s for s in executed_sql(conn) if "DELETE FROM inquiries" in s]
 
 
 class TestEmitChangePingsSayWhetherAChatFiledTheRow:

@@ -32,7 +32,7 @@ from trackinizer.server.api._routes_shared import (
     parse_seq_ranges,
 )
 from trackinizer.server.api.locks import require_writable
-from trackinizer.server.api.session_access import require_row_purge, require_row_write
+from trackinizer.server.api.session_access import checked_row_writes, require_row_purge
 from trackinizer.server.api.session_identity import (
     change_pings,
     hidden_session,
@@ -556,14 +556,14 @@ async def delete_inquiry_route(
     """
     await require_writable(request, identity, [target_id], include_peers=True)
     await require_row_purge(request, identity, target_id)
-    await require_row_write(request, identity, target_id)
     store = get_store(request)
-    change_id = await store.purge(
-        target_id,
-        api_key_id=identity.api_key_id,
-        actor=req.actor or identity.email,
-        reason=req.reason,
-    )
+    async with checked_row_writes(request, identity, [target_id]):
+        change_id = await store.purge(
+            target_id,
+            api_key_id=identity.api_key_id,
+            actor=req.actor or identity.email,
+            reason=req.reason,
+        )
     return {
         "id": str(target_id),
         "change_id": None if change_id is None else str(change_id),
