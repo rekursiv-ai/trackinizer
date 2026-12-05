@@ -261,6 +261,7 @@ def test_a_handler_is_read_as_written_even_when_a_factory_built_it() -> None:
 def test_the_scan_reads_every_mutating_verb_of_a_route() -> None:
     router = APIRouter()
     router.get("/read")(code_missing_route)
+    router.get("/page")(_Page())
     router.post("/made")(create_edge_route)
     router.api_route("/both", methods=["PUT", "DELETE"])(code_missing_route)
 
@@ -291,9 +292,13 @@ def _router_routes(router: APIRouter) -> Iterator[tuple[APIRoute, str]]:
 
 def _verbs(path: str, route: APIRoute) -> Iterator[tuple[tuple[str, str], bool]]:
     """Yield each mutating verb of ``route`` at ``path``, and whether it asks."""
-    asks = _asks_policy(route.endpoint)
-    for method in sorted((route.methods or set[str]()) & _MUTATING):
-        yield (method, path), asks
+    methods = sorted((route.methods or set[str]()) & _MUTATING)
+    # Read only a writer's handler: a read route's endpoint may be an object with
+    # no source (web.py's pages), and ``main()`` adds those to the shared app.
+    if methods:
+        asks = _asks_policy(route.endpoint)
+        for method in methods:
+            yield (method, path), asks
 
 
 def _asks_policy(endpoint: Callable[..., object]) -> bool:
@@ -315,6 +320,13 @@ def _calls_check(tree: ast.AST) -> bool:
         )
         for node in ast.walk(tree)
     )
+
+
+class _Page:
+    """A read route's endpoint as an object, which ``inspect`` finds no source for."""
+
+    async def __call__(self) -> str:
+        return "page"
 
 
 if __name__ == "__main__":
