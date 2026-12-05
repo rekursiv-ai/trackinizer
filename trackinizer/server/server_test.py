@@ -529,7 +529,6 @@ def test_configure_logging_hands_basicconfig_the_level_and_format(
 def test_the_app_gets_its_static_dir_and_its_oauth_routes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    fresh_app: FastAPI,
 ) -> None:
     webs: list[dict[str, object]] = []
 
