@@ -23,8 +23,8 @@ from treekle import from_plain
 
 import pytest
 
-from trackinizer.conftest import make_store
-from trackinizer.server.access_policy import Principal
+from trackinizer.conftest import RecordingPolicy, executed_sql, make_store
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import code_routes
 from trackinizer.server.api.conftest import install_identity, make_test_identity
 from trackinizer.server.api.session_identity import session_reader
@@ -407,6 +407,50 @@ async def test_snapshot_write_checks_both_records_and_staff_replacement(
     )
 
 
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+async def test_a_snapshot_write_asks_the_policy_about_its_record_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    deny: bool,
+) -> None:
+    """First in the write's transaction, so a refusal files no code."""
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _BOB
+    app = FastAPI()
+    app.state.store = store
+    request = Request({"type": "http", "app": app})
+    principal = Principal(email=_ADA, role="writer")
+    request.state.access_principal = principal
+    record = UUID(int=1)
+    body = CodeSnapshotPut(owner=_ADA, private=False, parent_record_id=None, files={})
+    monkeypatch.setattr(code_routes, "require_readable", AsyncMock())
+    monkeypatch.setattr(
+        code_routes,
+        "put_snapshot",
+        AsyncMock(side_effect=partial(_written, _unit_snapshot(record))),
+    )
+    identity = make_test_identity(email=_ADA)
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await code_routes.code_put_snapshot_route(record, body, request, identity)
+    else:
+        await code_routes.code_put_snapshot_route(record, body, request, identity)
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        record,
+    )
+    assert policy.of("check") == [
+        (principal, Resource(kind="inquiry", id=str(record), account=_BOB), "write"),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "UPDATE written", "COMMIT"]
+    )
+
+
 @pytest.mark.parametrize("found", [False, True])
 async def test_code_reads_forward_access_context_and_hide_missing_resources(
     monkeypatch: pytest.MonkeyPatch,
@@ -497,6 +541,7 @@ async def _written(
     """Answer ``result`` from a transaction on ``engine``, as ``put_snapshot`` does."""
     del args, kwargs
     async with engine.acquire() as conn, tx(conn):
+        await conn.execute("UPDATE written")
         return result
 
 

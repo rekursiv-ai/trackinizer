@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, cast
 from unittest.mock import AsyncMock, patch
 
 import asyncio
 import dataclasses
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.routing import APIRoute
 from treekle import from_plain
 
 import pytest
 
-from trackinizer.conftest import make_store, new_uuid, set_field_row
+from trackinizer.conftest import (
+    RecordingPolicy,
+    executed_sql,
+    make_store,
+    new_uuid,
+    set_field_row,
+)
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
+from trackinizer.server.api import edit
 from trackinizer.server.api.conftest import TEST_USER_EMAIL, make_test_identity
 from trackinizer.server.api.edit import _run_compare_and_set
 from trackinizer.server.auth import AuthIdentity
 from trackinizer.server.notify import tx
-from trackinizer.wire.bodies import FieldSet
+from trackinizer.wire.bodies import FieldMutation, FieldOp, FieldSet
 from trackinizer.wire.routes import inquiry_field_path, inquiry_field_routes
 
 
@@ -71,12 +80,15 @@ def test_no_agentsession_ended_field_route() -> None:
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from fastapi.testclient import TestClient
 
     from trackinizer.conftest import FakeEngine
     from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
     from trackinizer.types.inquiries import Inquiry
+    from trackinizer.wire.json_types import MutableJSON
 
 
 class TestRoutes:
@@ -581,20 +593,25 @@ class TestRoutes:
             "A session's cli_session_id is changed by the key that opened it"
         )
 
-    def test_put_and_delete_of_a_cost_axis_overwrite_it(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
-        client, store, _engine = route_client
+    @pytest.mark.asyncio
+    async def test_put_and_delete_of_a_cost_axis_overwrite_it(self) -> None:
+        store, _engine = make_store()
+        request = _field_request(store)
         target = new_uuid()
         set_axis = AsyncMock(side_effect=partial(_written, store.engine, new_uuid()))
         with patch.object(store, "set_cost_axis", set_axis):
-            path = inquiry_field_path("marginal_cost_agent_usd").format(
-                target_id=target,
+            await _field_handler("set_marginal_cost_agent_usd_route")(
+                target,
+                FieldSet[float](value=1.25, actor="u", reason="r"),
+                request,
+                _IDENTITY,
             )
-            put = client.put(path, json={"value": 1.25, "actor": "u", "reason": "r"})
-            deleted = client.request("DELETE", path, json={"actor": "u"})
-        assert (put.status_code, deleted.status_code) == (200, 200)
+            await _field_handler("unset_marginal_cost_agent_usd_route")(
+                target,
+                FieldMutation(actor="u"),
+                request,
+                _IDENTITY,
+            )
         assert [c.args for c in set_axis.await_args_list] == [
             (target, "agent_usd", 1.25),
             (target, "agent_usd", 0.0),
@@ -616,24 +633,23 @@ class TestRoutes:
             "expected is not valid for field 'title'"
         )
 
-    def test_transition_judgement_route(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
-        client, store, _engine = route_client
+    @pytest.mark.asyncio
+    async def test_transition_judgement_route(self) -> None:
+        store, _engine = make_store()
         target = new_uuid()
         transition = AsyncMock(side_effect=partial(_written, store.engine, new_uuid()))
         with patch.object(store, "transition_judgement", transition):
-            r = client.put(
-                inquiry_field_path("judgement").format(target_id=target),
-                json={
-                    "value": "proven",
-                    "mode": "cas",
-                    "expected": "unproven",
-                    "actor": "u",
-                },
+            await _field_handler("set_judgement_route")(
+                target,
+                FieldSet[str](
+                    value="proven",
+                    mode="cas",
+                    expected="unproven",
+                    actor="u",
+                ),
+                _field_request(store),
+                _IDENTITY,
             )
-        assert r.status_code == 200, r.text
         assert transition.await_args is not None
         assert transition.await_args.args == (target,)
         assert transition.await_args.kwargs["expected_from"] == "unproven"
@@ -767,6 +783,80 @@ async def test_app_compare_and_set_preserves_objects_audit_and_noop(
     )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+@pytest.mark.parametrize(
+    ("handler", "column", "body"),
+    [
+        ("set_description_route", "description", FieldSet[str](value="d")),
+        ("patch_labels_route", "labels", FieldOp[str](op="add", value="x")),
+        ("unset_description_route", "description", FieldMutation()),
+    ],
+    ids=["put", "patch", "delete"],
+)
+async def test_each_field_write_asks_the_policy_about_its_row_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: str,
+    column: str,
+    body: FieldMutation,
+    deny: bool,
+) -> None:
+    """First in the write's transaction, so a refusal writes nothing."""
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _HOLDER
+    route = next(route for route in inquiry_field_routes() if route.column == column)
+    method = route.add_method if isinstance(body, FieldOp) else route.set_method
+    assert isinstance(method, str)
+    monkeypatch.setattr(edit, "require_writable", AsyncMock())
+    monkeypatch.setattr(edit, "require_session_row_write", AsyncMock())
+    monkeypatch.setattr(
+        store,
+        method,
+        AsyncMock(side_effect=partial(_written, store.engine, new_uuid())),
+    )
+    target = new_uuid()
+    write = partial(_field_handler(handler), target, body, _field_request(store))
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await write(_IDENTITY)
+    else:
+        await write(_IDENTITY)
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        target,
+    )
+    assert policy.of("check") == [
+        (_CALLER, Resource(kind="inquiry", id=str(target), account=_HOLDER), "write"),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "UPDATE written", "COMMIT"]
+    )
+
+
+def _field_request(store: Store) -> Request:
+    """Return a request serving ``store`` to a caller the request already found."""
+    served = FastAPI()
+    served.state.store = store
+    request = Request({"type": "http", "app": served})
+    request.state.access_principal = _CALLER
+    return request
+
+
+def _field_handler(name: str) -> Callable[..., Awaitable[MutableJSON]]:
+    """Return the field router's handler ``name``, as its factory built it."""
+    [found] = [
+        route.endpoint
+        for route in edit.router.routes
+        if isinstance(route, APIRoute) and route.name == name
+    ]
+    return cast("Callable[..., Awaitable[MutableJSON]]", found)
+
+
 async def _written(
     engine: DatabaseEngine,
     result: object,
@@ -776,7 +866,16 @@ async def _written(
     """Answer ``result`` from a transaction, as the store write it stands for does."""
     del args, kwargs
     async with engine.acquire() as conn, tx(conn):
+        await conn.execute("UPDATE written")
         return result
+
+
+_IDENTITY: Final = make_test_identity()
+_CALLER: Final = Principal(email=TEST_USER_EMAIL, role="writer")
+"""The caller as the request has already found them, so no test asks for groups."""
+
+_HOLDER: Final = "ada@example.com"
+"""Who holds the row the policy is asked about; not the caller."""
 
 
 if __name__ == "__main__":

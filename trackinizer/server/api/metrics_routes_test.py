@@ -8,7 +8,7 @@ exception handlers, and the response serializer all in the path.
 from __future__ import annotations
 
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, cast
 from unittest.mock import AsyncMock
 
 import json
@@ -20,8 +20,8 @@ from treekle import from_plain, json_loads
 
 import pytest
 
-from trackinizer.conftest import make_store
-from trackinizer.server.access_policy import Principal
+from trackinizer.conftest import RecordingPolicy, executed_sql, make_store
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import metrics_routes
 from trackinizer.server.api.conftest import make_test_identity
 from trackinizer.server.notify import tx
@@ -44,8 +44,11 @@ from trackinizer.wire.wire_metrics_query import (
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     import httpx2
 
+    from trackinizer.conftest import FakeEngine
     from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
 
@@ -706,6 +709,49 @@ async def test_metric_mask_query_and_write_preserve_selection_and_zero_value(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+@pytest.mark.parametrize("route", ["log", "write"])
+async def test_each_metric_write_asks_the_policy_about_its_experiment_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    deny: bool,
+) -> None:
+    """First in the write's transaction, so a refusal writes nothing."""
+    request, store, principal = _unit_metrics_request()
+    engine = cast("FakeEngine", store.engine)
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _HOLDER
+    method, result, call = _METRIC_WRITES[route]
+    written = AsyncMock(side_effect=partial(_written, store.engine, result))
+    monkeypatch.setattr(metrics_routes, "require_readable", AsyncMock())
+    monkeypatch.setattr(store, method, written)
+    experiment = uuid.UUID(int=1)
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await call(request, experiment)
+    else:
+        await call(request, experiment)
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        experiment,
+    )
+    assert policy.of("check") == [
+        (
+            principal,
+            Resource(kind="inquiry", id=str(experiment), account=_HOLDER),
+            "write",
+        ),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "UPDATE written", "COMMIT"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_metric_routes_reject_misplaced_write_controls_before_store_access() -> (
     None
 ):
@@ -801,7 +847,36 @@ async def _written(
     """Answer ``result`` from a transaction, as the store write it stands for does."""
     del args, kwargs
     async with engine.acquire() as conn, tx(conn):
+        await conn.execute("UPDATE written")
         return result
+
+
+async def _log(request: Request, experiment: uuid.UUID) -> object:
+    return await metrics_routes.log_metrics_route(
+        experiment,
+        LogMetricsRequest(points=[MetricPoint(key="loss", step=0, value=1.0)]),
+        request,
+        make_test_identity(),
+    )
+
+
+async def _write(request: Request, experiment: uuid.UUID) -> object:
+    masks = [MetricMaskClause(axis="key", op="is", value="loss")]
+    return await metrics_routes.write_metrics_route(
+        experiment,
+        MetricQueryRequest(masks=masks, write=0.5),
+        request,
+        make_test_identity(),
+    )
+
+
+_HOLDER: Final = "ada@example.com"
+"""Who holds the experiment the policy is asked about; not the caller."""
+
+_METRIC_WRITES: Final[
+    dict[str, tuple[str, object, Callable[[Request, uuid.UUID], Awaitable[object]]]]
+] = {"log": ("log_metrics", (1, 0), _log), "write": ("write_metrics_masked", 1, _write)}
+"""Each metric write route: the store write it makes, its answer, and its call."""
 
 
 if __name__ == "__main__":

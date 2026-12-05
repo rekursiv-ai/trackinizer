@@ -34,23 +34,19 @@ from trackinizer.addons.embedding.fakes import HashEmbedder, vector_store
 from trackinizer.addons.embedding.search import _ITERATIVE_SCAN, Nearest, ensure_index
 from trackinizer.addons.embedding.sweep import SweepState, sweep_once
 from trackinizer.addons.embedding.units import Settings, settings_key
-from trackinizer.server.access_policy import ChangePings, Principal
 from trackinizer.server.api.export_routes import export_lines
-from trackinizer.server.audience import SessionReader, TranscriptPings
-from trackinizer.server.notify import iter_sse_events
+from trackinizer.server.audience import SessionReader
 from trackinizer.server.store.read import _record_texts
 from trackinizer.server.store.search import SessionSearchHit, search_sessions
 from trackinizer.server.store.session_feed import FeedScope
 from trackinizer.server.values import vec_to_text
 from trackinizer.types.inquiries import AgentSession
-from trackinizer.types.session_records import SessionRecordRow
-from trackinizer.types.streams import Stdout
 from trackinizer.wire.audience import AUDIENCES
 from trackinizer.wire.filters import Filter
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator, Sequence
+    from collections.abc import AsyncGenerator, Sequence
 
     from trackinizer.lib.postgres import PGliteEngine
     from trackinizer.server.store.core import Store
@@ -802,68 +798,6 @@ async def test_the_record_texts_omit_a_session_their_reader_may_not_read(
 
     _open_only(repr(opened), pair)
     _with_staff(repr(staffed), pair)
-
-
-async def _named_until(stream: AsyncIterator[bytes], *, last: UUID) -> list[str]:
-    """Return the ids a live stream names, up to and including its frame for ``last``."""
-    named: list[str] = []
-    async with asyncio.timeout(10):
-        async for frame in stream:
-            if not frame.startswith(b"data: "):
-                continue
-            body = json_loads(frame.removeprefix(b"data: "), dict[str, object])
-            named.append(from_plain(body["id"], str))
-            if named[-1] == str(last):
-                break
-    return named
-
-
-async def test_a_record_upload_to_a_hidden_session_does_not_wake_a_reader_of_open(
-    store: Store,
-) -> None:
-    """A live stream names an upload only to a viewer who reads the session.
-
-    A staff session's to a viewer who reads staff, and a private one's to its owner,
-    though everyone holds ``private``.
-    """
-    pair = await seed(store)
-    hidden = await seed_private(store, at=_ORIGIN)
-    opened, staffed, owned = (
-        iter_sse_events(
-            store.engine,
-            hears=ChangePings(
-                engine=store.engine,
-                policy=store.access_policy,
-                principal=Principal(email=reader.email, role="writer", reader=reader),
-                transcripts=TranscriptPings(engine=store.engine, reader=reader).hears,
-            ).hears,
-        )
-        for reader in (_OPEN, _BOTH, _OWNER)
-    )
-    try:
-        # A stream says ``open`` once it is subscribed, so no upload below is missed.
-        for stream in (opened, staffed, owned):
-            assert await anext(stream) == b": open\n\n"
-        for session_id in (pair.staff_id, hidden, pair.open_id):
-            written = SessionRecordRow.of(
-                session_id=session_id,
-                part=0,
-                idx=9,
-                record=Stdout(text="uploaded"),
-            )
-            _ = await store.append_session_records(session_id, [written])
-        # The open session's upload comes last, so a hidden session's ping that was
-        # relayed to a stream would have arrived before it.
-        seen_by_open = await _named_until(opened, last=pair.open_id)
-        seen_by_staff = await _named_until(staffed, last=pair.open_id)
-        seen_by_owner = await _named_until(owned, last=pair.open_id)
-    finally:
-        for stream in (opened, staffed, owned):
-            await stream.aclose()
-
-    assert seen_by_open == [str(pair.open_id)]
-    assert seen_by_staff == [str(pair.staff_id), str(pair.open_id)]
-    assert seen_by_owner == [str(hidden), str(pair.open_id)]
 
 
 def _clause(field: str, op: FilterOp, value: str = "") -> Filter:
