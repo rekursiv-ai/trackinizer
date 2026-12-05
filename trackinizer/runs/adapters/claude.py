@@ -78,7 +78,7 @@ class ClaudeAdapter:
         root = os.environ.get("CLAUDE_CONFIG_DIR", "")
         if root:
             return Path(root) / "projects"
-        return Path.home() / ".claude" / "projects"  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+        return Path.home() / ".claude" / "projects"
 
     def session_dirs(self) -> Iterable[Path]:
         """Return the directories this CLI writes sessions under."""

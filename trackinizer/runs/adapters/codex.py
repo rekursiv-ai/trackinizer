@@ -83,7 +83,7 @@ class CodexAdapter:
         home = os.environ.get("CODEX_HOME", "")
         if home:
             return Path(home) / "sessions"
-        return Path.home() / ".codex" / "sessions"  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+        return Path.home() / ".codex" / "sessions"
 
     def session_dirs(self) -> Iterable[Path]:
         """Return the directories this CLI writes sessions under."""
