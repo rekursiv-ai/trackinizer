@@ -58,6 +58,8 @@ ASSISTANT_KEYS: Final = frozenset(
         "highlight_mentions",
         "terminal_font_size",
         "terminal_tab_chords",
+        "keys_ctrl_p",
+        "keys_ctrl_c_interrupts",
         "home",
         "assistant_prompt",
         "cli_folder",
@@ -89,26 +91,6 @@ _Name = Annotated[str, StringConstraints(max_length=200)]
 _Text = Annotated[str, StringConstraints(max_length=100_000)]
 _Colour = Annotated[str, StringConstraints(pattern=r"^#[0-9a-f]{6}$")]
 _HostName = Annotated[str, StringConstraints(pattern=rf"^$|{NAME_PATTERN}")]
-
-GNOME_PALETTE: Final = (
-    "#171421",
-    "#c01c28",
-    "#26a269",
-    "#a2734c",
-    "#12488b",
-    "#a347ba",
-    "#2aa1b3",
-    "#d0cfcc",
-    "#5e5c64",
-    "#f66151",
-    "#33d17a",
-    "#e9ad0c",
-    "#2a7bde",
-    "#c061cb",
-    "#33c7de",
-    "#ffffff",
-)
-"""GNOME Terminal 3.58's "GNOME" palette, ANSI colours 0 to 15 (``docs/retro_ui.md``)."""
 
 type TabColor = Literal[
     "grey",
@@ -314,16 +296,6 @@ class TerminalColors(_Strict):
     """Bold text in colours 0 to 7 shows in 8 to 15."""
 
 
-_GREEN_ON_BLACK: Final = TerminalColors(
-    text="#00ff00",
-    background="#000000",
-    bold=None,
-    palette=list(GNOME_PALETTE),
-    bold_is_bright=True,
-)
-"""GNOME Terminal's "Green on black" over its GNOME palette, bold drawn bright."""
-
-
 class ChatView(_Strict):
     """How Chat draws a chat: which view, and what each view shows of it.
 
@@ -358,12 +330,6 @@ class ChatView(_Strict):
     """Whether each run of tool calls Chat groups under one line starts open, its
     calls listed under it, or folded to that line, as it does until the person
     opens them."""
-
-    messages: Literal["open", "folded"] = "folded"
-    """Whether each message between agents, or from the person to agents, starts
-    open, its words shown, or folded to its one line, as it does until the person
-    opens them. Another agent's, drawn among a chat's own lines, starts folded
-    either way, and one to the person, an answer, open."""
 
     nested: bool = False
     """Whether every chat's tabs draw, among their lines, the work of the agents each
@@ -459,14 +425,15 @@ class Preferences(_Strict):
         ),
         json_schema_extra=SETTING,
     )
-    terminal_colors: TerminalColors = Field(
-        default=_GREEN_ON_BLACK,
+    terminal_colors: TerminalColors | None = Field(
+        default=None,
         description=(
-            "The browser terminal's colours, which the Hacker skin draws in too: "
-            "text, background and bold, the 16-colour palette (ANSI 0 to 15), and "
-            "whether bold text in colours 0 to 7 shows in 8 to 15. GNOME Terminal's "
-            "Green on black over its GNOME palette until changed. In light mode a "
-            "set on a dark background gives way to GNOME's light one."
+            "The colours of the browser terminal and Chat's Terminal view: text, "
+            "background and bold, the 16-colour palette (ANSI 0 to 15), and whether "
+            "bold text in colours 0 to 7 shows in 8 to 15, as GNOME Terminal's "
+            "profile names them. Null follows the app's theme, its text, ground and "
+            "ANSI colours. In light mode a set on a dark background gives way to "
+            "GNOME's light one."
         ),
         json_schema_extra=SETTING,
     )
@@ -563,6 +530,25 @@ class Preferences(_Strict):
         ),
         json_schema_extra=SETTING,
     )
+    keys_ctrl_p: bool = Field(
+        default=True,
+        description=(
+            "⌘P on a Mac, Ctrl+P elsewhere, opens Go to file… in the file explorer; "
+            "off, the browser gets it and prints the page. Ctrl+P in the box's "
+            "search of sent messages (Ctrl+R) still moves to the next match."
+        ),
+        json_schema_extra=SETTING,
+    )
+    keys_ctrl_c_interrupts: bool = Field(
+        default=False,
+        description=(
+            "Ctrl+C, on every platform and never ⌘C, interrupts the agent's turn "
+            "as Esc and Stop do, while nothing is selected and the keyboard is not "
+            "on a link, button, menu, dialog or terminal; otherwise Ctrl+C copies "
+            "as usual."
+        ),
+        json_schema_extra=SETTING,
+    )
     home: Literal["graph", "empty"] = Field(
         default="graph",
         description=(
@@ -606,8 +592,9 @@ class Preferences(_Strict):
             "How Chat draws a chat: its own lines or the terminal's rows (view), how "
             "much of the tool calls shows (density), whether reasoning shows "
             "(thinking), how much of a tool's output shows (output_lines), when "
-            "each line was written (times), and whether each group of tool calls "
-            "(tool_groups) and each message (messages) starts open or folded."
+            "each line was written (times), whether each group of tool calls starts "
+            "open or folded (tool_groups), and whether the work of the agents each "
+            "tab's agent spawned shows among its lines (nested)."
         ),
         json_schema_extra=SETTING,
     )
@@ -783,7 +770,8 @@ def stored_preferences(stored: object) -> Preferences:
         column's CHECK allows no other JSON), or None.
 
     Returns:
-      preferences: Every key; one stored under a name no longer known is ignored.
+      preferences: Every key; one stored under a name no longer known is ignored,
+        and so is an option of Chat's view no longer known.
 
     """
     known = {
@@ -795,6 +783,17 @@ def stored_preferences(stored: object) -> Preferences:
         ).items()
         if key in Preferences.model_fields
     }
+    # ChatView forbids keys it lacks, so a retired option still stored would
+    # fail every read of the user's preferences; a write drops it.
+    if "chat_view" in known:
+        known["chat_view"] = {
+            option: value
+            for option, value in from_plain(
+                known["chat_view"],
+                dict[str, object],
+            ).items()
+            if option in ChatView.model_fields
+        }
     return Preferences.model_validate(known)
 
 

@@ -38,30 +38,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "theme": "dark",
     "skin": "default",
     "scanlines": True,
-    "terminal_colors": {
-        "text": "#00ff00",
-        "background": "#000000",
-        "bold": None,
-        "palette": [
-            "#171421",
-            "#c01c28",
-            "#26a269",
-            "#a2734c",
-            "#12488b",
-            "#a347ba",
-            "#2aa1b3",
-            "#d0cfcc",
-            "#5e5c64",
-            "#f66151",
-            "#33d17a",
-            "#e9ad0c",
-            "#2a7bde",
-            "#c061cb",
-            "#33c7de",
-            "#ffffff",
-        ],
-        "bold_is_bright": True,
-    },
+    "terminal_colors": None,
     "chat_side": "left",
     "app_bar": "top",
     "app_bar_width": 220,
@@ -75,6 +52,8 @@ _DEFAULTS: dict[str, JsonValue] = {
     "highlight_mentions": True,
     "terminal_font_size": "13px",
     "terminal_tab_chords": False,
+    "keys_ctrl_p": True,
+    "keys_ctrl_c_interrupts": False,
     "home": "graph",
     "assistant_prompt": "sagent",
     "cli_folder": "",
@@ -86,7 +65,6 @@ _DEFAULTS: dict[str, JsonValue] = {
         "output_lines": "tool",
         "times": False,
         "tool_groups": "folded",
-        "messages": "folded",
         "nested": False,
     },
     "autofix": True,
@@ -202,22 +180,54 @@ def test_a_skin_is_one_of_the_named_looks() -> None:
         Preferences.model_validate({"skin": "cyber"})
 
 
-def test_terminal_colors_are_gnome_green_on_black_until_changed_and_hold_a_terminals_shape() -> (
+_GREEN_ON_BLACK: Final[dict[str, JsonValue]] = {
+    "text": "#00ff00",
+    "background": "#000000",
+    "bold": None,
+    "palette": [
+        "#171421",
+        "#c01c28",
+        "#26a269",
+        "#a2734c",
+        "#12488b",
+        "#a347ba",
+        "#2aa1b3",
+        "#d0cfcc",
+        "#5e5c64",
+        "#f66151",
+        "#33d17a",
+        "#e9ad0c",
+        "#2a7bde",
+        "#c061cb",
+        "#33c7de",
+        "#ffffff",
+    ],
+    "bold_is_bright": True,
+}
+"""GNOME Terminal's Green on black over its GNOME palette: the old default, now a set
+a user may have saved."""
+
+
+def test_terminal_colors_follow_the_theme_until_a_set_is_saved_which_is_kept_as_saved() -> (
     None
 ):
-    colors = stored_preferences(None).terminal_colors
-    assert (colors.text, colors.background, colors.bold) == ("#00ff00", "#000000", None)
-    assert (colors.palette[1], colors.palette[14], colors.bold_is_bright) == (
-        "#c01c28",
-        "#33c7de",
-        True,
-    )
+    # Nothing stored, as for everyone who never picked one: no set, so the UI draws the theme's.
+    assert stored_preferences(None).terminal_colors is None
+    assert stored_preferences({"theme": "light"}).terminal_colors is None
+    # A stored set reads back whole, the old default included: it may have been chosen.
+    kept = stored_preferences({"terminal_colors": _GREEN_ON_BLACK}).terminal_colors
+    assert kept is not None
+    assert kept.model_dump() == _GREEN_ON_BLACK
     assert "terminal_colors" in ASSISTANT_KEYS
-    whole = colors.model_dump()
+
+
+def test_a_saved_terminal_set_holds_a_terminals_shape() -> None:
+    whole = _GREEN_ON_BLACK
     tango = ["#2e3436", *["#cc0000"] * 15]
     chosen = Preferences.model_validate(
         {"terminal_colors": {**whole, "palette": tango, "bold": "#ffffff"}},
     ).terminal_colors
+    assert chosen is not None
     assert (chosen.palette, chosen.bold, chosen.text) == (tango, "#ffffff", "#00ff00")
     for wrong in (
         {**whole, "palette": tango[:15]},
@@ -232,10 +242,35 @@ def test_terminal_colors_are_gnome_green_on_black_until_changed_and_hold_a_termi
             Preferences.model_validate({"terminal_colors": wrong})
 
 
-def test_terminal_colors_default_is_a_copy_each_time() -> None:
-    first = stored_preferences(None).terminal_colors
-    first.palette[0] = "#ffffff"
-    assert stored_preferences(None).terminal_colors.palette[0] == "#171421"
+@pytest.mark.asyncio
+async def test_a_null_terminal_set_takes_the_stored_one_away_so_the_theme_draws_again() -> (
+    None
+):
+    conn = cast(
+        MockConnection,
+        AsyncMock(fetchrow=AsyncMock(return_value={"preferences": {}})),
+    )
+    written = await write_preferences(
+        cast("Conn", conn),
+        user_id=_USER,
+        change={"terminal_colors": None},
+    )
+    assert written is not None
+    assert written.terminal_colors is None
+    conn.fetchrow.assert_awaited_once_with(
+        "UPDATE users SET preferences = "
+        "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
+        "WHERE id = $3 RETURNING preferences",
+        {},
+        [
+            "terminal_colors",
+            "chat_style",
+            "chat_tool_calls",
+            "chat_provider",
+            "terminal_placement",
+        ],
+        _USER,
+    )
 
 
 def test_scanlines_are_on_until_the_user_turns_them_off() -> None:
@@ -349,7 +384,6 @@ _TERMINAL: Final = {
     "output_lines": [3, 1],
     "times": True,
     "tool_groups": "open",
-    "messages": "open",
     "nested": True,
 }
 """A ``chat_view`` that sets every option away from its default."""
@@ -368,6 +402,14 @@ def test_chat_draws_its_own_lines_until_the_user_picks_another_view() -> None:
     )
 
 
+def test_a_stored_chat_view_option_no_longer_known_is_ignored() -> None:
+    # Chat's view dropped its messages option (Dan: messages are collapsed by
+    # default); a row that stored one still reads, keeping the options it knows.
+    read = stored_preferences({"chat_view": {"messages": "open", "thinking": True}})
+    chat_view = from_plain(_DEFAULTS["chat_view"], dict[str, JsonValue])
+    assert read.chat_view.model_dump() == {**chat_view, "thinking": True}
+
+
 @pytest.mark.parametrize(
     "view",
     [
@@ -381,8 +423,7 @@ def test_chat_draws_its_own_lines_until_the_user_picks_another_view() -> None:
         {"times": 1},
         {"tool_groups": "closed"},
         {"tool_groups": False},
-        {"messages": "closed"},
-        {"messages": False},
+        {"messages": "open"},
         {"theme": "dark"},
     ],
 )
@@ -473,6 +514,25 @@ def test_a_terminal_font_size_is_px_or_pt(size: str) -> None:
 def test_any_other_terminal_font_size_is_refused(size: str) -> None:
     with pytest.raises(pydantic.ValidationError):
         Preferences.model_validate({"terminal_font_size": size})
+
+
+def test_the_app_keeps_ctrl_p_until_the_user_or_their_agent_leaves_it_to_print() -> (
+    None
+):
+    assert stored_preferences(None).keys_ctrl_p is True
+    assert stored_preferences({"keys_ctrl_p": False}).keys_ctrl_p is False
+    assert "keys_ctrl_p" in ASSISTANT_KEYS
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"keys_ctrl_p": "no"})
+
+
+def test_ctrl_c_copies_until_the_user_or_their_agent_makes_it_interrupt() -> None:
+    assert stored_preferences(None).keys_ctrl_c_interrupts is False
+    stored = stored_preferences({"keys_ctrl_c_interrupts": True})
+    assert stored.keys_ctrl_c_interrupts is True
+    assert "keys_ctrl_c_interrupts" in ASSISTANT_KEYS
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"keys_ctrl_c_interrupts": "yes"})
 
 
 def test_the_app_bar_is_pinned_until_the_user_or_their_agent_unpins_it() -> None:
