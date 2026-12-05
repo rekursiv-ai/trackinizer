@@ -341,13 +341,14 @@ async def publish_artifact_content(
             ),
             int,
         )
+        revision_row = SubmitArtifact(
+            title=f"{body.title} (revision {revision})",
+            description=body.summary,
+            status="complete",
+            account=author,
+        )
         artifact_id = await store.submit_artifact(
-            SubmitArtifact(
-                title=f"{body.title} (revision {revision})",
-                description=body.summary,
-                status="complete",
-                account=author,
-            ),
+            revision_row,
             api_key_id=api_key_id,
             actor=author,
             conn=conn,

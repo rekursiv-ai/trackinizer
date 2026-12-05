@@ -1040,7 +1040,8 @@ conversation (a person's line is an agent message from its poster, then the
 assistant's tool calls, results and answers), read with the ordinary session
 routes. There is no separate chat store. A chat is private to its members: its
 starter, the people they share it with and whoever `TRACKINIZER_CHAT_ORGS` lets in
-(Forking below) read it and post into it, and every session read refuses anyone
+(Forking below) read it, some of them post into it (Forking and Sharing below), and
+every session read refuses anyone
 else, an admin included (section 1.21). Its starter hides it from all but the people
 it is shared with (`POST /api/sessions/<uuid>/audience`, `private`) and shows it
 again; once the assistant has read a `staff` session into it for a member, it is
@@ -1063,17 +1064,17 @@ with no live API key is 409 `no_key`.
 
 `GET /api/chats/<uuid>` returns `{conversation_id, session_id, title, account, live,
 forks, forked_from, forks_on_typing, audience, may_post, may_hide, shared_with,
-may_share, may_delete}` and is 404
+writers, may_share, may_delete}` and is 404
 until the assistant has opened the session, and 410 `chat_deleted` once it was
 deleted (Deleting below); any signed-in user may
 read it, which is how a chat opens by link, though only its members read its
 records. It is browser only. A chat that the caller's own key opened is found for
 its starter only. Its `session_id` is the assistant's session under the id whenever
 one exists, and `account` is the chat's starter (Forking below). `shared_with` lists the emails
-the chat is shared with, oldest share first,
-and is empty for anyone but its starter and an admin; `audience` is the chat's,
+the chat is shared with, oldest share first, and `writers` those of them that
+write; both are empty for anyone but its starter and an admin; `audience` is the chat's,
 `may_post` whether the caller posts into it (its starter, the people it is shared
-with and, under `domain`, its organisation, while they read it; Forking below),
+with who write and, under `domain`, its organisation, while they read it; Forking below),
 `may_hide` whether the caller may hide it or show it again (its starter, unless it
 is `staff`), and `may_share` and `may_delete` whether the caller may share it and
 delete it (Sharing and Deleting below).
@@ -1103,7 +1104,8 @@ starter's organisation is; `single` makes every user one organisation, and only 
 server whose users are all one organisation sets it. Anyone else reads none of the
 chat. A line goes to the starter's own run, on their host, under its sender's
 name, so only some members post into it: its starter, the people it is shared with
-and, under `domain`, the starter's organisation. Anyone else's post, of any `kind`,
+whom its starter lets write (Sharing below) and, under `domain`, the starter's
+organisation. Anyone else's post, of any `kind`,
 every other member's on a `single` server included, is 403
 `{"detail": {"code": "chat_not_shared", "message": ...}}` and queues
 nothing, whether the conversation is named by `conversation_id` or by the
@@ -1133,9 +1135,15 @@ A fork of a chat that was since deleted keeps its lines, and its `forked_from` i
 null.
 
 Sharing. `PUT /api/chats/<uuid>/shares/<email>` (writer role, browser only) shares a
-chat with one person, who then reads it and posts into it as its starter does;
-`DELETE` of the same path stops sharing it, so they read none of it from then on and
-their next line is refused while their earlier lines
+chat with one person, who then reads it. With `?writes=true` they also post into it
+as its starter does: a line, a slash line or a stop, a start from a canvas holding
+it, and their agents' messages to its agent. Without it the share reads only, and
+each of those is 403 `chat_not_shared`; they fork the chat to continue. A `PUT`
+again changes only `writes`, and only when it names `writes`: one without it
+keeps what the share has. A share made before the server took
+`writes` keeps write. The head's `writers` lists the shares that write, for the
+starter and an admin. `DELETE` of the same path stops sharing it, so they read none
+of it from then on and their next line is refused while their earlier lines
 stay. The email is stored lowercase; a malformed one is 422. A share follows the
 conversation, whatever sessions it holds. Only the chat's starter (Forking above says
 who that is) shares it; the starter or an admin unshares it. An admin's share, to
@@ -1144,7 +1152,7 @@ share lets its person read the chat and an admin reads no one else's. A `staff` 
 is shared only with a person who holds `staff` now, else 409
 `{"detail": {"code": "chat_staff_only"}}`. An API key is 403, and anyone else is 403
 `chat_not_starter`; a chat the caller cannot find is 404.
-Either again changes nothing. The answer is the chat's shares, a JSON array of
+A `DELETE` again changes nothing. The answer is the chat's shares, a JSON array of
 emails, oldest share first.
 
 Deleting. `DELETE /api/chats/<uuid>` (writer role) deletes a whole chat: every

@@ -262,17 +262,22 @@ class ChatHead(BaseModel):
 
     may_post: bool
     """Whether the caller posts into the chat: its starter, a person it is shared
-    with or, on a ``domain`` server, a member of the starter's organisation, who
-    reads it. Any other reader's line is refused with 403 ``chat_not_shared``, and
-    they fork an ``open`` chat to continue instead."""
+    with whom its starter lets write or, on a ``domain`` server, a member of the
+    starter's organisation, who reads it. Any other reader's line is refused with 403
+    ``chat_not_shared``, and they fork an ``open`` chat to continue instead."""
 
     may_hide: bool
     """Whether the caller may make the chat ``private`` or ``open`` again: its starter,
     while it is not ``staff``."""
 
     shared_with: list[str]
-    """The emails the chat is shared with, oldest share first: each reads it and posts
-    into it as its starter does. Empty for anyone but the starter and an admin."""
+    """The emails the chat is shared with, oldest share first: each reads it. Empty for
+    anyone but the starter and an admin."""
+
+    writers: list[str] = Field(default_factory=list)
+    """Those of ``shared_with`` its starter lets write, who post into it as its starter
+    does; the rest read only. Empty for anyone but the starter and an admin, and
+    from a server that predates the field."""
 
     may_share: bool
     """Whether the caller may share the chat and stop sharing it: its starter alone.
