@@ -4,7 +4,8 @@ Every write, and the question of which blobs are missing, names an ``owner``: th
 caller's own email, or any for a caller who holds ``staff``. A read answers 404 for a
 snapshot the caller may not read, as for one that does not exist, so a private
 snapshot is never revealed; :mod:`~trackinizer.server.store.code_store` says who
-reads which.
+reads which. Filing a record's snapshot also asks the access policy whether the
+caller may write that record.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from trackinizer.server.api._deps import get_store
-from trackinizer.server.api.session_access import require_readable
+from trackinizer.server.api.session_access import require_readable, require_row_write
 from trackinizer.server.api.session_identity import request_principal, session_reader
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.store.code_store import (
@@ -143,6 +144,9 @@ async def code_put_snapshot_route(
     _require_owner(identity, owner=body.owner)
     named = (record_id, body.parent_record_id)
     await require_readable(request, identity, [row for row in named if row is not None])
+    # Not instead of the owner rule above, which says whose code it is: this asks
+    # whether the caller may write the record the code is filed on.
+    await require_row_write(request, identity, record_id)
     try:
         return await put_snapshot(
             get_store(request).engine,

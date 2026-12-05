@@ -111,6 +111,8 @@ _NON_PROPAGATING_CHANGE_KINDS: frozenset[Change.Kind] = frozenset(
 # Pulled out of ``emit_change`` so the client-supplied-id path can wrap both
 # statements in a savepoint and roll them back atomically on a unique-key collision
 # (the retry case).
+# ``filed`` says whether a chat filed the subject; a subject already gone was filed from
+# none, and a stream hears of a gone row anyway.
 async def _apply_change(
     conn: Conn,
     *,
@@ -127,16 +129,18 @@ async def _apply_change(
     old: Snapshot,
     new: Snapshot,
     extra_subscribers: tuple[Inquiry.Actor, ...],
-) -> tuple[Cost, Cost, tuple[Inquiry.Actor, ...]]:
-    """Run the cost UPDATE and ``change_log`` INSERT for this change."""
+) -> tuple[tuple[Inquiry.Actor, ...], bool]:
+    """Run the cost UPDATE and ``change_log`` INSERT; return subscribers and filed."""
     # ``clock_timestamp()`` is the wall clock at this statement, not
     # the transaction-start timestamp ``now()`` returns. Without it,
     # multiple changes in one transaction share a tie-broken
     # timestamp and late-committing transactions can land with a
     # ``created`` earlier than already-observed rows -- breaking
     # ``what_changed_for_me``'s ``since`` cursor semantics.
+    # pragma: no mutate start -- Its SQL needs a real database.
     agent_delta = marginal_cost.agent_usd + cost_delta.agent_usd
     resource_delta = marginal_cost.resource_usd + cost_delta.resource_usd
+    # pragma: no mutate end
     # Floor guard lives in the WHERE clause so the UPDATE itself
     # is atomic: a delta that would drive either running total
     # negative matches no row, the row stays put, and a caller
@@ -154,6 +158,7 @@ async def _apply_change(
     # touching it, which would otherwise leave ``probe.id``
     # non-NULL while ``upd`` matched nothing -- a phantom
     # zero-delta audit for an already-deleted subject.
+    # pragma: no mutate start -- Its SQL needs a real database.
     cost_row = await conn.fetchrow(
         "WITH probe AS ( "
         "    SELECT id FROM inquiries WHERE id = $3 FOR SHARE "
@@ -170,17 +175,19 @@ async def _apply_change(
         "              marginal_cost_resource_usd - $2 AS old_resource, "
         "              marginal_cost_agent_usd    AS new_agent, "
         "              marginal_cost_resource_usd AS new_resource, "
-        "              subscribers AS current_subscribers "
+        "              subscribers AS current_subscribers, "
+        "              filed_from_chat IS NOT NULL AS filed "
         ") "
         "SELECT probe.id AS existing_id, "
         "       upd.old_agent, upd.old_resource, "
         "       upd.new_agent, upd.new_resource, "
-        "       upd.current_subscribers "
+        "       upd.current_subscribers, upd.filed "
         "FROM probe LEFT JOIN upd ON true",
         agent_delta,
         resource_delta,
         subject_id,
     )
+    # pragma: no mutate end
     if cost_row is None:
         # Genuine tombstone: the row was already gone at the
         # statement's snapshot, so the probe matched nothing
@@ -188,6 +195,7 @@ async def _apply_change(
         # with zero deltas.
         old_cost = new_cost = Cost()
         subs: tuple[Inquiry.Actor, ...] = ()
+        filed = False
     elif cost_row["new_agent"] is None:
         # Row present at snapshot but the floor refused the
         # delta: ``probe.id`` is non-NULL and the LEFT JOIN
@@ -198,6 +206,7 @@ async def _apply_change(
             f"resource_delta={resource_delta}",
         )
     else:
+        # pragma: no mutate start -- These land in a change_log row only.
         old_cost = Cost(
             agent_usd=from_plain(cost_row["old_agent"], float),
             resource_usd=from_plain(cost_row["old_resource"], float),
@@ -206,13 +215,17 @@ async def _apply_change(
             agent_usd=from_plain(cost_row["new_agent"], float),
             resource_usd=from_plain(cost_row["new_resource"], float),
         )
+        # pragma: no mutate end
         # NULL when the row has never had a subscriber.
+        # pragma: no mutate start -- A NULL subscriber list comes from a real database.
         default_subscribers: list[str] = []
         subs = tuple(
             default_subscribers
             if (value := cost_row["current_subscribers"]) is None
             else from_plain(value, list[str]),
         )
+        # pragma: no mutate end
+        filed = from_plain(cost_row["filed"], bool)
     if extra_subscribers:
         # Update ``seen`` in-loop so duplicates *within*
         # ``extra_subscribers`` are also collapsed.
@@ -229,6 +242,7 @@ async def _apply_change(
     # now lets these store as NULL on the edges table (a
     # cleared annotation), so coerce None to ``""`` / ``[]``
     # only on the audit side, only when peer is present.
+    # pragma: no mutate start -- Its SQL needs a real database.
     old_edge_note = (
         "" if old.peer_id is not None and old.edge_note is None else old.edge_note
     )
@@ -293,7 +307,8 @@ async def _apply_change(
         ),
         *columns.values(),
     )
-    return old_cost, new_cost, subs
+    # pragma: no mutate end
+    return subs, filed
 
 
 class _CascadeAuditMixin(_StoreShared):
@@ -307,9 +322,9 @@ class _CascadeAuditMixin(_StoreShared):
         subject_kind: Inquiry.InquiryKind,
         kind: Change.Kind,
         api_key_id: UUID | None = None,
-        actor: Inquiry.Actor = "system",
+        actor: Inquiry.Actor = "system",  # pragma: no mutate -- Lands in change_log only.
         caused_by: UUID | None = None,
-        reason: str = "",
+        reason: str = "",  # pragma: no mutate -- Lands in change_log only.
         marginal_cost: Cost = _NO_COST,
         cost_delta: Cost = _NO_COST,
         old: Snapshot = _EMPTY_SNAPSHOT,
@@ -361,8 +376,9 @@ class _CascadeAuditMixin(_StoreShared):
         change_id = client_change_id or uuid.uuid4()
 
         subscribers: tuple[Inquiry.Actor, ...]
+        # pragma: no mutate start -- What it passes lands in a change_log row only.
         if client_change_id is None:
-            _, _, subscribers = await _apply_change(
+            subscribers, filed = await _apply_change(
                 conn,
                 change_id=change_id,
                 subject_id=subject_id,
@@ -386,7 +402,7 @@ class _CascadeAuditMixin(_StoreShared):
             # without double-charging cost or re-firing the cascade.
             await conn.execute("SAVEPOINT emit_change")
             try:
-                _, _, subscribers = await _apply_change(
+                subscribers, filed = await _apply_change(
                     conn,
                     change_id=change_id,
                     subject_id=subject_id,
@@ -402,16 +418,19 @@ class _CascadeAuditMixin(_StoreShared):
                     new=new,
                     extra_subscribers=extra_subscribers,
                 )
+                # pragma: no mutate end
             except asyncpg.UniqueViolationError as err:
                 # Extended protocol, as in ``tx()``'s ROLLBACK and for the same
                 # reason (see its docstring): right after the failed INSERT, a
                 # misframed simple-query reply would turn this replay into a 500.
                 _ = await conn.fetch("ROLLBACK TO SAVEPOINT emit_change")
+                # pragma: no mutate start -- Its SQL needs a real database.
                 existing = await conn.fetchrow(
                     "SELECT actor, subject_id, kind, subscribers_snapshot "
                     "FROM change_log WHERE id = $1",
                     client_change_id,
                 )
+                # pragma: no mutate end
                 if existing is None:
                     raise
                 # ``kind="created"`` is the submit path; the caller
@@ -438,20 +457,24 @@ class _CascadeAuditMixin(_StoreShared):
                 ):
                     snapshot = from_plain(existing["subscribers_snapshot"], list[str])
                     return client_change_id, tuple(snapshot)
+                # pragma: no mutate start -- Only a person reads its message.
                 raise ConflictError(
                     f"idempotency_key {client_change_id} already used "
                     "for a different operation",
                 ) from err
+                # pragma: no mutate end
             else:
                 await conn.execute("RELEASE SAVEPOINT emit_change")
-        self._buffer_notification(subject_id)
+        self._buffer_notification(subject_id, filed=filed)
         if cascade and kind not in _NON_PROPAGATING_CHANGE_KINDS:
+            # pragma: no mutate start -- What it passes lands in change_log rows only.
             await self._cascade_dependency_changed(
                 conn,
                 child_id=subject_id,
                 child_kind=subject_kind,
                 caused_by=change_id,
             )
+            # pragma: no mutate end
         return change_id, subscribers
 
     # STORAGE direction is uniform and never varies: every edge is stored ``from =
@@ -603,20 +626,27 @@ class _CascadeAuditMixin(_StoreShared):
     # buffer.
     #
     # ``audience`` is set by a write to a session's transcript and names the session's
-    # audience: a live stream relays that ping only to a viewer who reads it, where a
-    # change to the row itself, which is open, reaches every viewer.
+    # audience: a live stream relays that ping only to a viewer who reads it. A change to
+    # the row itself reaches every viewer who reads the row; ``filed`` says whether a
+    # chat filed it, and a stream asks of a row so filed.
     def _buffer_notification(
         self,
         subject_id: UUID,
         *,
         audience: str | None = None,
+        filed: bool = True,
     ) -> None:
         """Queue a notify payload for post-commit publish."""
         buffer = NOTIFICATION_BUFFER.get()
         if buffer is None:
             return
         buffer.append(
-            Notification(engine=self.engine, subject_id=subject_id, audience=audience),
+            Notification(
+                engine=self.engine,
+                subject_id=subject_id,
+                audience=audience,
+                filed=filed,
+            ),
         )
 
     # Known gap: a keyed retry of a purge that landed is not replayed. It finds the

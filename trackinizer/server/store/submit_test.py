@@ -99,7 +99,7 @@ class TestSubmit:
         ch, payload = engine.notify_calls[0]
         assert ch == NOTIFY_CHANNEL
         decoded = json_loads(payload, dict[str, object])
-        assert decoded == {"id": str(issue_id)}
+        assert decoded == {"id": str(issue_id), "filed": False}
 
     @pytest.mark.asyncio
     async def test_submit_idempotency_change_log_race_returns_winner(self) -> None:

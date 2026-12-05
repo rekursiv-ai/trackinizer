@@ -252,11 +252,18 @@ class TestCreate:
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
         client, _store, engine = route_client
-        # The write gate finds no unreadable endpoint; then ``add_edge``:
-        # lookup_kind(from) + insert_edge[lookup_kind(to), cycle-check, INSERT
-        # RETURNING]. A ``proves`` citation (Paper -> Belief) is the only edge
-        # family that carries a ``valence``.
-        engine.conn.fetchval.side_effect = [None, "Paper", "Belief", False, new_uuid()]
+        # The write gate finds no unreadable endpoint and the policy no source row
+        # to ask about; then ``add_edge``: lookup_kind(from) + insert_edge[
+        # lookup_kind(to), cycle-check, INSERT RETURNING]. A ``proves`` citation
+        # (Paper -> Belief) is the only edge family that carries a ``valence``.
+        engine.conn.fetchval.side_effect = [
+            None,
+            None,
+            "Paper",
+            "Belief",
+            False,
+            new_uuid(),
+        ]
         r = client.post(
             f"/api/edges/{new_uuid()}/proves/{new_uuid()}",
             json={"actor": "u", "note": "load-bearing", "valence": 0.5},
@@ -271,7 +278,14 @@ class TestCreate:
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
         client, _store, engine = route_client
-        engine.conn.fetchval.side_effect = [None, "Issue", "Issue", False, new_uuid()]
+        engine.conn.fetchval.side_effect = [
+            None,
+            None,
+            "Issue",
+            "Issue",
+            False,
+            new_uuid(),
+        ]
         r = client.post(f"/api/edges/{new_uuid()}/narrows/{new_uuid()}", json={})
         body = json_loads(r.content, dict[str, object])
         assert r.status_code == 200
@@ -285,9 +299,12 @@ class TestBatch:
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
         client, _store, engine = route_client
-        # The write gate over every endpoint, then two edges, each:
-        # lookup_kind(from) + lookup_kind(to) + cycle + INSERT RETURNING.
+        # The write gate over every endpoint, the policy's lookup of each source,
+        # then two edges, each: lookup_kind(from) + lookup_kind(to) + cycle +
+        # INSERT RETURNING.
         engine.conn.fetchval.side_effect = [
+            None,
+            None,
             None,
             "Issue",
             "Issue",
@@ -620,14 +637,18 @@ class TestCoverageRoutesAndCli:
             # PUT .../note: set_edge_annotation FOR UPDATE fetchrow.
             _edge_row(from_id=source_id, to_id=target_id),
         )
-        # Each write's gate finds no unreadable endpoint; the POST's add_edge
-        # reads the two kinds, the cycle check and the INSERT.
+        # Each write's gate finds no unreadable endpoint and the policy no source
+        # row; the POST's add_edge reads the two kinds, the cycle check and the
+        # INSERT.
         engine.conn.fetchval.side_effect = [
+            None,
             None,
             "Issue",
             "Issue",
             False,
             new_uuid(),
+            None,
+            None,
             None,
             None,
         ]

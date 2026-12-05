@@ -754,12 +754,14 @@ class TestRoutes:
         self,
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
-        """SSE relays every NOTIFY payload as ``{"id": "<uuid>"}``.
+        """SSE relays every NOTIFY payload its viewer hears as ``{"id": "<uuid>"}``.
 
-        Viewer-gated reads, and every change reaches every viewer; the one
-        exception, a ping about a session's transcript, is the next test's.
+        Viewer-gated reads, and a change to a row reaches each viewer who reads
+        the row, which the database says this one does; a ping about a session's
+        transcript is the next test's.
         """
         client, _store, engine = route_client
+        engine.conn.fetchval = AsyncMock(return_value=True)
         first = new_uuid()
         second = new_uuid()
         engine.listen_messages = [
@@ -818,10 +820,11 @@ class TestRoutes:
 
         def _build(path: str) -> bytes:
             engine = FakeEngine()
+            engine.conn.fetchval = AsyncMock(return_value=True)
             engine.listen_messages = [json.dumps({"id": str(subject_id)})]
             app = FastAPI()
             app.state.engine = engine
-            app.state.store = AsyncMock()
+            app.state.store, _ = make_store(engine.conn)
             if path.startswith("/api/web/"):
                 web.attach(app)
             else:

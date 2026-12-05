@@ -34,11 +34,11 @@ from trackinizer.server.api._routes_shared import (
 from trackinizer.server.api.locks import require_writable
 from trackinizer.server.api.session_access import require_row_purge, require_row_write
 from trackinizer.server.api.session_identity import (
+    change_pings,
     hidden_session,
     request_principal,
     session_reader,
 )
-from trackinizer.server.audience import TranscriptPings
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.notify import iter_sse_events
 from trackinizer.server.primitives import lookup_kinds
@@ -581,9 +581,9 @@ async def change_log_stream_route(
     """Stream change ids over SSE.
 
     Shares ``iter_sse_events`` with ``/api/web/subscribe`` so both emit
-    one wire shape; offline catch-up uses ``GET /api/change_log``. A record
-    written to a session's transcript is streamed only to a caller who reads
-    that session.
+    one wire shape; offline catch-up uses ``GET /api/change_log``. A row's id
+    is streamed only to a caller who reads the row, and a record written to a
+    session's transcript only to a caller who reads that session.
 
     Args:
       request: FastAPI request object for middleware access.
@@ -600,13 +600,7 @@ async def change_log_stream_route(
     )
     engine = cast(DatabaseEngine, state_data["engine"])
     return StreamingResponse(
-        iter_sse_events(
-            engine,
-            hears=TranscriptPings(
-                engine=engine,
-                reader=session_reader(request, identity),
-            ).hears,
-        ),
+        iter_sse_events(engine, hears=(await change_pings(request, identity)).hears),
         media_type="text/event-stream",
     )
 

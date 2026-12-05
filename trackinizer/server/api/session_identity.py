@@ -9,9 +9,9 @@ import uuid
 
 from fastapi import HTTPException
 
-from trackinizer.server.access_policy import Principal
+from trackinizer.server.access_policy import ChangePings, Principal
 from trackinizer.server.api._deps import get_assistant, get_chat_orgs, get_store
-from trackinizer.server.audience import SessionReader, caller_reader
+from trackinizer.server.audience import SessionReader, TranscriptPings, caller_reader
 from trackinizer.server.auth import Role
 from trackinizer.server.config import Config
 from trackinizer.types.inquiries import AgentSession
@@ -104,6 +104,32 @@ async def request_principal(request: Request, identity: AuthIdentity) -> Princip
     )
     request.state.access_principal = principal
     return principal
+
+
+async def change_pings(request: Request, identity: AuthIdentity) -> ChangePings:
+    """Say which changes a live stream opened by ``identity`` tells them of.
+
+    A row's change by its read grant, as :func:`request_principal` finds the caller
+    when the stream opens; a write to a session's transcript by the transcript test.
+
+    Args:
+      request: The request opening the stream, which carries the store.
+      identity: Authenticated viewer.
+
+    Returns:
+      pings: Whose ``hears`` a change stream asks of each change.
+
+    """
+    store = get_store(request)
+    return ChangePings(
+        engine=store.engine,
+        policy=store.access_policy,
+        principal=await request_principal(request, identity),
+        transcripts=TranscriptPings(
+            engine=store.engine,
+            reader=session_reader(request, identity),
+        ).hears,
+    )
 
 
 def session_reader(

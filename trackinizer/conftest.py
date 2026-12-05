@@ -154,6 +154,7 @@ def make_conn() -> MockConnection:
                 "new_agent": old_agent + agent,
                 "new_resource": old_resource + resource,
                 "current_subscribers": list[str](),
+                "filed": False,
             }
         if field_queue:
             return field_queue.pop(0)

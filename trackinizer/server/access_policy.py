@@ -10,10 +10,15 @@ did, at the call sites that already check them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from time import monotonic
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID
 
+from treekle import from_plain
+
+from trackinizer.lib.postgres import DatabaseEngine
 from trackinizer.server.auth import Role
 from trackinizer.server.values import vetted_sql
 
@@ -26,6 +31,7 @@ __all__ = [
     "AccessDeniedError",
     "AccessPolicy",
     "Action",
+    "ChangePings",
     "DefaultPolicy",
     "Principal",
     "Resource",
@@ -244,6 +250,100 @@ def inquiry_read_filter(
         predicate,
         "))",
     )
+
+
+@dataclass(slots=True, kw_only=True)
+class ChangePings:
+    """Which changes a live stream tells its viewer of.
+
+    A change's ping names its inquiry, and the viewer hears of it when they read the
+    row as it stands (:func:`inquiry_read_filter`), or when the row is gone: a purge
+    leaves no grant to ask, and a page showing the row must drop it. A row no chat
+    filed, under a policy whose filter holds for every row, is read by every viewer,
+    so its ping is heard without asking. A write to a
+    session's transcript names the session's audience too, and ``transcripts`` says
+    whether the viewer reads that transcript. Each row's answer is asked of the
+    database once and kept for ``keep_sec``, so a grant moved while the stream is open
+    is heard within ``keep_sec``.
+
+    Attributes:
+      engine: The database the answers are asked of.
+      policy: The deployment's access policy.
+      principal: The stream's viewer, as the request that opened it found them.
+      transcripts: Whether the viewer hears of a write to a session's transcript,
+        given the session and the audience its ping names.
+      keep_sec: How long a row's answer is kept.
+      most_kept: How many answers are kept before every one is asked afresh.
+
+    """
+
+    engine: DatabaseEngine
+    policy: AccessPolicy
+    principal: Principal
+    transcripts: Callable[[UUID, str], Awaitable[bool]]
+    keep_sec: float = 30.0
+    most_kept: int = 4_096
+    _kept: dict[UUID, tuple[float, bool]] = field(default_factory=dict, init=False)
+
+    async def hears(self, subject_id: UUID, audience: str | None, filed: bool) -> bool:
+        """Say whether the viewer hears of a change to an inquiry.
+
+        Args:
+          subject_id: The inquiry that changed.
+          audience: For a write to a session's transcript, the audience its ping
+            names; ``None`` for a change to the row.
+          filed: Whether a chat may have filed the row; False only when its ping
+            says no chat did.
+
+        Returns:
+          heard: True when the viewer reads what changed.
+
+        """
+        if audience is not None:
+            return await self.transcripts(subject_id, audience)
+        # ``inquiry_read_filter`` adds only the chat filing test to the policy's
+        # filter; a term added there must be added here, or this opens what it hides.
+        if not filed and self._reads_every_row():
+            return True
+        now = monotonic()
+        kept = self._kept.get(subject_id)
+        if kept is not None and now - kept[0] < self.keep_sec:
+            return kept[1]
+        params: list[object] = [subject_id]
+        readable = inquiry_read_filter(
+            "$1::uuid",
+            policy=self.policy,
+            principal=self.principal,
+            params=params,
+        )
+        async with self.engine.acquire() as conn:
+            heard = from_plain(
+                await conn.fetchval(
+                    vetted_sql(
+                        "SELECT NOT EXISTS (SELECT 1 FROM inquiries WHERE id = $1::uuid) "
+                        "OR ",
+                        readable,
+                    ),
+                    *params,
+                ),
+                bool,
+            )
+        if len(self._kept) >= self.most_kept:
+            self._kept.clear()
+        self._kept[subject_id] = (now, heard)
+        return heard
+
+    def _reads_every_row(self) -> bool:
+        """Say whether the policy's own filter holds for every row the viewer asks of."""
+        return (
+            self.policy.read_filter(
+                "inquiry",
+                "readable_inquiry",
+                params=[],
+                principal=self.principal,
+            )
+            == "TRUE"
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

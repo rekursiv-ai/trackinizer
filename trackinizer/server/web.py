@@ -67,8 +67,11 @@ from trackinizer.server.access_policy import inquiry_read_filter
 from trackinizer.server.api._deps import get_assistant, get_store, tag_row
 from trackinizer.server.api._regex_guard import regex_failures_as_400
 from trackinizer.server.api._routes_shared import parse_fields
-from trackinizer.server.api.session_identity import request_principal, session_reader
-from trackinizer.server.audience import TranscriptPings
+from trackinizer.server.api.session_identity import (
+    change_pings,
+    request_principal,
+    session_reader,
+)
 from trackinizer.server.auth import AuthIdentity, current_user, require_role
 from trackinizer.server.notify import iter_sse_events, tx
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
@@ -817,8 +820,8 @@ async def web_subscribe(
     Forwards every ``NOTIFY_CHANNEL`` payload as ``{"id": "<uuid>"}``
     via :func:`iter_sse_events` -- shared with ``/api/change_log/stream``
     so both routes emit one wire shape. Gated at ``viewer`` like every
-    read route (see the Auth section of ``docs/design.md``). Every subscriber
-    sees every mutated id and the SPA decides what to fetch, except that a
+    read route (see the Auth section of ``docs/design.md``). A subscriber sees
+    the id of every mutated row it reads and the SPA decides what to fetch; a
     record written to a session's transcript is relayed only to a subscriber
     who reads that session.
 
@@ -830,14 +833,10 @@ async def web_subscribe(
       stream: Server-sent events of mutated node ids.
 
     """
-    engine = _state(request).engine
     return StreamingResponse(
         iter_sse_events(
-            engine,
-            hears=TranscriptPings(
-                engine=engine,
-                reader=session_reader(request, identity),
-            ).hears,
+            _state(request).engine,
+            hears=(await change_pings(request, identity)).hears,
         ),
         media_type="text/event-stream",
     )

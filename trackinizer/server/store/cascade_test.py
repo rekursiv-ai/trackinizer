@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock
 
 import json
@@ -19,6 +20,7 @@ from trackinizer.conftest import (
     queue_field_rows,
     set_field_row,
 )
+from trackinizer.server.notify import NOTIFICATION_BUFFER, notify_after_commit
 from trackinizer.server.store import cascade
 from trackinizer.server.store.change_id_slot import set_client_change_id
 from trackinizer.types.cost import Cost
@@ -26,7 +28,7 @@ from trackinizer.types.errors import ConflictError
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from trackinizer.mock_test_support import MockConnection
     from trackinizer.server.store.core import Store
@@ -104,6 +106,44 @@ class TestPurge:
         ]
 
 
+class TestEmitChangePingsSayWhetherAChatFiledTheRow:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("row_filed", "filed"),
+        [(True, True), (False, False), (None, False)],
+        ids=["filed", "unfiled", "gone"],
+    )
+    async def test_a_rows_ping_carries_what_its_update_returned(
+        self,
+        row_filed: bool | None,
+        filed: bool,
+    ) -> None:
+        """``None`` stands for a row already gone, which no stream asks of."""
+        conn = make_conn()
+        conn.fetchrow.side_effect = partial(
+            _cost_row_filed,
+            cast("Callable[..., Awaitable[object]]", conn.fetchrow.side_effect),
+            row_filed,
+        )
+        store, _engine = make_store(conn)
+        subject = new_uuid()
+        async with notify_after_commit():
+            buffer = NOTIFICATION_BUFFER.get()
+            assert buffer is not None
+            async with store.engine.acquire() as acquired:
+                await store.emit_change(
+                    acquired,
+                    subject_id=subject,
+                    subject_kind="Issue",
+                    kind="created",
+                )
+            store._buffer_notification(subject, audience="staff")
+            assert [(each.audience, each.filed) for each in buffer] == [
+                (None, filed),
+                ("staff", True),
+            ]
+
+
 class TestEmitChangeFloorIsAtomic:
     """``emit_change``'s negative-floor guard lives inside the UPDATE.
 
@@ -170,6 +210,7 @@ class TestEmitChangeFloorIsAtomic:
                     "new_agent": None,
                     "new_resource": None,
                     "current_subscribers": None,
+                    "filed": None,
                 }
             return None
 
@@ -239,6 +280,7 @@ class TestEmitChangeFloorIsAtomic:
                     "new_agent": None,
                     "new_resource": None,
                     "current_subscribers": None,
+                    "filed": None,
                 }
             # Legacy two-statement code path: the bare guarded UPDATE.
             # Returns no row to mirror "floor refused", matching the
@@ -588,6 +630,21 @@ def _sql(value: object) -> str:
     """Narrow a recorded mock argument before inspecting SQL text."""
     assert isinstance(value, str)
     return value
+
+
+async def _cost_row_filed(
+    stock: Callable[..., Awaitable[object]],
+    row_filed: bool | None,
+    sql: str,
+    *args: object,
+) -> object:
+    """Answer the cost update as ``stock`` does, its row filed as said; None is gone."""
+    row = await stock(sql, *args)
+    if "RETURNING" not in sql:
+        return row
+    if row_filed is None:
+        return None
+    return {**cast("dict[str, object]", row), "filed": row_filed}
 
 
 if __name__ == "__main__":

@@ -12070,7 +12070,7 @@
   },
   "/api/change_log/stream": {
    "get": {
-    "description": "Stream change ids over SSE.\n\nShares ``iter_sse_events`` with ``/api/web/subscribe`` so both emit\none wire shape; offline catch-up uses ``GET /api/change_log``. A record\nwritten to a session's transcript is streamed only to a caller who reads\nthat session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user identity, viewer-role-gated.\n\nReturns:\n  result: Server-sent events stream emitting change ids.",
+    "description": "Stream change ids over SSE.\n\nShares ``iter_sse_events`` with ``/api/web/subscribe`` so both emit\none wire shape; offline catch-up uses ``GET /api/change_log``. A row's id\nis streamed only to a caller who reads the row, and a record written to a\nsession's transcript only to a caller who reads that session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user identity, viewer-role-gated.\n\nReturns:\n  result: Server-sent events stream emitting change ids.",
     "operationId": "change_log_stream_route_api_change_log_stream_get",
     "responses": {
      "200": {
@@ -20524,7 +20524,7 @@
   },
   "/api/web/subscribe": {
    "get": {
-    "description": "SSE relay of mutated inquiry ids for the SPA.\n\nForwards every ``NOTIFY_CHANNEL`` payload as ``{\"id\": \"<uuid>\"}``\nvia :func:`iter_sse_events` -- shared with ``/api/change_log/stream``\nso both routes emit one wire shape. Gated at ``viewer`` like every\nread route (see the Auth section of ``docs/design.md``). Every subscriber\nsees every mutated id and the SPA decides what to fetch, except that a\nrecord written to a session's transcript is relayed only to a subscriber\nwho reads that session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n\nReturns:\n  stream: Server-sent events of mutated node ids.",
+    "description": "SSE relay of mutated inquiry ids for the SPA.\n\nForwards every ``NOTIFY_CHANNEL`` payload as ``{\"id\": \"<uuid>\"}``\nvia :func:`iter_sse_events` -- shared with ``/api/change_log/stream``\nso both routes emit one wire shape. Gated at ``viewer`` like every\nread route (see the Auth section of ``docs/design.md``). A subscriber sees\nthe id of every mutated row it reads and the SPA decides what to fetch; a\nrecord written to a session's transcript is relayed only to a subscriber\nwho reads that session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n\nReturns:\n  stream: Server-sent events of mutated node ids.",
     "operationId": "web_subscribe_api_web_subscribe_get",
     "responses": {
      "200": {
