@@ -10,6 +10,8 @@ from uuid import UUID
 import asyncio
 import logging
 
+from treekle import from_plain
+
 import pydantic
 import pytest
 
@@ -17,6 +19,7 @@ from trackinizer.sagent.journal.types import AgentMessage, stored_names
 from trackinizer.server import session_relay
 from trackinizer.server.session_relay import (
     BAD_FRAME,
+    NOT_UP,
     Allowed,
     HostRevokedError,
     InputRefusedError,
@@ -205,6 +208,7 @@ def _start(
     remote: bool = False,
     watcher: bool = False,
     fallback: Fallback | None = None,
+    told: Input | None = None,
 ) -> AgentProcess:
     return relay.start(
         session_id,
@@ -216,6 +220,7 @@ def _start(
         remote=remote,
         watcher=watcher,
         fallback=fallback,
+        told=told,
     )
 
 
@@ -234,6 +239,35 @@ async def _attached(
     served = _serve(relay, socket, allowed=allowed)
     assert (await viewer.process()).state == "attached"
     return served
+
+
+async def _ready(viewer: _Viewer, socket: _Socket) -> None:
+    """Have the process say what its agent does, as one whose agent is built first does."""
+    socket.push(_STATE)
+    assert await viewer.next() == _STATE
+
+
+def _line(text: str) -> NewInput:
+    """Return a person's line, as Chat posts it."""
+    return NewInput(
+        kind="UserMessage",
+        payload={"py/object": "UserMessage", "content": text},
+    )
+
+
+def _told(text: str) -> Input:
+    """Return the line the server tells the agent a start brings up."""
+    return Input(
+        id=UUID(int=77),
+        author=_AUTHOR,
+        kind="UserMessage",
+        payload={"py/object": "UserMessage", "content": text},
+    )
+
+
+def _words(sent: Input) -> str:
+    """Return the words of a line the process was sent."""
+    return from_plain(sent.payload, dict[str, str])["content"]
 
 
 async def test_a_started_process_attaches_on_the_hosts_the_relay_holds(
@@ -273,6 +307,7 @@ async def test_a_process_whose_socket_dropped_attaches_again(
     _ = await viewer.next()
     socket = _Socket()
     served = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
 
     socket.push(1006)
     await served
@@ -451,7 +486,7 @@ async def test_what_a_socket_does_while_attached_runs_once_taken_and_ends_with_i
         ),
     )
     assert (await viewer.process()).state == "attached"
-    await asyncio.sleep(0)
+    await _ready(viewer, taken)
     taken.push(1000)
     await asyncio.wait_for(serving, 1)
     failing = _Socket()
@@ -941,6 +976,7 @@ async def test_inputs_are_held_while_the_process_starts_then_sent_in_order() -> 
         _ = relay.send_input(_SESSION, _HALT, author="ada@x.y")
     socket = _Socket()
     _ = _serve(relay, socket)
+    socket.push(_STATE)
 
     assert [(await socket.input()).id for _ in held] == [new.id for new in held]
 
@@ -1006,10 +1042,12 @@ async def test_inputs_held_while_the_process_starts_stop_at_their_bytes() -> Non
         _ = relay.send_input(_SESSION, _sized(401), author="ada@x.y")
     _ = relay.send_input(_SESSION, _sized(400), author="ada@x.y")
     socket = _Unread()
-    _ = _serve(relay, socket)
-    await asyncio.sleep(0)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    _ = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
 
-    # Once it attaches they wait on its socket, unread, and still count.
+    # Once its agent is up they wait on its socket, unread, and still count.
     with pytest.raises(InputRefusedError, match=r"^the agent holds 1000 bytes "):
         _ = relay.send_input(_SESSION, _sized(1), author="ada@x.y")
     socket.reading.set()
@@ -1529,7 +1567,7 @@ async def test_a_start_its_daemon_took_is_not_given_up_on_as_still_queued() -> N
     assert relay.process(_SESSION) == started
 
 
-async def test_a_start_whose_hello_came_first_stays_attached() -> None:
+async def test_a_start_whose_agent_said_what_it_does_first_stays_attached() -> None:
     relay = SessionRelay()
     _ = await _taken(relay)
     viewer = _Viewer(relay)
@@ -1537,11 +1575,73 @@ async def test_a_start_whose_hello_came_first_stays_attached() -> None:
     socket = _Socket()
     _ = _serve(relay, socket)
     attached = await viewer.process()
+    await _ready(viewer, socket)
 
-    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True) is False
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True, hello=True) is False
 
     assert relay.process(_SESSION) == attached
     assert attached.state == "attached"
+    assert not socket.closed.done()
+
+
+@pytest.mark.parametrize("remote", [False, True])
+async def test_a_start_that_said_hello_but_never_what_it_does_is_given_up_on(
+    remote: bool,
+) -> None:
+    """Its ``Hello`` buys it time to restore and build its agent; not forever."""
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, remote=remote, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    _ = await _attached(relay, viewer, socket)
+
+    # Its time to say ``Hello`` ran out after it said it: it is restoring.
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True) is False
+    assert not socket.closed.done()
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True, hello=True) is True
+
+    told = await viewer.process()
+    assert (told.state, told.reason, told.failed) == ("detached", NOT_UP, True)
+    assert await socket.close_code() == wire_terminals.CLOSE_ENDED
+    assert socket.closed.result() == (wire_terminals.CLOSE_ENDED, NOT_UP)
+    assert fell.ran == [(_PROCESS, NOT_UP, True, "")]
+    # A remote agent service ends what it runs whole; a person's daemon its own.
+    stop = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    assert stop == (StopProcess(process_id=_PROCESS) if remote else None)
+
+
+async def test_a_start_that_said_hello_and_lost_its_socket_still_has_its_time() -> None:
+    relay = SessionRelay()
+    _ = await _taken(relay)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    served = await _attached(relay, viewer, socket)
+    socket.push(1006)
+    await served
+
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True) is False
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True, hello=True) is True
+
+
+async def test_a_start_whose_agent_came_up_is_given_up_on_at_neither_time() -> None:
+    relay = SessionRelay()
+    _ = await _taken(relay)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    _ = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
+
+    gave_up = [
+        relay.give_up(_SESSION, process_id=_PROCESS, taken=True, hello=hello)
+        for hello in (False, True)
+    ]
+
+    assert gave_up == [False, False]
     assert not socket.closed.done()
 
 
@@ -1653,8 +1753,240 @@ async def test_a_start_given_up_on_falls_back_and_its_late_report_not_again() ->
     assert fell.ran == [(_PROCESS, "not started", True, "")]
 
 
-async def test_a_start_whose_hello_came_falls_back_no_more() -> None:
-    """A process that crashes once it has said ``Hello`` started: it is no failed start."""
+async def test_a_start_whose_agent_was_ready_falls_back_no_more() -> None:
+    """A process that crashes once its agent said what it does started: no failed start."""
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    _ = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
+
+    relay.ended(
+        ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1"),
+        host_id=_HOST,
+    )
+
+    assert fell.ran == []
+
+
+@pytest.mark.parametrize(
+    "close",
+    [1000, 1006, None],
+    ids=["socket-closed-first", "socket-dropped-first", "report-first"],
+)
+# No code is a daemon that restarted while it ran; 0 an agent that quit before it
+# was up. Neither came up, so each falls back as a failure does.
+@pytest.mark.parametrize("exit_code", [1, 0, None], ids=["1", "0", "no-code"])
+async def test_a_start_that_said_hello_then_exited_falls_back_once_told_why(
+    close: int | None,
+    exit_code: int | None,
+) -> None:
+    """A start says ``Hello``, then ends before its agent says what it does.
+
+    Its socket's close and its daemon's report reach the relay in either order.
+    """
+    reason = "ended" if exit_code is None else f"exited with code {exit_code}"
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    served = await _attached(relay, viewer, socket)
+    report = ProcessEnded(
+        process_id=_PROCESS,
+        exit_code=exit_code,
+        reason=reason,
+        output="Error: unknown provider 'anthropic'",
+    )
+
+    if close is not None:
+        socket.push(close)
+        await served
+    relay.ended(report, host_id=_HOST)
+    await served
+    relay.ended(report, host_id=_HOST)
+
+    assert fell.ran == [(_PROCESS, reason, True, "Error: unknown provider 'anthropic'")]
+
+
+async def test_a_start_is_coming_up_until_its_agent_says_what_it_does(
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A drop leaves it coming up; only its agent's word, or its end, settles it."""
+    caplog.set_level(logging.INFO, logger=session_relay.__name__)
+    _tick(monkeypatch)
+    relay = SessionRelay()
+    assert relay.coming_up(_SESSION) is None
+    _ = await _taken(relay)
+    assert relay.coming_up(_SESSION) == _PROCESS
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    served = _serve(relay, socket)
+    attached = await viewer.process()
+    socket.push(1006)
+    await served
+    # Starting again, not ended: its daemon's report or its give-up says how it ends.
+    told = await viewer.process()
+    assert (told.state, told.reason, told.failed) == ("starting", "", False)
+    assert told.since > attached.since
+    assert relay.coming_up(_SESSION) == _PROCESS
+    assert _said(caplog)[-1] == (
+        f"process still to come up lost its socket: session={_SESSION} "
+        f"process={_PROCESS}"
+    )
+
+    again = _Socket()
+    _ = await _attached(relay, viewer, again)
+    await _ready(viewer, again)
+
+    assert relay.coming_up(_SESSION) is None
+
+
+@pytest.mark.parametrize("close", [1000, 1006])
+async def test_a_line_sent_while_a_start_comes_up_waits_for_its_agent(
+    close: int,
+) -> None:
+    """Held, not sent: a client that says ``Hello`` first may never build its agent."""
+    relay = SessionRelay()
+    _ = await _taken(relay)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    served = await _attached(relay, viewer, socket)
+    _ = relay.send_input(_SESSION, _line("before the drop"), author=_AUTHOR)
+    socket.push(close)
+    await served
+    _ = await viewer.process()
+    _ = relay.send_input(_SESSION, _line("while it is gone"), author=_AUTHOR)
+    again = _Socket()
+    _ = await _attached(relay, viewer, again)
+
+    assert (socket.sent(), again.sent()) == (0, 0)
+    await _ready(viewer, again)
+    assert [_words(await again.input()) for _ in range(2)] == [
+        "before the drop",
+        "while it is gone",
+    ]
+
+
+async def test_lines_held_for_a_failed_start_go_to_the_next_after_its_own_word() -> (
+    None
+):
+    """The start it falls back to says why the move failed first; its own word is not."""
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell, told=_told("resumed on lab-box"))
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    served = await _attached(relay, viewer, _Socket())
+    _ = relay.send_input(_SESSION, _line("hi"), author=_AUTHOR)
+    relay.ended(
+        ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1"),
+        host_id=_HOST,
+    )
+    await served
+    assert len(fell.ran) == 1
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+
+    _ = _start(relay, process=_OTHER, told=_told("move failed"))
+    _ = relay.send_input(_SESSION, _line("again"), author=_AUTHOR)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    back = _Socket()
+    _ = _serve(relay, back, process=_OTHER)
+    assert [(await viewer.process()).state for _ in range(2)] == [
+        "starting",
+        "attached",
+    ]
+    await _ready(viewer, back)
+
+    assert [_words(await back.input()) for _ in range(3)] == [
+        "move failed",
+        "hi",
+        "again",
+    ]
+    assert back.sent() == 0
+
+
+async def test_lines_held_for_a_start_that_fell_back_nowhere_go_to_the_next_start() -> (
+    None
+):
+    """Its way back was refused, or none was: the next start, a person's, takes them.
+
+    The sweep of idle sessions keeps them until then, as one that holds a line.
+    """
+    relay = SessionRelay()
+    _ = await _taken(relay)
+    _ = relay.send_input(_SESSION, _line("hi"), author=_AUTHOR)
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True) is True
+    relay.forget_idle(keyed=frozenset())
+
+    _ = _start(relay, process=_OTHER)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    _ = _serve(relay, socket, process=_OTHER)
+    assert (await viewer.process()).state == "attached"
+    await _ready(viewer, socket)
+
+    assert _words(await socket.input()) == "hi"
+
+
+async def test_lines_held_for_a_start_a_person_stopped_go_nowhere() -> None:
+    relay = SessionRelay()
+    _ = await _taken(relay)
+    _ = relay.send_input(_SESSION, _line("hi"), author=_AUTHOR)
+    _ = await relay.stop(_SESSION)
+
+    _ = _start(relay, process=_OTHER)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    _ = _serve(relay, socket, process=_OTHER)
+    assert (await viewer.process()).state == "attached"
+    await _ready(viewer, socket)
+
+    assert socket.sent() == 0
+
+
+async def test_a_start_dropped_before_it_was_ready_and_back_falls_back_no_more() -> (
+    None
+):
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    socket = _Socket()
+    served = await _attached(relay, viewer, socket)
+    socket.push(1006)
+    await served
+    assert (await viewer.process()).state == "starting"
+    again = _Socket()
+    _ = await _attached(relay, viewer, again)
+    await _ready(viewer, again)
+
+    relay.ended(
+        ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1"),
+        host_id=_HOST,
+    )
+
+    assert fell.ran == []
+
+
+async def test_a_start_a_person_stopped_after_its_hello_falls_back_no_more() -> None:
     relay = SessionRelay()
     fell = _Fell()
     _ = _start(relay, fallback=fell)
@@ -1663,12 +1995,39 @@ async def test_a_start_whose_hello_came_falls_back_no_more() -> None:
     _ = await viewer.next()
     _ = await _attached(relay, viewer, _Socket())
 
+    _ = await relay.stop(_SESSION)
+    # Its time to come up runs out before its daemon reports it ended.
+    gave_up = relay.give_up(_SESSION, process_id=_PROCESS, taken=True, hello=True)
     relay.ended(
         ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1"),
         host_id=_HOST,
     )
 
-    assert fell.ran == []
+    assert (fell.ran, gave_up) == ([], False)
+
+
+async def test_a_failed_start_s_late_words_touch_not_the_start_after_it() -> None:
+    """Its report again, its ``Hello`` again, and its give-up leave the next start be."""
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    served = await _attached(relay, viewer, _Socket())
+    report = ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1")
+    relay.ended(report, host_id=_HOST)
+    await served
+    replacement = _start(relay, process=_OTHER)
+
+    relay.ended(report, host_id=_HOST)
+    late = _Socket()
+    await _serve(relay, late)
+    gave_up = relay.give_up(_SESSION, process_id=_PROCESS, taken=True)
+
+    assert (len(fell.ran), gave_up) == (1, False)
+    assert await late.close_code() == wire_terminals.CLOSE_TAKEN_OVER
+    assert relay.process(_SESSION) == replacement
 
 
 async def test_a_start_a_person_stopped_falls_back_no_more() -> None:
@@ -1971,7 +2330,9 @@ async def test_a_process_that_ran_and_ended_with_no_code_said_is_no_failure(
     _ = _start(relay)
     viewer = _Viewer(relay)
     _ = await viewer.next()
-    served = await _attached(relay, viewer, _Socket())
+    socket = _Socket()
+    served = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
 
     relay.ended(
         ProcessEnded(process_id=_PROCESS, exit_code=None, reason="ended unwatched"),
@@ -1996,6 +2357,7 @@ async def test_an_end_after_the_socket_closed_still_gives_the_daemons_reason() -
     _ = await viewer.next()
     socket = _Socket()
     served = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
     socket.push(1000)
     await served
     exited = await viewer.process()

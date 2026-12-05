@@ -37,13 +37,22 @@ operation. Either way the raw httpx2 exception never escapes the
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal, NamedTuple, Self, cast
+from contextlib import contextmanager, suppress
+from typing import (
+    TYPE_CHECKING,
+    Literal,
+    NamedTuple,
+    Protocol,
+    Self,
+    cast,
+    runtime_checkable,
+)
 from urllib.parse import quote, urlparse
 
 import ipaddress
 import json
 import logging
+import socket
 import threading
 import time
 import uuid
@@ -2661,7 +2670,10 @@ class Client:
                         f"{_truncate(response.text)}",
                         status_code=response.status_code,
                     )
-                yield _line_frames(response, where=where)
+                try:
+                    yield _line_frames(response, where=where)
+                finally:
+                    _wake_reader(response)
         except httpx2.TransportError as err:
             raise ClientError(f"GET {where} failed: {err}") from err
 
@@ -3479,6 +3491,30 @@ def _line_frames(response: httpx2.Response, *, where: str) -> Iterator[ViewerFra
         raise ClientError(f"GET {where} failed: {error}") from error
     except pydantic.ValidationError as error:
         raise ClientError(f"{where} returned a malformed payload: {error}") from error
+
+
+@runtime_checkable
+class _NetworkStream(Protocol):
+    """The part of an httpcore network stream that names its socket."""
+
+    def get_extra_info(self, info: str) -> object:
+        """Return the stream's ``info``, such as its ``socket``."""
+        ...
+
+
+# Closing a socket does not wake a recv another thread is blocked in: a reader on a
+# worker thread waited out the 62.5 s read timeout, and its owner with it, joining
+# that reader. A shutdown wakes it with the end of the stream; a socket the stream
+# closed already refuses one.
+def _wake_reader(response: httpx2.Response) -> None:
+    """Shut down the socket under ``response`` so a read blocked on it returns."""
+    stream = response.extensions.get("network_stream")
+    sock = (
+        stream.get_extra_info("socket") if isinstance(stream, _NetworkStream) else None
+    )
+    if isinstance(sock, socket.socket):
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
 
 
 def _sse_data(lines: Iterator[str]) -> Iterator[str]:

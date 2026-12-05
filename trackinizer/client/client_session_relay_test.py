@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Self, override
 from urllib.parse import parse_qsl
 from uuid import UUID
 
 import contextlib
 import json
+import socket
+import threading
 import time
 
 from treekle import from_plain
@@ -31,6 +33,7 @@ from trackinizer.wire.wire_session_relay import (
     ServeSession,
     StateLine,
     StopProcess,
+    ViewerFrame,
 )
 
 
@@ -272,6 +275,88 @@ def test_lines_stream_closes_response_after_partial_read_or_error(fail: bool) ->
         if fail:
             raise ValueError("caller failed")
     assert response.is_closed
+
+
+@pytest.mark.parametrize("dropped", [False, True], ids=["quiet", "dropped"])
+def test_closing_a_lines_stream_wakes_its_reader_on_another_thread(
+    *,
+    dropped: bool,
+) -> None:
+    """A read blocked on a quiet stream returns as the stream closes.
+
+    Closing a socket alone leaves another thread's ``recv`` waiting out the read
+    timeout, 62.5 s: a failed start hung that long joining its reader. A stream the
+    server dropped first closes as quietly.
+    """
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _QuietStream(listener, dropped=dropped) as server,
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        read: list[ViewerFrame | ClientError] = []
+        with found.lines_stream(_SESSION) as frames:
+            reader = threading.Thread(
+                target=_read_all,
+                args=(frames, read),
+                daemon=True,
+            )
+            reader.start()
+            assert server.sent.wait(5)
+            if dropped:
+                reader.join(5)
+            began = time.monotonic()
+        reader.join(5)
+        assert not reader.is_alive()
+        assert time.monotonic() - began < 1
+        assert read[0] == Opened()
+
+
+class _QuietStream(threading.Thread):
+    """Answer one lines request with an ``Opened``, then say nothing until stopped.
+
+    Dropped, it closes the connection mid-stream instead.
+    """
+
+    def __init__(self, listener: socket.socket, *, dropped: bool) -> None:
+        super().__init__(daemon=True)
+        self._listener = listener
+        self._dropped = dropped
+        self.sent = threading.Event()
+        self._stopped = threading.Event()
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stopped.set()
+        self.join(5)
+
+    @override
+    def run(self) -> None:
+        with self._listener.accept()[0] as connection:
+            _ = connection.recv(65_536)
+            body = f"data: {Opened().model_dump_json()}\n\n".encode()
+            connection.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                b"Transfer-Encoding: chunked\r\n\r\n"
+                + f"{len(body):x}\r\n".encode()
+                + body
+                + b"\r\n",
+            )
+            self.sent.set()
+            if not self._dropped:
+                _ = self._stopped.wait(10)
+
+
+def _read_all(
+    frames: Iterator[ViewerFrame],
+    read: list[ViewerFrame | ClientError],
+) -> None:
+    try:
+        read.extend(frames)
+    except ClientError as error:
+        read.append(error)
 
 
 def _broken_lines() -> Iterator[bytes]:

@@ -128,8 +128,10 @@ from trackinizer.wire.wire_session_relay import (
     SESSION_PROCESS_PATH,
     SESSION_PROCESS_WS_PATH,
     SESSIONS_FACT,
+    UP_WITHIN_SEC,
     AgentProcess,
     Hello,
+    Input,
     InputSent,
     NewInput,
     ProcessEnded,
@@ -138,6 +140,7 @@ from trackinizer.wire.wire_session_relay import (
     StopProcess,
     ViewerFrame,
     remote_flags_refused,
+    start_failure,
 )
 from trackinizer.wire.wire_sessions import LINE_CANVAS
 from trackinizer.wire.wire_terminals import CLOSE_REFUSED
@@ -181,7 +184,8 @@ _HELLO_SEC: Final = 10.0
 
 _STARTED_SEC: Final = 30.0
 """How long a start its daemon took may go without its process's ``Hello`` or its
-daemon's report before it is given up on: a start takes a few seconds."""
+daemon's report before it is given up on: a process says it first, in seconds."""
+
 
 _SEEN_EVERY_SEC: Final = 60.0
 """How often a process's open socket tells the reaper its session is alive."""
@@ -365,6 +369,9 @@ async def start_process_route(
         raise HTTPException(status_code=403)
     relay = get_session_relay(request)
     current = relay.process(session_id)
+    # One still to come up holds the session as a live one does, its socket closed or
+    # not (``starting`` again): Chat's next line starts the agent naming no host, and
+    # would otherwise take a failed move's way back, and its word of why.
     if (
         current is not None
         and current.state != "detached"
@@ -614,6 +621,20 @@ async def process_socket(websocket: WebSocket, session_id: UUID) -> None:
         and await _serves_others(websocket, host_id=identity.process.host_id)
     )
     relay = get_session_relay(websocket)
+    # A start's time to say ``Hello`` ends with it; its time to come up starts. Each
+    # ``Hello`` again asks again, and the first to run out gives it up.
+    if relay.coming_up(session_id) == hello.process_id:
+        _ = get_later(websocket).run(
+            UP_WITHIN_SEC,
+            partial(
+                _give_up,
+                websocket,
+                session_id=session_id,
+                process_id=hello.process_id,
+                taken=True,
+                hello=True,
+            ),
+        )
     current = relay.process(session_id)
     # Where the process runs once the relay takes it: a known process keeps its host.
     place = RunPlace(
@@ -696,6 +717,7 @@ async def sessions_wait_route(
                 session_id=serve.session_id,
                 process_id=serve.process_id,
                 taken=True,
+                hello=False,
             ),
         )
     return serve
@@ -1166,21 +1188,20 @@ async def _launch(
         remote=place.remote,
         watcher=preferences.watcher,
         fallback=fallback,
+        # Held until its agent comes up, as any line is; this start's alone.
+        told=Input(
+            id=uuid4(),
+            author=identity.email,
+            kind="UserMessage",
+            payload={"py/object": "UserMessage", "content": told},
+        )
+        if told
+        else None,
     )
     if process.process_id != process_id:
         # Another start won while this one minted: its key would serve nothing.
         await _revoke(get_store(request), process_id=process_id)
         return process
-    # Held until it attaches, as any line is.
-    if told:
-        _ = relay.send_input(
-            session_id,
-            NewInput(
-                kind="UserMessage",
-                payload={"py/object": "UserMessage", "content": told},
-            ),
-            author=identity.email,
-        )
     _ = get_later(request).run(
         OFFLINE_AFTER_SEC,
         partial(
@@ -1189,6 +1210,7 @@ async def _launch(
             session_id=session_id,
             process_id=process_id,
             taken=False,
+            hello=False,
         ),
     )
     return process
@@ -1241,26 +1263,24 @@ async def _started_again(
     )
 
 
-# The agent's own ``Error:`` line says why it would not start; a start that never ran
-# said nothing, and its reason says why.
 def _move_failed(failed: AgentProcess, output: str) -> str:
     """Return the line that tells an agent its move to ``failed``'s host failed, and why."""
-    errors = [line for line in output.splitlines() if line.startswith("Error:")]
-    why = errors[-1] if errors else failed.reason
+    why = start_failure(failed, output)
     return f'<session-move-failed host="{failed.host}">\n{why}\n</session-move-failed>'
 
 
 async def _give_up(
-    request: Request,
+    connection: HTTPConnection,
     *,
     session_id: UUID,
     process_id: UUID,
     taken: bool,
+    hello: bool,
 ) -> None:
-    """Detach a start no daemon took, or no process answered, in time; revoke its key."""
-    relay = get_session_relay(request)
-    if relay.give_up(session_id, process_id=process_id, taken=taken):
-        await _revoke(get_store(request), process_id=process_id)
+    """Detach a start that did not take, answer or come up in its time; revoke its key."""
+    relay = get_session_relay(connection)
+    if relay.give_up(session_id, process_id=process_id, taken=taken, hello=hello):
+        await _revoke(get_store(connection), process_id=process_id)
 
 
 async def _revoke(
