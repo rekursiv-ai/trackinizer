@@ -1124,10 +1124,11 @@ none of it, and the browser says so. A `fork` copies lines its poster reads, so 
 names a line of a chat they read; a line of any other chat is 422, as a line past
 the end of one is. A `private` or `staff` chat is not forked at all, since a fork's
 copies would not keep its audience: 409 `{"detail": {"code": "chat_fork_closed"}}`.
-Nor is a chat whose readers a fork's would not be among: a fork is open to its
-forker's organisation, so under `domain` a person a chat is shared with from another
-organisation posts in it and does not fork it, 409 `chat_fork_wider`. A consumer mail
-domain is no one's organisation, so its people fork what they read.
+A fork is open to its forker's organisation when that organisation reads the chat,
+and else `private`, the forker's alone, as is each agent it copies: under `domain`, a
+person a chat is shared with from another organisation posts in it, or forks a copy
+no one else reads. A consumer mail domain is no one's organisation, so its people's
+forks are open.
 A fork of a chat that was since deleted keeps its lines, and its `forked_from` is
 null.
 
