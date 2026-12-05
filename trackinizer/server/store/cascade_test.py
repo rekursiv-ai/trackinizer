@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 from unittest.mock import AsyncMock
 
 import json
@@ -25,6 +26,7 @@ from trackinizer.server.access_policy import Resource
 from trackinizer.server.notify import NOTIFICATION_BUFFER, notify_after_commit
 from trackinizer.server.store import cascade
 from trackinizer.server.store.change_id_slot import set_client_change_id
+from trackinizer.types.change_log import Snapshot
 from trackinizer.types.cost import Cost
 from trackinizer.types.errors import ConflictError
 
@@ -32,6 +34,7 @@ from trackinizer.types.errors import ConflictError
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from trackinizer.lib.postgres import Conn
     from trackinizer.mock_test_support import MockConnection
     from trackinizer.server.store.core import Store
     from trackinizer.types.change_log import Change
@@ -132,6 +135,100 @@ class TestPurgeAsksThePolicy:
         locked = conn.fetchrow.await_args_list[0].args[0]
         assert locked == "SELECT kind, owner FROM inquiries WHERE id = $1 FOR UPDATE"
         assert [s for s in executed_sql(conn) if "DELETE FROM inquiries" in s]
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_rolls_the_purge_back_before_its_delete(self) -> None:
+        """A grant the policy could not forget keeps the row it keys."""
+        conn = make_conn()
+        queue_field_rows(conn, {"kind": "Issue", "owner": None})
+        store, _engine = make_store(conn)
+        store.access_policy = _RefusingPurges()
+
+        with pytest.raises(ConflictError, match="could not be forgotten"):
+            await store.purge(new_uuid(), actor="alice")
+
+        sent = executed_sql(conn)
+        assert (sent[0], sent[-1]) == ("BEGIN", "ROLLBACK")
+        assert not [s for s in sent if "DELETE FROM inquiries" in s]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purged_end", ["from", "to"])
+async def test_a_purge_audits_the_edge_on_its_peer_as_the_purger(
+    monkeypatch: pytest.MonkeyPatch,
+    purged_end: str,
+) -> None:
+    """The peer's row says which edge it lost, of which purged row, and who purged."""
+    store, engine = make_store()
+    emit = AsyncMock()
+    monkeypatch.setattr(store, "emit_change", emit)
+    purged, peer, cause, key = new_uuid(), new_uuid(), new_uuid(), new_uuid()
+    ends = {"from": (purged, "Experiment"), "to": (peer, "Belief")}
+    if purged_end == "to":
+        ends = {"from": (peer, "Belief"), "to": (purged, "Experiment")}
+    edge = {
+        "from_id": ends["from"][0],
+        "from_kind": ends["from"][1],
+        "to_id": ends["to"][0],
+        "to_kind": ends["to"][1],
+        "edge_kind": "proves",
+        "priority": None,
+        "note": "load-bearing",
+        "valence": 0.5,
+        "labels": ["x"],
+    }
+
+    await store._emit_purge_edge_removed(
+        cast("Conn", engine.conn),
+        target_id=purged,
+        target_kind="Experiment",
+        edge=cast("asyncpg.Record", edge),
+        caused_by=cause,
+        api_key_id=key,
+        actor="alice",
+    )
+
+    emit.assert_awaited_once_with(
+        engine.conn,
+        api_key_id=key,
+        actor="alice",
+        subject_id=peer,
+        subject_kind="Belief",
+        kind="edge_removed",
+        caused_by=cause,
+        cascade=False,
+        old=Snapshot(
+            peer_id=purged,
+            peer_kind="Experiment",
+            peer_edge_kind="proves",
+            edge_priority=None,
+            edge_note="load-bearing",
+            edge_valence=0.5,
+            edge_labels=("x",),
+        ),
+    )
+
+
+@dataclass(slots=True, kw_only=True)
+class _RefusingPurges(RecordingPolicy):
+    """Records every call, and refuses to forget a purged row's grants."""
+
+    @override
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: uuid.UUID | None,
+    ) -> None:
+        await super(_RefusingPurges, self).on_purge(
+            conn,
+            resource=resource,
+            actor=actor,
+            api_key_id=api_key_id,
+        )
+        raise ConflictError("The grants could not be forgotten.")
 
 
 class TestEmitChangePingsSayWhetherAChatFiledTheRow:

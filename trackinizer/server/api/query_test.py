@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, patch
 
@@ -18,7 +19,7 @@ import logging
 import time
 import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient as FastAPITestClient
 from hypothesis import (
     given,
@@ -32,12 +33,15 @@ import pytest
 
 from trackinizer.conftest import (
     FakeEngine,
+    RecordingPolicy,
+    executed_sql,
     make_store,
     new_uuid,
     queue_field_rows,
     set_field_row,
 )
 from trackinizer.server import web
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import conftest, edit, query
 from trackinizer.server.api.app import app
 from trackinizer.server.api.conftest import (
@@ -49,12 +53,15 @@ from trackinizer.server.api.conftest import (
 )
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.auth import AuthIdentity, ProcessKey, Role, current_user
+from trackinizer.server.notify import tx
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.change_log import Change, Snapshot
 from trackinizer.types.inquiries import KIND_TO_CLASS, Inquiry, Issue
+from trackinizer.wire.bodies import FieldMutation
 from trackinizer.wire.filters import Filter
 from trackinizer.wire.routes import MAX_LIST_LIMIT
 from trackinizer.wire.seq_ranges import SeqRange
+from trackinizer.wire.session_record_fields import SESSION_RECORD_FIELDS
 
 
 if TYPE_CHECKING:
@@ -62,6 +69,7 @@ if TYPE_CHECKING:
 
     from fastapi.testclient import TestClient
 
+    from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
 
 
@@ -1734,6 +1742,73 @@ def _rows_then_no_edges(row: dict[str, object]) -> Callable[..., list[object]]:
         return [] if "FROM edges WHERE" in sql else [row]
 
     return fetch
+
+
+def test_only_a_session_is_filtered_by_its_records() -> None:
+    """Only an AgentSession has records, so only it may filter on their kinds."""
+    assert set(SESSION_RECORD_FIELDS) <= query._filter_columns("AgentSession")
+    assert not set(SESSION_RECORD_FIELDS) & query._filter_columns("Issue")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+async def test_a_purge_asks_the_policy_about_its_row_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    deny: bool,
+) -> None:
+    """First in the purge's transaction, so a refusal deletes nothing."""
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = "ada@example.com"
+    monkeypatch.setattr(query, "require_writable", AsyncMock())
+    monkeypatch.setattr(query, "require_row_purge", AsyncMock())
+    monkeypatch.setattr(
+        store,
+        "purge",
+        AsyncMock(side_effect=partial(_purged, store.engine)),
+    )
+    served = FastAPI()
+    served.state.store = store
+    request = Request({"type": "http", "app": served})
+    principal = Principal(email=TEST_USER_EMAIL, role="writer")
+    request.state.access_principal = principal
+    target = new_uuid()
+    purge = partial(query.delete_inquiry_route, target, FieldMutation(), request)
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await purge(make_test_identity())
+    else:
+        await purge(make_test_identity())
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        target,
+    )
+    assert policy.of("check") == [
+        (
+            principal,
+            Resource(kind="inquiry", id=str(target), account="ada@example.com"),
+            "write",
+        ),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "DELETE purged", "COMMIT"]
+    )
+
+
+async def _purged(
+    engine: DatabaseEngine,
+    target_id: uuid.UUID,
+    **kwargs: object,
+) -> uuid.UUID:
+    """Delete in a transaction on ``engine``, as ``Store.purge`` does."""
+    del kwargs
+    async with engine.acquire() as conn, tx(conn):
+        await conn.execute("DELETE purged")
+    return target_id
 
 
 if __name__ == "__main__":
