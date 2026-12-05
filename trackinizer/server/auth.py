@@ -52,7 +52,12 @@ from trackinizer.server.values import vetted_sql
 from trackinizer.wire.audience import AUDIENCES, OPEN, PRIVATE
 from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLLMENT_PREFIX
 from trackinizer.wire.wire_job import BOX_CREDENTIAL_PREFIX
-from trackinizer.wire.wire_process_keys import PROCESS_KEY_ROUTES, WEBSOCKET
+from trackinizer.wire.wire_process_keys import (
+    PROCESS_KEY_ROUTES,
+    RECORD_WRITE_ROUTES,
+    RECORDS_ROUTES,
+    WEBSOCKET,
+)
 from trackinizer.wire.wire_service_accounts import is_service_address
 
 
@@ -146,16 +151,16 @@ the session it was started for (:func:`process_key_name`)."""
 _FOR_SESSION: Final = " for session "
 """What stands between a process key's process and its session in its name."""
 
-# The host binding alone is no test: a device login binds the key it issues to the
-# host it logged in too (``device_routes``), named for its client, which holds no
-# space (``wire_device``), so never so. ``POST /api/me/tokens`` binds none to a
-# host, whatever it is named: only a start mints a key this is true of.
+# Older servers refuse the whole enrollment namespace instead of accepting a new
+# foreground key as an unrestricted account credential on downgrade.
+_FOREGROUND_BEARER: Final = f"{ENROLLMENT_PREFIX}run_"
+
 PROCESS_KEY_SQL: Final = (
-    "(credential.host_id IS NOT NULL AND "
-    f"starts_with(credential.name, '{PROCESS_KEY_PREFIX}'))"
+    f"(starts_with(credential.name, '{PROCESS_KEY_PREFIX}') AND "
+    f"(credential.host_id IS NOT NULL OR "
+    f"starts_with(credential.prefix, '{_FOREGROUND_BEARER}')))"
 )
-"""True of an ``api_keys`` row, read as ``credential``, that a start minted for an
-agent process: bound to the host the process runs on, and named for the process."""
+"""True of a key Trackinizer minted for a process, never of a user-chosen name alone."""
 
 PROCESS_KEY_SESSION_SQL: Final = (
     f"NULLIF(split_part(credential.name, '{_FOR_SESSION}', 2), '')"
@@ -250,13 +255,13 @@ class ProcessKey:
       process_id: The process it was minted for.
       session_id: The session that process was started for; ``None`` for a key
         minted before keys named their session, which acts for none.
-      host_id: The host the process runs on, which the key is bound to.
+      host_id: The daemon's host, or ``None`` for a foreground record key.
 
     """
 
     process_id: uuid.UUID
     session_id: uuid.UUID | None
-    host_id: uuid.UUID
+    host_id: uuid.UUID | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -451,8 +456,12 @@ async def request_user(request: HTTPConnection) -> AuthIdentity:
     bearer = extract_bearer(request)
     # A host credential, enrollment token or campaign-box credential is not a user
     # credential: refuse it before any lookup, with the answer an unknown bearer gets.
-    if bearer is not None and bearer.startswith(
-        (CREDENTIAL_PREFIX, ENROLLMENT_PREFIX, BOX_CREDENTIAL_PREFIX),
+    if (
+        bearer is not None
+        and bearer.startswith(
+            (CREDENTIAL_PREFIX, ENROLLMENT_PREFIX, BOX_CREDENTIAL_PREFIX),
+        )
+        and not bearer.startswith(_FOREGROUND_BEARER)
     ):
         raise HTTPException(status_code=401, detail="invalid bearer token")
     if bearer is not None:
@@ -582,6 +591,7 @@ async def create_api_key(
     open_into: str | None = None,
     minter: AuthIdentity | None = None,
     host_id: uuid.UUID | None = None,
+    foreground: bool = False,
 ) -> tuple[uuid.UUID, str, str, Role]:
     """Insert a fresh ``api_keys`` row; return ``(key_id, secret, prefix, role)``.
 
@@ -610,6 +620,7 @@ async def create_api_key(
         bootstrap seed.
       host_id: The host a device login enrolled with the key, which logging
         that host out revokes it with; ``None`` for any other key.
+      foreground: Mint a foreground run's record key, not an account key.
 
     Returns:
       result: Tuple of (key_id, secret, prefix, role) for the new key.
@@ -630,7 +641,11 @@ async def create_api_key(
     if minter is not None:
         open_into = mint_open_into(minter, open_into=open_into)
     key_id = uuid.uuid4()
-    secret, prefix = generate_token()
+    if foreground:
+        secret = _FOREGROUND_BEARER + secrets.token_urlsafe(_TOKEN_BYTES)
+        prefix = secret[:TOKEN_PREFIX_LEN]
+    else:
+        secret, prefix = generate_token()
     secret_hash = hash_secret(secret)
     await conn.execute(
         "INSERT INTO api_keys "
@@ -853,7 +868,7 @@ def process_key_name(process_id: uuid.UUID, *, session_id: uuid.UUID) -> str:
 
 
 async def process_key_minted(conn: Conn, *, process_id: uuid.UUID) -> bool:
-    """Return whether a start minted a key for the process, live or revoked.
+    """Return whether a daemon start minted the process's socket key.
 
     Args:
       conn: Open database connection.
@@ -869,6 +884,7 @@ async def process_key_minted(conn: Conn, *, process_id: uuid.UUID) -> bool:
                 "SELECT 1 FROM api_keys AS credential "
                 "WHERE starts_with(credential.name, $1) AND ",
                 PROCESS_KEY_SQL,
+                " AND credential.host_id IS NOT NULL",
             ),
             _process_key_head(process_id),
         )
@@ -1388,7 +1404,14 @@ async def _require_process_route(
         if connection.scope["type"] == "websocket"
         else cast(str, connection.scope["method"])
     )
-    scope = PROCESS_KEY_ROUTES.get((method, path))
+    route = (method, path)
+    if (
+        process.host_id is None
+        and route not in RECORDS_ROUTES
+        and route not in RECORD_WRITE_ROUTES
+    ):
+        raise refused
+    scope = PROCESS_KEY_ROUTES.get(route)
     named = cast(
         "str | None",
         connection.path_params.get("session_id")
@@ -1599,7 +1622,7 @@ def _process_key(row: Record) -> ProcessKey:
     return ProcessKey(
         process_id=uuid.UUID(process),
         session_id=uuid.UUID(session) if session else None,
-        host_id=cast(uuid.UUID, row["host_id"]),
+        host_id=cast("uuid.UUID | None", row["host_id"]),
     )
 
 

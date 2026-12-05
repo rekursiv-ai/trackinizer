@@ -174,6 +174,10 @@ _NOT_ASKED: Final[dict[tuple[str, str], tuple[_Why, str]]] = {
         "core",
         'require_session_access mode="post" (api/session_relay_routes.py:268)',
     ),
+    ("POST", "/api/sessions/{session_id}/process"): (
+        "core",
+        '_require_writer, mode="input" (api/session_relay_routes.py)',
+    ),
     ("PUT", "/api/sessions/{session_id}/process"): (
         "core",
         '_require_writer, mode="input" (api/session_relay_routes.py:322, :856)',
