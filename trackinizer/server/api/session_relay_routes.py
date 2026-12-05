@@ -152,6 +152,7 @@ if TYPE_CHECKING:
     from trackinizer.lib.postgres import Conn
     from trackinizer.server.api._deps import Sleep
     from trackinizer.server.config import RemoteAgentService
+    from trackinizer.server.session_relay import Fallback
     from trackinizer.types.inquiries import AgentSession
 
 
@@ -333,9 +334,12 @@ async def start_process_route(
         and (not body.host or body.host == current.host)
     ):
         return current
+    # Read before this start replaces it: where a failed move starts the agent again.
+    prior = relay.spec(session_id)
     place = await _start_place(request, identity, spec=body)
     if place.remote:
         await refuse_start(request, identity, session_id=session_id)
+    stopped = False
     if current is not None:
         async with request_engine(request).acquire() as conn:
             scoped = await process_key_minted(conn, process_id=current.process_id)
@@ -345,74 +349,41 @@ async def start_process_route(
                 status_code=409,
                 detail="The previous process changed; retry the start.",
             )
-        stoppable = latest.state != "detached" or latest.reason == "disconnected"
-        if not scoped and stoppable:
+        stopped = latest.state != "detached" or latest.reason == "disconnected"
+        if not scoped and stopped:
             raise HTTPException(
                 status_code=409,
                 detail="Stop and exit the foreground agent before switching hosts.",
             )
-        if stoppable:
+        if stopped:
             await stop_process(request, session_id)
         await _revoke(get_store(request), process_id=current.process_id)
-    process_id = uuid4()
-    async with request_engine(request).acquire() as conn:
-        _, token, _, _ = await create_api_key(
-            conn,
-            user_id=identity.user_id,
-            name=process_key_name(process_id, session_id=session_id),
-            # Never admin: an agent manages no account, whoever started it.
-            ceiling=effective_role(identity.role, "writer"),
-            minter=identity,
-            host_id=place.host_id,
-        )
-        preferences = stored_preferences(
-            await conn.fetchval(
-                "SELECT preferences FROM users WHERE id = $1",
-                identity.user_id,
-            ),
-        )
-    process = relay.start(
-        session_id,
-        body,
-        process_id=process_id,
-        host_id=place.host_id,
-        host=place.host,
-        token=token,
-        remote=place.remote,
-        watcher=preferences.watcher,
-    )
-    if process.process_id != process_id:
-        # Another start won while this one minted: its key would serve nothing.
-        await _revoke(get_store(request), process_id=process_id)
-        return process
-    # Held until it attaches, as any line is. Its agent answers it: the person who moved
-    # the session waits on its word, and the agent that asked for the move has been
-    # stopped, with any command of its own that would have said so. Chat draws the line
-    # as a rule naming the host (``RESUMED`` in ``chat/kinds.ts``).
-    if current is not None and current.host != place.host:
-        _ = relay.send_input(
-            session_id,
-            NewInput(
-                kind="UserMessage",
-                payload={
-                    "py/object": "UserMessage",
-                    "content": f'<session-resumed host="{place.host}">\n'
-                    "process resumed\n</session-resumed>",
-                },
-            ),
-            author=identity.email,
-        )
-    _ = get_later(request).run(
-        OFFLINE_AFTER_SEC,
-        partial(
-            _give_up,
+    moved = current is not None and current.host != place.host
+    # Its agent answers the line: the person who moved the session waits on its word,
+    # and the agent that asked for the move has been stopped, with any command of its
+    # own that would have said so. Chat draws it as a rule naming the host (``RESUMED``
+    # in ``chat/kinds.ts``). If this start fails before its ``Hello``, a move that
+    # stopped a running agent starts it again where it ran, told why: else no agent
+    # serves the session, and the one that asked for the move never hears how it went.
+    return await _launch(
+        request,
+        identity,
+        session_id=session_id,
+        spec=body,
+        place=place,
+        told=f'<session-resumed host="{place.host}">\nprocess resumed\n</session-resumed>'
+        if moved
+        else "",
+        fallback=partial(
+            _fell_back,
             request,
+            identity,
             session_id=session_id,
-            process_id=process_id,
-            taken=False,
-        ),
+            spec=prior,
+        )
+        if moved and stopped and prior is not None
+        else None,
     )
-    return process
 
 
 @router.get(SESSION_PROCESS_PATH, response_model=AgentProcess | None)
@@ -1116,6 +1087,129 @@ async def _seen_while_open(
             polled=True,
             place=place,
         )
+
+
+async def _launch(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+    place: _Place,
+    told: str,
+    fallback: Fallback | None = None,
+) -> AgentProcess:
+    """Mint a process's key, offer its start, and hold ``told`` for its agent; return it."""
+    relay = get_session_relay(request)
+    process_id = uuid4()
+    async with request_engine(request).acquire() as conn:
+        _, token, _, _ = await create_api_key(
+            conn,
+            user_id=identity.user_id,
+            name=process_key_name(process_id, session_id=session_id),
+            # Never admin: an agent manages no account, whoever started it.
+            ceiling=effective_role(identity.role, "writer"),
+            minter=identity,
+            host_id=place.host_id,
+        )
+        preferences = stored_preferences(
+            await conn.fetchval(
+                "SELECT preferences FROM users WHERE id = $1",
+                identity.user_id,
+            ),
+        )
+    process = relay.start(
+        session_id,
+        spec,
+        process_id=process_id,
+        host_id=place.host_id,
+        host=place.host,
+        token=token,
+        remote=place.remote,
+        watcher=preferences.watcher,
+        fallback=fallback,
+    )
+    if process.process_id != process_id:
+        # Another start won while this one minted: its key would serve nothing.
+        await _revoke(get_store(request), process_id=process_id)
+        return process
+    # Held until it attaches, as any line is.
+    if told:
+        _ = relay.send_input(
+            session_id,
+            NewInput(
+                kind="UserMessage",
+                payload={"py/object": "UserMessage", "content": told},
+            ),
+            author=identity.email,
+        )
+    _ = get_later(request).run(
+        OFFLINE_AFTER_SEC,
+        partial(
+            _give_up,
+            request,
+            session_id=session_id,
+            process_id=process_id,
+            taken=False,
+        ),
+    )
+    return process
+
+
+# Run by the relay as it detaches the failed start, so the start again waits its turn of
+# the app's delayed work.
+def _fell_back(
+    request: Request,
+    identity: AuthIdentity,
+    failed: AgentProcess,
+    output: str,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+) -> None:
+    """Start the session's agent again as ``spec`` asked, told why its move failed."""
+    _ = get_later(request).run(
+        0.0,
+        partial(
+            _started_again,
+            request,
+            identity,
+            session_id=session_id,
+            spec=spec,
+            told=_move_failed(failed, output),
+        ),
+    )
+
+
+async def _started_again(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+    told: str,
+) -> None:
+    """Start the session's agent where ``spec`` places it, holding ``told`` for it."""
+    place = await _start_place(request, identity, spec=spec)
+    if place.remote:
+        await refuse_start(request, identity, session_id=session_id)
+    _ = await _launch(
+        request,
+        identity,
+        session_id=session_id,
+        spec=spec,
+        place=place,
+        told=told,
+    )
+
+
+# The agent's own ``Error:`` line says why it would not start; a start that never ran
+# said nothing, and its reason says why.
+def _move_failed(failed: AgentProcess, output: str) -> str:
+    """Return the line that tells an agent its move to ``failed``'s host failed, and why."""
+    errors = [line for line in output.splitlines() if line.startswith("Error:")]
+    why = errors[-1] if errors else failed.reason
+    return f'<session-move-failed host="{failed.host}">\n{why}\n</session-move-failed>'
 
 
 async def _give_up(

@@ -50,6 +50,7 @@ from trackinizer.wire.wire_session_relay import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from trackinizer.server.session_relay import Fallback
     from trackinizer.wire.wire_session_relay import ViewerFrame
 
 
@@ -203,6 +204,7 @@ def _start(
     host_id: UUID = _HOST,
     remote: bool = False,
     watcher: bool = False,
+    fallback: Fallback | None = None,
 ) -> AgentProcess:
     return relay.start(
         session_id,
@@ -213,6 +215,7 @@ def _start(
         token=f"key-{process.hex}",
         remote=remote,
         watcher=watcher,
+        fallback=fallback,
     )
 
 
@@ -1603,6 +1606,103 @@ async def test_a_late_hello_after_the_give_up_is_refused_and_a_new_start_runs() 
     serve = await relay.wait(_HOST, wait_sec=0, dropped=_here)
     assert isinstance(serve, ServeSession)
     assert (serve.process_id, serve.token) == (_OTHER, f"key-{_OTHER.hex}")
+
+
+class _Fell:
+    """A start's fallback, as a route gives one: each failure it was run for."""
+
+    def __init__(self) -> None:
+        self.ran: list[tuple[UUID, str, bool, str]] = []
+
+    def __call__(self, failed: AgentProcess, output: str) -> None:
+        self.ran.append((failed.process_id, failed.reason, failed.failed, output))
+
+
+async def test_a_start_that_ends_before_its_hello_falls_back_once_told_why() -> None:
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    report = ProcessEnded(
+        process_id=_PROCESS,
+        exit_code=1,
+        reason="exited with code 1",
+        output="booting\nError: no provider",
+    )
+
+    relay.ended(report, host_id=_HOST)
+    relay.ended(report, host_id=_HOST)
+
+    assert fell.ran == [
+        (_PROCESS, "exited with code 1", True, "booting\nError: no provider"),
+    ]
+
+
+async def test_a_start_given_up_on_falls_back_and_its_late_report_not_again() -> None:
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+
+    assert relay.give_up(_SESSION, process_id=_PROCESS, taken=True) is True
+    relay.ended(
+        ProcessEnded(process_id=_PROCESS, exit_code=1, reason="x", output="late"),
+        host_id=_HOST,
+    )
+
+    assert fell.ran == [(_PROCESS, "not started", True, "")]
+
+
+async def test_a_start_whose_hello_came_falls_back_no_more() -> None:
+    """A process that crashes once it has said ``Hello`` started: it is no failed start."""
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    _ = await _attached(relay, viewer, _Socket())
+
+    relay.ended(
+        ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1"),
+        host_id=_HOST,
+    )
+
+    assert fell.ran == []
+
+
+async def test_a_start_a_person_stopped_falls_back_no_more() -> None:
+    relay = SessionRelay()
+    fell = _Fell()
+    _ = _start(relay, fallback=fell)
+    _ = await relay.wait(_HOST, wait_sec=0, dropped=_here)
+
+    _ = await relay.stop(_SESSION)
+    relay.ended(
+        ProcessEnded(process_id=_PROCESS, exit_code=1, reason="exited with code 1"),
+        host_id=_HOST,
+    )
+
+    assert fell.ran == []
+
+
+async def test_a_start_s_spec_is_kept_as_asked_until_a_process_it_did_not_start_attaches() -> (
+    None
+):
+    relay = SessionRelay()
+    spec = ProcessSpec(cwd="/work", args=("--model", "opus"))
+    assert relay.spec(_SESSION) is None
+    _ = _start(relay, spec=spec)
+    assert relay.spec(_SESSION) == spec
+    _ = await relay.stop(_SESSION)
+    assert relay.spec(_SESSION) == spec
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+
+    _ = _serve(relay, _Socket(), process=_OTHER)
+    assert (await viewer.process()).process_id == _OTHER
+
+    assert relay.spec(_SESSION) is None
 
 
 async def test_a_give_up_of_a_session_the_relay_holds_nothing_of_changes_nothing() -> (

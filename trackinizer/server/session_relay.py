@@ -92,6 +92,7 @@ from trackinizer.wire.wire_session_relay import (
     Opened,
     ProcessFrame,
     ProcessLine,
+    ProcessSpec,
     RecordLine,
     ServeSession,
     Setting,
@@ -105,7 +106,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
     from trackinizer.wire.wire_session_ir import RecordBody
-    from trackinizer.wire.wire_session_relay import NewInput, ProcessEnded, ProcessSpec
+    from trackinizer.wire.wire_session_relay import NewInput, ProcessEnded
     from trackinizer.wire.wire_sessions import MessageKind
 
 
@@ -116,6 +117,7 @@ __all__ = [
     "Allowed",
     "Attached",
     "Dropped",
+    "Fallback",
     "HostRevokedError",
     "InputRefusedError",
     "NotLiveError",
@@ -148,6 +150,10 @@ type Attached = Callable[[], Awaitable[None]]
 """What a process's socket has done while the relay holds it as the session's process,
 such as telling the reaper the session is alive: a socket the relay refuses does
 none of it."""
+
+type Fallback = Callable[[AgentProcess, str], None]
+"""What runs, once, when a start fails before its ``Hello``: given up on, or reported
+ended by its daemon. It is told the process, detached, and the end of its output."""
 
 
 async def _nothing() -> None:
@@ -495,6 +501,7 @@ class SessionRelay:
         token: str,
         remote: bool,
         watcher: bool,
+        fallback: Fallback | None = None,
     ) -> AgentProcess:
         """Make a session's process ``starting``, and offer it to its host's daemon.
 
@@ -509,6 +516,8 @@ class SessionRelay:
             offer says, so a daemon that confines nothing refuses it.
           watcher: Whether the person's ``watcher`` setting is on, which the offer
             says.
+          fallback: What runs if this start fails before its ``Hello``; ``None`` for
+            nothing.
 
         Returns:
           process: The new process, ``starting``; the one already ``starting`` or
@@ -527,6 +536,8 @@ class SessionRelay:
             watcher=watcher,
         )
         live.offer = offer
+        live.spec = spec
+        live.fallback = fallback
         live.host_id = host_id
         live.remote = remote
         live.held.clear()
@@ -559,6 +570,20 @@ class SessionRelay:
         live = self._sessions.get(session_id)
         connection = None if live is None else live.connection
         return None if connection is None else connection.key
+
+    def spec(self, session_id: UUID) -> ProcessSpec | None:
+        """Return the start, as asked, of the session's process, or of the last that ran.
+
+        Args:
+          session_id: The session.
+
+        Returns:
+          spec: The start; ``None`` for a session that has had none here, or whose
+            process attached by its own ``Hello``, as a person's foreground one does.
+
+        """
+        live = self._sessions.get(session_id)
+        return None if live is None else live.spec
 
     def process(self, session_id: UUID) -> AgentProcess | None:
         """Return the process serving a session, or the last that did.
@@ -904,6 +929,7 @@ class SessionRelay:
                 live.process = process.model_copy(update={"version": hello.version})
             else:
                 self._take_back_offer(live)
+                live.fallback = None
                 self._change(
                     live,
                     process.model_copy(
@@ -920,6 +946,8 @@ class SessionRelay:
             live.remote = remote
             live.connection = connection
             live.output = ""
+            live.spec = None
+            live.fallback = None
             self._change(
                 live,
                 AgentProcess(
@@ -1049,7 +1077,8 @@ class SessionRelay:
 
     # A process that ``failed`` is logged as a warning, with ``exit_code`` and the end
     # of its output, so a start that never came up can be alerted on; any other detach,
-    # a person's stop included, is logged as info.
+    # a person's stop included, is logged as info. Only a start still to say ``Hello``
+    # holds a fallback, so a failure after it, or a stop, runs none.
     def _detach(
         self,
         session_id: UUID,
@@ -1062,6 +1091,7 @@ class SessionRelay:
         """Detach the process: forget its socket, its start and all it said it was."""
         process = live.process
         assert isinstance(process, AgentProcess)
+        fallback, live.fallback = live.fallback, None
         live.connection = None
         live.held.clear()
         self._take_back_offer(live)
@@ -1090,6 +1120,9 @@ class SessionRelay:
                 reason,
                 live.output,
             )
+            if fallback is not None:
+                assert isinstance(live.process, AgentProcess)
+                fallback(live.process, live.output)
         else:
             _logger.info(
                 "process detached: session=%s process=%s reason=%r",
@@ -1238,6 +1271,13 @@ class _Session:
     connection: _Connection | None = None
     offer: ServeSession | None = None
     """A start no daemon has taken yet."""
+
+    spec: ProcessSpec | None = None
+    """The start of its process as asked, kept after it ends; ``None`` for a process
+    that attached by its own ``Hello``."""
+
+    fallback: Fallback | None = None
+    """What runs if its process, still to say ``Hello``, fails to start."""
 
     stopped: UUID | None = None
     """The last process a person stopped, whose exit code then tells of no failure."""

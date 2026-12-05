@@ -1211,6 +1211,160 @@ async def test_a_start_on_another_host_tells_its_agent_once_it_attaches(
     assert await _told(moved) == [_resumed("den")]
 
 
+def _move_failed(host: str, why: str) -> str:
+    """Return the line a session's agent is told once a move to ``host`` failed."""
+    return f'<session-move-failed host="{host}">\n{why}\n</session-move-failed>'
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Move:
+    """Ada's session, run on a source, then moved to den: the hosts and each start."""
+
+    session_id: uuid.UUID
+    source: _Host
+    den: _Host
+    first: ServeSession
+    moved: ServeSession
+
+
+async def _move(
+    world: _World,
+    *,
+    cloud: bool = False,
+    stopped_first: bool = False,
+) -> _Move:
+    """Run ada's session on lab, or the server's agents, then move it to den."""
+    headers = await world.key(await world.person("ada@x.y"))
+    _ = await world.person(_AGENTS)
+    source = (
+        await world.host("remote-agents", owner=_AGENTS, facts=_SERVICE)
+        if cloud
+        else await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    )
+    den = await world.host("den", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    # As Chat starts it, naming no host, else on lab, in a folder of ada's.
+    where = {} if cloud else {"host": "lab", "cwd": "/work"}
+    _ = await world.start(headers, session_id, args=["--model", "opus"], **where)
+    first = await world.served(source)
+    _ = await _attach(world, first, session_id)
+    # The source's give-up, past its time, so the next one waited on is den's.
+    await world.sleeps.asked(30.0)
+    assert world.sleeps.pass_(30.0) == 1
+    if stopped_first:
+        path = SESSION_PROCESS_PATH.format(session_id=session_id)
+        assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+    _ = await world.start(headers, session_id, host="den", args=["--model", "bad"])
+    if cloud and not stopped_first:
+        # The service ends the agent the move stopped, as its wait is first told.
+        stop = StopProcess.model_validate((await world.wait(source)).json())
+        assert stop.process_id == first.process_id
+    return _Move(
+        session_id=session_id,
+        source=source,
+        den=den,
+        first=first,
+        moved=await world.served(den),
+    )
+
+
+async def _report(world: _World, host: _Host, report: ProcessEnded) -> None:
+    """Report, as ``host``'s daemon, that a process it started ended."""
+    ended = await world.call(
+        "POST",
+        HOST_SESSIONS_ENDED_PATH.format(host_id=host.id),
+        headers=host.headers(),
+        body=report.model_dump(mode="json"),
+    )
+    assert ended.status_code == 204, ended.text
+
+
+async def _back(world: _World, move: _Move) -> _Peer:
+    """Let the fallback run; return its process, started on the source again, attached."""
+    await world.sleeps.asked(0.0)
+    assert world.sleeps.pass_(0.0) == 1
+    await asyncio.wait_for(world.later.ran[-1], 5)
+    again = await world.served(move.source)
+    assert (again.spec, again.remote) == (move.first.spec, move.first.remote)
+    return await _attach(world, again, move.session_id)
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["from lab", "from the cloud"])
+async def test_a_move_whose_start_exits_runs_again_where_it_ran_told_why(
+    world: _World,
+    *,
+    cloud: bool,
+) -> None:
+    """Told by the server: the agent that asked for the move was stopped for it."""
+    move = await _move(world, cloud=cloud)
+
+    await _report(
+        world,
+        move.den,
+        ProcessEnded(
+            process_id=move.moved.process_id,
+            exit_code=1,
+            reason="exited with code 1",
+            output="booting\nError: unknown provider 'anthropic'\n",
+        ),
+    )
+
+    peer = await _back(world, move)
+    assert await _told(peer) == [
+        _move_failed("den", "Error: unknown provider 'anthropic'"),
+    ]
+    assert not await world.key_live(move.moved.process_id)
+
+
+async def test_a_move_whose_start_never_came_up_runs_again_where_it_ran_told_why(
+    world: _World,
+) -> None:
+    move = await _move(world)
+
+    await world.sleeps.asked(30.0)
+    assert world.sleeps.pass_(30.0) == 1
+
+    peer = await _back(world, move)
+    assert await _told(peer) == [_move_failed("den", "not started")]
+
+
+@pytest.mark.parametrize(
+    "how",
+    ["crashed after its hello", "moved from a stopped agent", "first start"],
+)
+async def test_a_failed_start_that_is_no_failed_move_starts_nothing_again(
+    world: _World,
+    how: str,
+) -> None:
+    if how == "first start":
+        headers = await _places(world)
+        den = await world.host("den", owner="ada@x.y", facts=_RUNS)
+        session_id = await world.session("ada@x.y")
+        _ = await world.start(headers, session_id, host="den")
+        moved = await world.served(den)
+    else:
+        move = await _move(world, stopped_first=how == "moved from a stopped agent")
+        den, moved, session_id = move.den, move.moved, move.session_id
+        if how == "crashed after its hello":
+            _ = await _attach(world, moved, session_id)
+
+    await _report(
+        world,
+        den,
+        ProcessEnded(
+            process_id=moved.process_id,
+            exit_code=1,
+            reason="exited with code 1",
+            output="Error: boom",
+        ),
+    )
+
+    assert 0.0 not in world.later.delays
+    process = world.relay.process(session_id)
+    assert process is not None
+    assert (process.process_id, process.state) == (moved.process_id, "detached")
+
+
 async def test_a_start_that_replaced_one_that_never_came_up_is_told_its_own_host_alone(
     world: _World,
 ) -> None:
