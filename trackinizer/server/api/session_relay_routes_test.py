@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, TypedDict, cast, override
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, AsyncMock, Mock
 from uuid import UUID
 
 import asyncio
@@ -29,13 +29,19 @@ from trackinizer.server.api import session_relay_routes
 from trackinizer.server.api._deps import Later
 from trackinizer.server.api.app import ROUTERS, app
 from trackinizer.server.api.conftest import live_session, patch_state
-from trackinizer.server.auth import PROCESS_KEY_SQL, AuthIdentity, ProcessKey
+from trackinizer.server.auth import (
+    PROCESS_KEY_SQL,
+    AuthIdentity,
+    ProcessKey,
+    process_key_name,
+)
 from trackinizer.server.config import Config, RemoteAgentService
 from trackinizer.server.notify import SSE_PING
 from trackinizer.server.session_relay import BAD_FRAME, SessionRelay
 from trackinizer.server.store.session import RunPlace
 from trackinizer.server.values import vetted_sql
 from trackinizer.wire.audience import SESSION_CONTENT_ROUTES
+from trackinizer.wire.wire_daemon import OFFLINE_AFTER_SEC
 from trackinizer.wire.wire_session_relay import (
     HOST_SESSIONS_ENDED_PATH,
     HOST_SESSIONS_WAIT_PATH,
@@ -48,6 +54,7 @@ from trackinizer.wire.wire_session_relay import (
     NewInput,
     Opened,
     ProcessSpec,
+    ServeSession,
     StateLine,
 )
 from trackinizer.wire.wire_sessions import LINE_CANVAS
@@ -1514,6 +1521,227 @@ def test_a_line_names_its_canvas_to_the_process_only_from_the_sessions_account(
     passed = session_relay_routes._handed(new, sender=sender, account="ADA@x.y")
 
     assert passed == NewInput(id=new.id, kind="UserMessage", payload=handed)
+
+
+async def _here() -> bool:
+    """Answer no: a daemon's wait whose caller is still there."""
+    return False
+
+
+def _launching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Store, FakeEngine, SessionRelay, _Later]:
+    """Give the app a store, a relay and its delayed work, as a launch reads them."""
+    store, engine = make_store()
+    relay, later = SessionRelay(), _Later()
+    for name, value in (
+        ("store", store),
+        ("engine", engine),
+        ("session_relay", relay),
+        ("later", later),
+    ):
+        patch_state(monkeypatch, name, value)
+    # Ada turned her watcher off, as no default is: the start tells its daemon.
+    engine.conn.fetchval = AsyncMock(return_value={"watcher": False})
+    return store, engine, relay, later
+
+
+_ADMIN: Final = AuthIdentity(
+    user_id=UUID(int=9),
+    api_key_id=_CALLERS,
+    email="ada@x.y",
+    role="admin",
+)
+_LAB: Final = session_relay_routes._Place(
+    host_id=UUID(int=4),
+    host="lab-box",
+    remote=True,
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("told", ["hello", ""], ids=["a line held", "no line"])
+async def test_a_launch_mints_its_key_offers_its_start_and_holds_its_line(
+    monkeypatch: pytest.MonkeyPatch,
+    told: str,
+) -> None:
+    _, engine, relay, later = _launching(monkeypatch)
+    key = f"key-{UUID(int=7).hex}"
+    mint = AsyncMock(return_value=(UUID(int=7), key, "prefix", "writer"))
+    monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
+    sent = Mock(wraps=relay.send_input)
+    monkeypatch.setattr(relay, "send_input", sent)
+    fell = Mock()
+    request = cast("Request", SimpleNamespace(app=app))
+    spec = ProcessSpec(host="lab", args=("--model", "opus"))
+
+    process = await session_relay_routes._launch(
+        request,
+        _ADMIN,
+        session_id=_SESSION,
+        spec=spec,
+        place=_LAB,
+        told=told,
+        fallback=fell,
+    )
+
+    serve = await relay.wait(UUID(int=4), wait_sec=0, dropped=_here)
+    assert serve == ServeSession(
+        session_id=_SESSION,
+        process_id=process.process_id,
+        token=key,
+        spec=spec.model_copy(update={"host": "lab-box"}),
+        remote=True,
+        watcher=False,
+    )
+    assert (process.host, process.remote, process.state) == (
+        "lab-box",
+        True,
+        "starting",
+    )
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT preferences FROM users WHERE id = $1",
+        _ADMIN.user_id,
+    )
+    # Never admin: an agent manages no account, whoever started it.
+    mint.assert_awaited_once_with(
+        engine.conn,
+        user_id=_ADMIN.user_id,
+        name=process_key_name(process.process_id, session_id=_SESSION),
+        ceiling="writer",
+        minter=_ADMIN,
+        host_id=UUID(int=4),
+    )
+    # Each line gets a fresh id: compare all but it.
+    line = {
+        "kind": "UserMessage",
+        "payload": {"py/object": "UserMessage", "content": told},
+    }
+    assert [
+        (
+            call.args[0],
+            cast(NewInput, call.args[1]).model_dump(exclude={"id"}),
+            call.kwargs,
+        )
+        for call in sent.call_args_list
+    ] == ([(_SESSION, line, {"author": "ada@x.y"})] if told else [])
+    assert relay.spec(_SESSION) == spec
+    [(delay_sec, work)] = later.asked
+    assert delay_sec == OFFLINE_AFTER_SEC
+    assert isinstance(work, partial)
+    assert (work.func, work.args, work.keywords) == (
+        session_relay_routes._give_up,
+        (request,),
+        {"session_id": _SESSION, "process_id": process.process_id, "taken": False},
+    )
+    # Its fallback runs once the start fails before its ``Hello``.
+    assert relay.give_up(_SESSION, process_id=process.process_id, taken=True) is True
+    fell.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_launch_another_start_beat_revokes_its_key_and_holds_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, _, relay, later = _launching(monkeypatch)
+    mint = AsyncMock(
+        return_value=(UUID(int=7), f"key-{UUID(int=7).hex}", "prefix", "writer"),
+    )
+    monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
+    revoked = AsyncMock()
+    monkeypatch.setattr(session_relay_routes, "_revoke", revoked)
+    sent = Mock(wraps=relay.send_input)
+    monkeypatch.setattr(relay, "send_input", sent)
+    first = relay.start(
+        _SESSION,
+        ProcessSpec(),
+        process_id=UUID(int=5),
+        host_id=UUID(int=4),
+        host="lab",
+        token=f"key-{UUID(int=5).hex}",
+        remote=False,
+        watcher=False,
+    )
+
+    process = await session_relay_routes._launch(
+        cast("Request", SimpleNamespace(app=app)),
+        _ADMIN,
+        session_id=_SESSION,
+        spec=ProcessSpec(host="lab"),
+        place=_LAB,
+        told="hello",
+    )
+
+    assert process == first
+    assert revoked.await_args is not None
+    lost = cast(UUID, revoked.await_args.kwargs["process_id"])
+    assert revoked.await_args.args == (store,)
+    assert mint.await_args is not None
+    assert mint.await_args.kwargs["name"] == process_key_name(lost, session_id=_SESSION)
+    assert lost != first.process_id
+    assert later.asked == []
+    sent.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "why"),
+    [
+        (
+            "booting\nError: no provider 'anthropic'\nError: no agent\n",
+            "Error: no agent",
+        ),
+        ("Traceback (most recent call last):\n  boom", "exited with code 1"),
+        ("", "exited with code 1"),
+    ],
+    ids=["its last error line", "no error line: its reason", "no output: its reason"],
+)
+async def test_a_failed_move_starts_its_agent_again_at_once_told_why(
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    why: str,
+) -> None:
+    later = _Later()
+    patch_state(monkeypatch, "later", later)
+    started = AsyncMock()
+    monkeypatch.setattr(session_relay_routes, "_started_again", started)
+    request = cast("Request", SimpleNamespace(app=app))
+    ada = AuthIdentity(
+        user_id=UUID(int=9),
+        api_key_id=_CALLERS,
+        email="ada@x.y",
+        role="writer",
+    )
+    spec = ProcessSpec(host="lab", args=("--model", "opus"))
+    failed = AgentProcess(
+        session_id=_SESSION,
+        process_id=UUID(int=2),
+        host="den",
+        state="detached",
+        reason="exited with code 1",
+        failed=True,
+        since=datetime(2026, 12, 2, tzinfo=UTC),
+    )
+
+    session_relay_routes._fell_back(
+        request,
+        ada,
+        failed,
+        output,
+        session_id=_SESSION,
+        spec=spec,
+    )
+
+    [(delay_sec, work)] = later.asked
+    await work()
+    assert delay_sec == 0.0
+    started.assert_awaited_once_with(
+        request,
+        ada,
+        session_id=_SESSION,
+        spec=spec,
+        told=f'<session-move-failed host="den">\n{why}\n</session-move-failed>',
+    )
 
 
 if __name__ == "__main__":
