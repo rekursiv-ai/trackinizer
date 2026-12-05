@@ -60,46 +60,69 @@ class SessionLines:
 # with no words, as an answer that only called tools.
 # The goal is the condition claude's ``goal_status`` attachment names, or the objective
 # codex's ``thread_goal_updated`` event names: the fields the agent runner normalises.
+# A limit inside each part lets Postgres stop its ordered primary-key scan;
+# a single limit above the manifest join sorted whole parts before picking one row.
+# Audience: internal -- SQL fragment completed by the gated _LINES query.
+_LOOKUP: Final = (
+    " LEFT JOIN LATERAL (SELECT hit.* FROM session_manifests AS m "
+    "CROSS JOIN LATERAL (SELECT "
+)
+# Audience: internal -- SQL fragment completed by the gated _LINES query.
+_PART: Final = (
+    " FROM session_records AS r WHERE r.session_id = m.session_id "
+    "AND r.part = m.part AND r.idx < m.records AND "
+)
+_NEWEST: Final = (
+    " ORDER BY r.idx DESC LIMIT 1) AS hit WHERE m.session_id = s.id "
+    "ORDER BY m.part DESC LIMIT 1) AS "
+)
+_WORDS: Final = (
+    "r.payload->>'content' AS content, "
+    "r.payload->'extra'->'$inbound'->>'room' AS room, "
+    "r.payload->'extra'->'$inbound'->>'source' AS source"
+)
+_PERSON_TEXT: Final = "r.text !~ '^\\s*(<|# AGENTS\\.md instructions|Caveat: The messages below were generated)'"
+_GOAL_TEXT: Final = (
+    "coalesce(nullif(r.payload->'extra'->'attachment'->>'condition', ''), "
+    "nullif(r.payload->'payload'->'goal'->>'objective', ''))"
+)
+
 # Audience: gated -- reads only the sessions its caller found the reader reads.
 _LINES: Final = vetted_sql(
     "SELECT s.id, person.content, person.room, person.source, goal.text AS goal, "
     "last.kind AS last_kind, last.content AS last_content, last.sender AS last_sender, "
-    "last.room AS last_room, last.source AS last_source "
-    "FROM unnest($1::uuid[]) AS s(id) LEFT JOIN LATERAL ("
-    "SELECT r.kind, r.payload->>'content' AS content, "
-    "r.payload->'extra'->'$inbound'->>'room' AS room, "
-    "r.payload->'extra'->'$inbound'->>'source' AS source "
-    "FROM session_records AS r "
-    "JOIN session_manifests AS m ON m.session_id = r.session_id AND m.part = r.part "
-    "WHERE r.session_id = s.id AND r.idx < m.records "
-    "AND r.kind IN (",
+    "last.room AS last_room, last.source AS last_source FROM unnest($1::uuid[]) AS s(id)",
+    _LOOKUP,
+    _WORDS,
+    _PART,
+    "r.kind IN (",
     sql_kinds(UserMessage, AgentMessage),
-    ") "
-    "AND r.text ~ '\\S' AND r.text !~ "
-    "'^\\s*(<|# AGENTS\\.md instructions|Caveat: The messages below were generated)' "
-    "ORDER BY r.part, r.idx LIMIT 1) AS person ON TRUE LEFT JOIN LATERAL ("
-    "SELECT said.text FROM session_records AS r "
-    "JOIN session_manifests AS m ON m.session_id = r.session_id AND m.part = r.part "
-    "CROSS JOIN LATERAL (SELECT coalesce("
-    "nullif(r.payload->'extra'->'attachment'->>'condition', ''), "
-    "nullif(r.payload->'payload'->'goal'->>'objective', '')) AS text) AS said "
-    "WHERE r.session_id = s.id AND r.idx < m.records AND said.text IS NOT NULL "
-    "AND ((r.kind = 'ContextState' AND r.payload->>'kind' = 'goal_status') "
+    ") AND r.text ~ '\\S' AND ",
+    _PERSON_TEXT,
+    " ORDER BY r.idx LIMIT 1) AS hit WHERE m.session_id = s.id "
+    "ORDER BY m.part LIMIT 1) AS person ON TRUE",
+    _LOOKUP,
+    _GOAL_TEXT,
+    " AS text",
+    _PART,
+    "((r.kind = 'ContextState' AND r.payload->>'kind' = 'goal_status') "
     "OR (r.kind = 'UncategorizedRecord' "
-    "AND r.payload->>'kind' = 'event_msg/thread_goal_updated')) "
-    "ORDER BY r.part DESC, r.idx DESC LIMIT 1) AS goal ON TRUE LEFT JOIN LATERAL ("
-    "SELECT r.kind, r.payload->>'content' AS content, r.payload->>'sender' AS sender, "
-    "r.payload->'extra'->'$inbound'->>'room' AS room, "
-    "r.payload->'extra'->'$inbound'->>'source' AS source "
-    "FROM session_records AS r "
-    "JOIN session_manifests AS m ON m.session_id = r.session_id AND m.part = r.part "
-    "WHERE r.session_id = s.id AND r.idx < m.records "
-    "AND r.kind IN (",
+    "AND r.payload->>'kind' = 'event_msg/thread_goal_updated')) AND ",
+    _GOAL_TEXT,
+    " IS NOT NULL",
+    _NEWEST,
+    "goal ON TRUE",
+    _LOOKUP,
+    "r.kind, r.payload->>'sender' AS sender, ",
+    _WORDS,
+    _PART,
+    "r.kind IN (",
     sql_kinds(UserMessage, AgentMessage, AssistantMessage),
-    ") "
-    "AND r.text ~ '\\S' AND (r.kind = 'AssistantMessage' OR r.text !~ "
-    "'^\\s*(<|# AGENTS\\.md instructions|Caveat: The messages below were generated)') "
-    "ORDER BY r.part DESC, r.idx DESC LIMIT 1) AS last ON TRUE",
+    ") AND r.text ~ '\\S' AND (r.kind = 'AssistantMessage' OR ",
+    _PERSON_TEXT,
+    ")",
+    _NEWEST,
+    "last ON TRUE",
 )
 
 
