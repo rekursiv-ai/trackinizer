@@ -93,6 +93,7 @@ __all__ = [
     "SESSION_PROCESS_PATH",
     "SESSION_PROCESS_WS_PATH",
     "STALE_PART",
+    "UP_WITHIN_SEC",
     "AgentProcess",
     "AgentState",
     "BackgroundJob",
@@ -117,7 +118,15 @@ __all__ = [
     "TeamMember",
     "ViewerFrame",
     "remote_flags_refused",
+    "start_failure",
 ]
+
+UP_WITHIN_SEC: Final = 600.0
+"""How long a start whose process said :class:`Hello` has before its agent comes up,
+saying what it does (a :class:`StateLine`): it restores the session, a long one's
+agents too, and builds its agent. The server gives such a start up after it; a client
+that waits on a start waits as long. Kubernetes gives a rollout as long before it
+counts it failed (``progressDeadlineSeconds``)."""
 
 SESSION_LINES_PATH: Final = "/api/sessions/{session_id}/lines"
 """``GET``: a viewer's stream, each frame a :data:`ViewerFrame`."""
@@ -333,9 +342,9 @@ class AgentProcess(BaseModel):
     daemon reported; empty otherwise."""
 
     failed: bool = False
-    """Whether it is ``detached`` as a failure: given up on before its ``Hello``, ended
-    while still starting, or reported by its daemon with an exit code other than 0,
-    or none. A person's stop is no failure."""
+    """Whether it is ``detached`` as a failure: given up on before its agent came up,
+    ended while still starting, or reported by its daemon with an exit code other than
+    0, or none. A person's stop is no failure."""
 
     version: str = ""
     """Its client's version, once it has said :class:`Hello`."""
@@ -347,6 +356,23 @@ class AgentProcess(BaseModel):
     """The end of its output, as its daemon reported it when it ended: answered by
     ``GET`` :data:`SESSION_PROCESS_PATH` to a writer of the session alone, and empty
     for anyone else and in every line a viewer reads."""
+
+
+# The agent's own ``Error:`` line says why it would not start, as sagent prints one; a
+# start that never ran said nothing, and its reason says why.
+def start_failure(failed: AgentProcess, output: str) -> str:
+    """Return why ``failed`` did not start: its last ``Error:`` line, else its reason.
+
+    Args:
+      failed: The process, detached.
+      output: The end of its output, as its daemon reported it; empty for none.
+
+    Returns:
+      why: One line, for the agent the server restarts and for whoever started it.
+
+    """
+    errors = [line for line in output.splitlines() if line.startswith("Error:")]
+    return errors[-1] if errors else failed.reason
 
 
 class EventLine(BaseModel):

@@ -579,6 +579,34 @@ def test_a_remote_agent_refuses_any_other_flag_saying_which(
     assert wire_session_relay.remote_flags_refused(args) == why
 
 
+@pytest.mark.parametrize(
+    ("output", "why"),
+    [
+        (
+            "booting\nError: no provider 'anthropic'\nError: no agent\n",
+            "Error: no agent",
+        ),
+        ("Traceback (most recent call last):\n  Error: boom", "exited with code 1"),
+        ("", "exited with code 1"),
+    ],
+    ids=["its last error line", "no line that starts so: its reason", "no output"],
+)
+def test_a_failed_start_says_its_agent_s_last_error_else_its_reason(
+    output: str,
+    why: str,
+) -> None:
+    failed = AgentProcess(
+        session_id=_SESSION,
+        process_id=_PROCESS,
+        host="den",
+        state="detached",
+        reason="exited with code 1",
+        failed=True,
+        since=_SINCE,
+    )
+    assert wire_session_relay.start_failure(failed, output) == why
+
+
 if __name__ == "__main__":
     from trackinizer.lib.testing.runner import test_main
 

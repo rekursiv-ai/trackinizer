@@ -51,6 +51,7 @@ from trackinizer.wire.wire_session_relay import (
     AgentProcess,
     AgentState,
     Hello,
+    Input,
     NewInput,
     Opened,
     ProcessSpec,
@@ -1305,18 +1306,20 @@ async def _nothing() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("taken", "given_up_as_taken", "reason"),
+    ("taken", "given_up_as_taken", "hello", "reason"),
     [
-        (True, True, "not started"),
-        (False, False, "its host did not take it"),
-        (False, True, ""),
-        (True, False, ""),
+        (True, True, False, "not started"),
+        (False, False, False, "its host did not take it"),
+        (False, True, False, ""),
+        (True, False, False, ""),
+        (True, True, True, ""),
     ],
     ids=[
         "taken, given up as taken",
         "still queued, given up as queued",
         "still queued, given up as taken",
         "taken, given up as queued",
+        "taken, given up as one that said Hello",
     ],
 )
 async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
@@ -1325,6 +1328,7 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
     *,
     taken: bool,
     given_up_as_taken: bool,
+    hello: bool,
     reason: str,
 ) -> None:
     _, store, engine = route_client
@@ -1352,6 +1356,7 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
         session_id=_SESSION,
         process_id=process_id,
         taken=given_up_as_taken,
+        hello=hello,
     )
 
     process = relay.process(_SESSION)
@@ -1609,8 +1614,8 @@ async def test_a_launch_mints_its_key_offers_its_start_and_holds_its_line(
     key = f"key-{UUID(int=7).hex}"
     mint = AsyncMock(return_value=(UUID(int=7), key, "prefix", "writer"))
     monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
-    sent = Mock(wraps=relay.send_input)
-    monkeypatch.setattr(relay, "send_input", sent)
+    started = Mock(wraps=relay.start)
+    monkeypatch.setattr(relay, "start", started)
     fell = Mock()
     request = cast("Request", SimpleNamespace(app=app))
     spec = ProcessSpec(host="lab", args=("--model", "opus"))
@@ -1652,19 +1657,20 @@ async def test_a_launch_mints_its_key_offers_its_start_and_holds_its_line(
         minter=_ADMIN,
         host_id=UUID(int=4),
     )
-    # Each line gets a fresh id: compare all but it.
-    line = {
-        "kind": "UserMessage",
-        "payload": {"py/object": "UserMessage", "content": told},
-    }
-    assert [
-        (
-            call.args[0],
-            cast(NewInput, call.args[1]).model_dump(exclude={"id"}),
-            call.kwargs,
-        )
-        for call in sent.call_args_list
-    ] == ([(_SESSION, line, {"author": "ada@x.y"})] if told else [])
+    # Held for its agent alone, by the start; each line gets a fresh id: all but it.
+    held = cast(Input | None, started.call_args.kwargs["told"])
+    assert (None if held is None else held.model_dump(exclude={"id"})) == (
+        {
+            "type": "input",
+            "author": "ada@x.y",
+            "kind": "UserMessage",
+            "payload": {"py/object": "UserMessage", "content": told},
+            "recipient": "",
+            "booked": None,
+        }
+        if told
+        else None
+    )
     assert relay.spec(_SESSION) == spec
     [(delay_sec, work)] = later.asked
     assert delay_sec == OFFLINE_AFTER_SEC
@@ -1672,7 +1678,12 @@ async def test_a_launch_mints_its_key_offers_its_start_and_holds_its_line(
     assert (work.func, work.args, work.keywords) == (
         session_relay_routes._give_up,
         (request,),
-        {"session_id": _SESSION, "process_id": process.process_id, "taken": False},
+        {
+            "session_id": _SESSION,
+            "process_id": process.process_id,
+            "taken": False,
+            "hello": False,
+        },
     )
     # Its fallback runs once the start fails before its ``Hello``.
     assert relay.give_up(_SESSION, process_id=process.process_id, taken=True) is True
