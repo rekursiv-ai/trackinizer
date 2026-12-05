@@ -11,6 +11,7 @@ mixed-kind batch commits or rolls back atomically.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
@@ -65,6 +66,11 @@ __all__ = ["PostInsert", "PreInsert", "_SubmitMixin"]
 
 type PostInsert = Callable[[Conn, UUID, UUID], Awaitable[None]]
 type PreInsert = Callable[[Conn], Awaitable[None]]
+
+_PRODUCER_SESSION: ContextVar[UUID | None] = ContextVar(
+    "producer_session",
+    default=None,
+)
 
 
 class _SubmitMixin(_EditMixin, _EdgeMixin):
@@ -463,6 +469,20 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
             )
             if post_insert is not None:
                 await post_insert(conn, row_id, cause)
+            if (producer := _PRODUCER_SESSION.get()) is not None:
+                await self._add_edge_on_conn(
+                    conn,
+                    from_id=row_id,
+                    to_id=producer,
+                    edge_kind="produced_by",
+                    priority=None,
+                    note="",
+                    valence=None,
+                    labels=(),
+                    caused_by=cause,
+                    api_key_id=api_key_id,
+                    actor=actor,
+                )
             if req.modified is not None:
                 await _restamp_modified(conn, [(row_id, req.modified)])
         finally:
@@ -769,6 +789,7 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
         actor: Inquiry.Actor = "system",
         session_audience: str | None = None,
         principal: Principal | None = None,
+        producer_session: UUID | None = None,
     ) -> list[UUID]:
         """Create many inquiries and their edges in one all-or-nothing tx.
 
@@ -793,6 +814,8 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
             ``items``; required when one is, and ignored by the other kinds.
           principal: The caller the access policy records as each row's creator;
             None for rows the system creates.
+          producer_session: Session authenticated by the run key, if any. Only
+            fresh rows receive a direct provenance edge.
           chat: The session that began the science chat every item is filed from,
             which each is read as; None for none.
 
@@ -806,19 +829,25 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
         """
         async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replayed = await _replayed_keys(conn, items)
-            # Sequential on one connection: asyncpg runs one query at a time.
-            # Per-item actor override wins, mirroring the single-submit route.
-            ids = [
-                await self.submit(
-                    item,
-                    api_key_id=api_key_id,
-                    actor=item.actor or actor,
-                    session_audience=session_audience,
-                    principal=principal,
-                    conn=conn,
-                )
-                for item in items
-            ]
+            # Bind provenance at the insertion point, after the replay probe. A
+            # separate preflight probe could miss a concurrent commit of the key.
+            producer_slot = _PRODUCER_SESSION.set(producer_session)
+            try:
+                # Sequential on one connection: asyncpg runs one query at a time.
+                # Per-item actor override wins, mirroring the single-submit route.
+                ids = [
+                    await self.submit(
+                        item,
+                        api_key_id=api_key_id,
+                        actor=item.actor or actor,
+                        session_audience=session_audience,
+                        principal=principal,
+                        conn=conn,
+                    )
+                    for item in items
+                ]
+            finally:
+                _PRODUCER_SESSION.reset(producer_slot)
             # Known gap: the items replay a keyed retry, but the edges carry no
             # key. A retry adds each again if it is absent, so an edge removed
             # since the first attempt comes back.
@@ -844,8 +873,8 @@ class _SubmitMixin(_EditMixin, _EdgeMixin):
             await _restamp_modified(
                 conn,
                 [
-                    (row_id, item.modified)
-                    for item, row_id in zip(items, ids, strict=True)
+                    (ids[index], item.modified)
+                    for index, item in enumerate(items)
                     if item.modified is not None
                     and item.idempotency_key not in replayed
                 ],

@@ -127,6 +127,7 @@ async def submit_batch_route(
         actor=req.actor or identity.email,
         session_audience=session_audience,
         principal=await request_principal(request, identity),
+        producer_session=identity.process.session_id if identity.process else None,
     )
     body: MutableJSON = {"ids": [str(row_id) for row_id in ids]}
     return body
