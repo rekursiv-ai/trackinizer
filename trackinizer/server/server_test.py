@@ -58,6 +58,19 @@ def restore_global_log_levels() -> Iterator[None]:
     logger.setLevel(package_level)
 
 
+@pytest.fixture(autouse=True)
+def fresh_app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    """Give ``main`` and ``_configure_app`` a new app to configure in every test.
+
+    Both mount routes on ``server.app`` and nothing takes them off. On the shared
+    app they outlived the test: a later module's scan of its routes met web.py's
+    page routes, whose endpoints have no source, and failed.
+    """
+    fresh = FastAPI()
+    monkeypatch.setattr(server, "app", fresh)
+    return fresh
+
+
 class TestPureFunctions:
     def test_configure_logging_none_is_noop(
         self,
@@ -266,7 +279,7 @@ class TestPureFunctions:
     def test_app_dir_flag_reaches_web_attach(
         self,
         tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        fresh_app: FastAPI,
     ) -> None:
         # ``--app-dir`` must reach ``web.attach`` through ``_configure_app``; a
         # directory that does not exist yet is accepted, since a build may land
@@ -276,10 +289,8 @@ class TestPureFunctions:
             ["--app-dir", str(tmp_path / "not-built-yet")],
         )
         assert remaining == []
-        fresh = FastAPI()
-        monkeypatch.setattr(server, "app", fresh)
         server._configure_app(flags)
-        assert "/trax/{path:path}" in registered_paths(fresh)
+        assert "/trax/{path:path}" in registered_paths(fresh_app)
 
     def test_the_packaged_build_is_served_unless_app_dir_names_another(
         self,
@@ -299,16 +310,15 @@ class TestPureFunctions:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        fresh_app: FastAPI,
     ) -> None:
         monkeypatch.setattr(server, "_CWD", tmp_path / "server")
         flags, _ = _parse_args(argparse.ArgumentParser(), [])
-        fresh = FastAPI()
-        monkeypatch.setattr(server, "app", fresh)
 
         server._configure_app(flags)
 
         assert not any(
-            path.startswith(("/trax", "/app")) for path in registered_paths(fresh)
+            path.startswith(("/trax", "/app")) for path in registered_paths(fresh_app)
         )
 
     def test_the_packaged_build_is_the_built_app_beside_the_package(
@@ -323,16 +333,11 @@ class TestPureFunctions:
         built = _write_build(tmp_path / "web" / "dist", marker="built")
         assert server._packaged_app(tmp_path) == built
 
-    def test_addon_override_reaches_the_deployments_visuals(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    def test_addon_override_reaches_the_deployments_visuals(self) -> None:
         flags, _ = _parse_args(
             argparse.ArgumentParser(),
             argv=["--addon-override", "visuals.default_visual=trax.chat"],
         )
-        fresh = FastAPI()
-        monkeypatch.setattr(server, "app", fresh)
         # Chat is no visual, so the override reaches the catalog and is refused there.
         with pytest.raises(ValueError, match="Default visual must be registered"):
             server._configure_app(flags)
@@ -346,12 +351,10 @@ class TestPureFunctions:
     )
     def test_a_bad_deployment_exits_with_a_message(
         self,
-        monkeypatch: pytest.MonkeyPatch,
         argv: list[str],
         message: str,
     ) -> None:
         flags, _ = _parse_args(argparse.ArgumentParser(), argv=argv)
-        monkeypatch.setattr(server, "app", FastAPI())
         with pytest.raises(SystemExit, match=message):
             server._configure_app(flags)
 
@@ -526,9 +529,8 @@ def test_configure_logging_hands_basicconfig_the_level_and_format(
 def test_the_app_gets_its_static_dir_and_its_oauth_routes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    fresh_app: FastAPI,
 ) -> None:
-    fresh = FastAPI()
-    monkeypatch.setattr(server, "app", fresh)
     webs: list[dict[str, object]] = []
 
     def record_web(app: FastAPI, **kwargs: object) -> None:
@@ -584,6 +586,19 @@ class TestCLIHelpers:
         # Force-close on shutdown (don't wait for connections to drain); the
         # zero-task cancel ERROR this causes is suppressed by the log filter.
         assert called["timeout_graceful_shutdown"] == 0
+
+
+def test_main_leaves_the_shared_app_as_it_found_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A route ``main`` mounts here would reach every later test of that app."""
+    routes = list(app.router.routes)
+    monkeypatch.setattr(uvicorn, "run", _ignore_run)
+    monkeypatch.setattr("sys.argv", ["trackinizer"])
+
+    main()
+
+    assert app.router.routes == routes
 
 
 class TestLogLevelReachesUvicorn:
@@ -683,6 +698,7 @@ class TestMainAppliesEveryStartupInvariant:
     def test_configures_the_app_before_serving(
         self,
         monkeypatch: pytest.MonkeyPatch,
+        fresh_app: FastAPI,
     ) -> None:
         """Uvicorn gets the app object, already carrying its config."""
         served: dict[str, object] = {}
@@ -699,8 +715,8 @@ class TestMainAppliesEveryStartupInvariant:
 
         main()
 
-        assert served["target"] is app
-        config = app.state.config  # pyright: ignore[reportAny] -- Starlette's `State` exposes every attribute as Any.
+        assert served["target"] is fresh_app
+        config = fresh_app.state.config  # pyright: ignore[reportAny] -- Starlette's `State` exposes every attribute as Any.
         assert isinstance(config, Config)
         assert config.engine == "pg"
         assert config.dsn == "postgres://probe/db"
@@ -929,12 +945,13 @@ class TestCoverageRoutesAndCli:
     def test_main_web_branch_and_engine_errors(
         self,
         monkeypatch: pytest.MonkeyPatch,
+        fresh_app: FastAPI,
     ) -> None:
         called: dict[str, object] = {}
 
         def fake_run(passed_app: object, **kwargs: object) -> None:
             called.update(kwargs)
-            called["web_attached"] = "/api/web/search" in registered_paths(app)
+            called["web_attached"] = "/api/web/search" in registered_paths(fresh_app)
             del passed_app
 
         monkeypatch.delenv("TRACKINIZER_LOG_LEVEL", raising=False)
