@@ -1,7 +1,7 @@
 """Guard that every mutating route asks the access policy or names the rule that owns it.
 
 Each POST, PUT, PATCH or DELETE route the server serves either asks the policy
-whether the caller may write its row (its handler calls ``require_row_write`` or
+whether the caller may write its row (its handler calls ``checked_row_writes`` or
 ``check_row_write``), or is named in ``_NOT_ASKED`` with why it does not: ``core``,
 a core rule that owns the decision, named with where it lives (paths relative to
 ``trackinizer/server``); ``create``, it files a new row, whose grants the
@@ -204,7 +204,7 @@ _NOT_ASKED: Final[dict[tuple[str, str], tuple[_Why, str]]] = {
 """Each mutating route that does not ask the policy, why, and the rule that owns it."""
 
 _MUTATING: Final = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-_POLICY_CHECKS: Final = frozenset({"require_row_write", "check_row_write"})
+_POLICY_CHECKS: Final = frozenset({"checked_row_writes", "check_row_write"})
 
 
 def test_every_mutating_route_asks_the_policy_or_is_named() -> None:
@@ -215,7 +215,7 @@ def test_every_mutating_route_asks_the_policy_or_is_named() -> None:
     )
     assert not found, (
         "These routes write without asking the access policy and are not named in "
-        "_NOT_ASKED; call require_row_write, or name the rule that owns them:\n"
+        "_NOT_ASKED; use checked_row_writes, or name the rule that owns them:\n"
         + "\n".join(found)
     )
 
@@ -231,9 +231,13 @@ def test_a_named_route_is_served_and_asks_no_policy() -> None:
 
 
 def test_a_handler_asks_the_policy_only_by_calling_a_check() -> None:
-    assert _calls_check(ast.parse("await require_row_write(request, identity, row)\n"))
+    assert _calls_check(
+        ast.parse(
+            "async with checked_row_writes(request, identity, rows):\n    pass\n",
+        ),
+    )
     assert _calls_check(ast.parse("await access.check_row_write(conn, policy)\n"))
-    assert not _calls_check(ast.parse("check = require_row_write\n"))
+    assert not _calls_check(ast.parse("check = checked_row_writes\n"))
     assert not _calls_check(ast.parse("await require_writable(request, identity)\n"))
 
 
@@ -295,7 +299,7 @@ def _asks_policy(endpoint: Callable[..., object]) -> bool:
 
 
 def _calls_check(tree: ast.AST) -> bool:
-    """Say whether ``tree`` calls ``require_row_write`` or ``check_row_write``."""
+    """Say whether ``tree`` calls ``checked_row_writes`` or ``check_row_write``."""
     return any(
         isinstance(node, ast.Call)
         and (

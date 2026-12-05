@@ -27,6 +27,7 @@ from trackinizer.conftest import (
 )
 from trackinizer.server.access_policy import AccessDeniedError, Resource
 from trackinizer.server.api import session_access
+from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.conftest import (
     OPENER,
     SCOUT,
@@ -38,12 +39,12 @@ from trackinizer.server.api.conftest import (
 )
 from trackinizer.server.api.session_access import (
     SessionAccess,
+    checked_row_writes,
     granted_audience,
     require_attributable,
     require_readable,
     require_row_account,
     require_row_purge,
-    require_row_write,
     require_session_access,
     require_session_id_change,
     require_session_row_write,
@@ -54,6 +55,7 @@ from trackinizer.server.api.session_identity import Asker
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.auth import AuthIdentity, Role
 from trackinizer.server.config import Assistant, Config
+from trackinizer.server.notify import tx
 from trackinizer.server.store.core import Store
 from trackinizer.types.errors import NotFoundError
 from trackinizer.types.inquiries import AgentSession
@@ -648,7 +650,7 @@ class TestRequireSessionWriteAccess:
 
 
 class TestRowWrite:
-    """The access policy is asked about an existing row, inside a transaction."""
+    """The access policy is asked about an existing row, inside the write's transaction."""
 
     @pytest.mark.asyncio
     async def test_the_policy_is_asked_about_the_row_and_its_account(self) -> None:
@@ -656,7 +658,7 @@ class TestRowWrite:
         request, conn = _policed(policy, account="ada@example.com")
         target_id = uuid.uuid4()
 
-        await require_row_write(request, make_caller("open"), target_id)
+        await _checked_write(request, target_id)
 
         assert conn.fetchval.await_args is not None
         assert conn.fetchval.await_args.args[1] == target_id
@@ -682,16 +684,33 @@ class TestRowWrite:
         )
 
         with pytest.raises(AccessDeniedError):
-            await require_row_write(request, make_caller("open"), uuid.uuid4())
+            await _checked_write(request, uuid.uuid4())
 
     @pytest.mark.asyncio
     async def test_a_row_that_is_gone_is_not_asked_about(self) -> None:
         policy = RecordingPolicy(deny_writes=True)
         request, _conn = _policed(policy, account=None)
 
-        await require_row_write(request, make_caller("open"), uuid.uuid4())
+        await _checked_write(request, uuid.uuid4())
 
         assert policy.of("check") == []
+
+    @pytest.mark.asyncio
+    async def test_each_row_named_is_asked_about_in_every_write(self) -> None:
+        policy = RecordingPolicy()
+        request, _conn = _policed(policy, account="ada@example.com")
+        rows = [uuid.uuid4(), uuid.uuid4()]
+
+        async with checked_row_writes(request, make_caller("open"), rows):
+            for _ in range(2):
+                async with get_store(request).engine.acquire() as conn, tx(conn):
+                    pass
+
+        asked = [
+            cast("tuple[Principal, Resource, str]", args)[1].id
+            for args in policy.of("check")
+        ]
+        assert asked == [str(row) for row in rows] * 2
 
 
 class TestRequireSessionRowWrite:
@@ -877,6 +896,16 @@ def _policed(
     state = SimpleNamespace(store=store, config=Config())
     request = SimpleNamespace(app=SimpleNamespace(state=state), state=SimpleNamespace())
     return cast("Request", request), conn
+
+
+async def _checked_write(request: Request, target_id: uuid.UUID) -> None:
+    """Open one transaction in a block checked for ``target_id``, as a route does."""
+    async with (
+        checked_row_writes(request, make_caller("open"), [target_id]),
+        get_store(request).engine.acquire() as conn,
+        tx(conn),
+    ):
+        pass
 
 
 if __name__ == "__main__":

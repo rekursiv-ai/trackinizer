@@ -28,7 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api._regex_guard import regex_failures_as_400
 from trackinizer.server.api.query import parse_filter
-from trackinizer.server.api.session_access import require_readable, require_row_write
+from trackinizer.server.api.session_access import checked_row_writes, require_readable
 from trackinizer.server.api.session_identity import request_principal
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.wire.column_shapes import lowers_into_sql
@@ -98,13 +98,14 @@ async def log_metrics_route(
 
     """
     await require_readable(request, identity, [experiment_id])
-    await require_row_write(request, identity, experiment_id)
     store = get_store(request)
-    logged, skipped = await store.log_metrics(
-        experiment_id,
-        body.points,
-        principal=await request_principal(request, identity),
-    )
+    principal = await request_principal(request, identity)
+    async with checked_row_writes(request, identity, [experiment_id]):
+        logged, skipped = await store.log_metrics(
+            experiment_id,
+            body.points,
+            principal=principal,
+        )
     return LogMetricsResponse(logged=logged, skipped=skipped)
 
 
@@ -261,14 +262,15 @@ async def write_metrics_route(
     if body.write is None:
         raise HTTPException(status_code=400, detail="write requires a 'to' value")
     await require_readable(request, identity, [experiment_id])
-    await require_row_write(request, identity, experiment_id)
     store = get_store(request)
-    written = await store.write_metrics_masked(
-        experiment_id,
-        masks=body.masks,
-        value=body.write,
-        principal=await request_principal(request, identity),
-    )
+    principal = await request_principal(request, identity)
+    async with checked_row_writes(request, identity, [experiment_id]):
+        written = await store.write_metrics_masked(
+            experiment_id,
+            masks=body.masks,
+            value=body.write,
+            principal=principal,
+        )
     return MetricWriteResponse(written=written)
 
 

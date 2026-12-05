@@ -149,6 +149,12 @@ async def test_the_default_policy_allows_everything_and_sends_nothing() -> None:
     await policy.on_user(conn, email="ada@example.com", role="writer")
     await policy.prepare_audience_change(conn)
     await policy.on_audience(conn, principal=_READER, resource=_SESSION)
+    await policy.on_purge(
+        conn,
+        resource=_SESSION,
+        actor="ada@example.com",
+        api_key_id=None,
+    )
 
     assert executed_sql(mock) == []
     assert mock.fetchrow.call_count == mock.fetchval.call_count == 0

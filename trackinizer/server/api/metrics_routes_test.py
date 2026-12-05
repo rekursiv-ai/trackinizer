@@ -7,6 +7,7 @@ exception handlers, and the response serializer all in the path.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
@@ -23,6 +24,7 @@ from trackinizer.conftest import make_store
 from trackinizer.server.access_policy import Principal
 from trackinizer.server.api import metrics_routes
 from trackinizer.server.api.conftest import make_test_identity
+from trackinizer.server.notify import tx
 from trackinizer.wire.bodies import SubmitExperiment, SubmitIssue
 from trackinizer.wire.routes import MAX_LIST_LIMIT
 from trackinizer.wire.wire_metrics import (
@@ -44,6 +46,7 @@ from trackinizer.wire.wire_metrics_query import (
 if TYPE_CHECKING:
     import httpx2
 
+    from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
 
 
@@ -594,7 +597,7 @@ async def test_metric_log_and_read_forward_counts_points_and_access(
     identity = make_test_identity()
     experiment = uuid.UUID(int=1)
     point = MetricPoint(key="score", step=2, value=0.5)
-    log = AsyncMock(return_value=(1, 2))
+    log = AsyncMock(side_effect=partial(_written, store.engine, (1, 2)))
     read = AsyncMock(return_value=[point])
     monkeypatch.setattr(store, "log_metrics", log)
     monkeypatch.setattr(store, "read_metrics", read)
@@ -667,7 +670,7 @@ async def test_metric_mask_query_and_write_preserve_selection_and_zero_value(
     query = MetricQueryRequest(masks=masks, sort="desc", limit=2, offset=offset)
     write = MetricQueryRequest(masks=masks, write=0.0)
     query_store = AsyncMock(return_value=[(experiment, point)])
-    write_store = AsyncMock(return_value=2)
+    write_store = AsyncMock(side_effect=partial(_written, store.engine, 2))
     monkeypatch.setattr(store, "query_metrics", query_store)
     monkeypatch.setattr(store, "write_metrics_masked", write_store)
 
@@ -787,6 +790,18 @@ def _unit_metrics_request() -> tuple[Request, Store, Principal]:
     principal = Principal(email="reader@example.com", role="writer")
     request.state.access_principal = principal
     return request, store, principal
+
+
+async def _written(
+    engine: DatabaseEngine,
+    result: object,
+    *args: object,
+    **kwargs: object,
+) -> object:
+    """Answer ``result`` from a transaction, as the store write it stands for does."""
+    del args, kwargs
+    async with engine.acquire() as conn, tx(conn):
+        return result
 
 
 if __name__ == "__main__":

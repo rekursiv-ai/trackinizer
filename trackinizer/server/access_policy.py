@@ -106,13 +106,14 @@ class AccessPolicy(Protocol):
 
     Where each method runs, and so what it may rely on:
 
-    - ``on_create``, ``validate`` and ``on_audience`` run inside the store's write
-      transaction, so what they write commits or rolls back with the change they
-      follow.
-    - ``check`` runs in a transaction of its own just before the guarded write
-      (the lock route alone shares the write's), so it must only read: anything it
-      writes or locks outlives a write that then fails. It moves inside the
-      store's transaction before any deployment enforces a policy.
+    - ``on_create``, ``validate``, ``on_audience`` and ``on_purge`` run inside the
+      store's write transaction, so what they write commits or rolls back with the
+      change they follow.
+    - ``check`` runs first inside each transaction of the guarded write, before
+      ``prepare_account_change`` or ``prepare_audience_change`` and before core
+      locks a row, so a refusal rolls the write back and the grant it read cannot
+      move before the write commits. It must only read: a lock it took would come
+      before the ones those hooks order.
     - ``groups`` runs once per request, outside any transaction.
     """
 
@@ -208,6 +209,28 @@ class AccessPolicy(Protocol):
           conn: The caller's connection, inside its transaction.
           principal: Who changed it; ``None`` for the system.
           resource: The transcript: kind ``session``, the session's id, its account.
+
+        """
+        ...
+
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: UUID | None,
+    ) -> None:
+        """Forget every grant a purged resource's id keys, whatever its kind.
+
+        Core calls it while the row still stands, in the purge's transaction, so a
+        refusal keeps the row; a grant that outlived its row would name nothing.
+
+        Args:
+          conn: The caller's connection, inside its transaction.
+          resource: The resource being purged.
+          actor: Who the purge names.
+          api_key_id: The API key the purge used; ``None`` for none.
 
         """
         ...
@@ -413,3 +436,14 @@ class DefaultPolicy:
     ) -> None:
         """Note nothing: audiences, not grants, decide reads by default."""
         del conn, principal, resource
+
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: UUID | None,
+    ) -> None:
+        """Forget nothing: the default policy keeps no grants."""
+        del conn, resource, actor, api_key_id
