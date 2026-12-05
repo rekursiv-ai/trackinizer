@@ -23,7 +23,6 @@ from trackinizer.server.notify import (
     guard_transactions,
     iter_changed_ids,
     iter_sse_events,
-    mark_filed,
     notify_after_commit,
     tx,
 )
@@ -242,24 +241,6 @@ class TestPingAudience:
         assert [json.loads(payload) for _, payload in engine.notify_calls] == [
             {"id": str(subject), "filed": filed},
         ]
-
-    @pytest.mark.asyncio
-    async def test_marking_rows_filed_rewrites_their_buffered_pings_alone(self) -> None:
-        engine = cast(DatabaseEngine, FakeEngine())
-        stamped, other = new_uuid(), new_uuid()
-        mark_filed([stamped])
-        async with notify_after_commit():
-            buffer = NOTIFICATION_BUFFER.get()
-            assert buffer is not None
-            buffer.extend(
-                Notification(engine=engine, subject_id=each, filed=False)
-                for each in (stamped, other)
-            )
-            mark_filed([stamped])
-            assert [(each.subject_id, each.filed) for each in buffer] == [
-                (stamped, True),
-                (other, False),
-            ]
 
     @pytest.mark.asyncio
     async def test_a_stream_relays_a_ping_only_when_its_viewer_hears_it(self) -> None:

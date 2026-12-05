@@ -1142,6 +1142,7 @@ async def test_migration_043_matches_the_baseline_science_chat_tables(
     await conn.execute("DROP TABLE science_chat_shares, science_chat_tombstones")
     await conn.execute(load_sql("schema.043"))
     await conn.execute(load_sql("schema.082"))
+    await conn.execute(load_sql("schema.085"))
     migrated = [await _table_shape(conn, table) for table in tables]
     # Replaying it over the existing table is a no-op, not an error.
     await conn.execute(load_sql("schema.043"))

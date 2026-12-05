@@ -1087,7 +1087,8 @@ CREATE TABLE IF NOT EXISTS visual_report_revisions (
     UNIQUE (author_id, publish_key)
 );
 
--- Who a science chat is shared with: each person posts into it as its starter does.
+-- Who a science chat is shared with: each person reads it, and posts into it as its
+-- starter does only while ``writes``, which its starter grants (085).
 -- A share follows the conversation (the ``chat:<id>`` its sessions carry), not one
 -- session, so it outlives a session the assistant reopens. No FK: a conversation is
 -- no row, and a person may be shared with before they first sign in. Added in 043.
@@ -1096,6 +1097,7 @@ CREATE TABLE IF NOT EXISTS science_chat_shares (
     email           TEXT NOT NULL CHECK (email = lower(email)),
     shared_by       TEXT NOT NULL,
     shared_at       TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    writes          BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (conversation_id, email)
 );
 CREATE INDEX IF NOT EXISTS idx_science_chat_shares_email

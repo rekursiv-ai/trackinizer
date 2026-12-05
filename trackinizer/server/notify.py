@@ -20,13 +20,7 @@ from trackinizer.lib.postgres import DatabaseEngine
 
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        Awaitable,
-        Callable,
-        Collection,
-        Sequence,
-    )
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
     from trackinizer.lib.postgres import Conn
 
@@ -57,7 +51,6 @@ __all__ = [
     "guard_transactions",
     "iter_changed_ids",
     "iter_sse_events",
-    "mark_filed",
     "notify_after_commit",
     "tx",
 ]
@@ -202,25 +195,6 @@ async def notify_after_commit() -> AsyncGenerator[None]:
     # so this line runs only on the clean-commit path. Adding an ``except``
     # clause that SUPPRESSES would break that and require a flag again.
     await _publish_notifications(notifications)
-
-
-def mark_filed(subject_ids: Collection[UUID]) -> None:
-    """Say, in the pings this transaction has buffered, that a chat filed these rows.
-
-    A row's create emits before its transaction stamps the chat it was filed from, so
-    its ping read the row as filed from none; left so, it would reach every stream.
-
-    Args:
-      subject_ids: The rows just stamped.
-
-    """
-    buffer = NOTIFICATION_BUFFER.get()
-    if buffer is None:
-        return
-    buffer[:] = [
-        replace(each, filed=True) if each.subject_id in subject_ids else each
-        for each in buffer
-    ]
 
 
 async def iter_sse_events(
