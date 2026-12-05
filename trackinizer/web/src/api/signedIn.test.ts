@@ -6,6 +6,7 @@ import {
   readAs,
   refused,
   savedAccount,
+  sessionEnded,
   SIGNED_IN_KEY,
   signedOut,
   subscribe,
@@ -132,4 +133,14 @@ test("a browser that denies localStorage itself, not only its calls, names no sa
   expect(() => switched()).not.toThrow();
   expect(() => signedOut()).not.toThrow();
   expect(() => refused()).not.toThrow();
+});
+
+test("a session that ended forgets nothing of this app's own: what it keeps is kept by account", () => {
+  localStorage.setItem(SIGNED_IN_KEY, ADA);
+  localStorage.setItem("trackinizer.v2.kept", "x");
+  sessionEnded();
+  expect(Object.entries(localStorage).sort()).toEqual([
+    [SIGNED_IN_KEY, ADA],
+    ["trackinizer.v2.kept", "x"],
+  ]);
 });
