@@ -580,6 +580,7 @@ class TestAddCostFloor:
                         "new_agent": None,
                         "new_resource": None,
                         "current_subscribers": None,
+                        "filed": None,
                     }
                 return {
                     "existing_id": subject_id,
@@ -588,6 +589,7 @@ class TestAddCostFloor:
                     "new_agent": agent,
                     "new_resource": resource,
                     "current_subscribers": list[str](),
+                    "filed": False,
                 }
             return None
 
@@ -614,6 +616,7 @@ class TestAddCostFloor:
                         "new_agent": None,
                         "new_resource": None,
                         "current_subscribers": None,
+                        "filed": None,
                     }
                 return {
                     "existing_id": subject_id,
@@ -622,6 +625,7 @@ class TestAddCostFloor:
                     "new_agent": agent,
                     "new_resource": resource,
                     "current_subscribers": list[str](),
+                    "filed": False,
                 }
             return None
 

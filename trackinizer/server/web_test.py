@@ -998,9 +998,11 @@ class TestRoutes:
     @pytest.mark.asyncio
     async def test_subscribe_streams_sse(self) -> None:
         engine = FakeEngine()
+        # The database says the viewer reads the row.
+        engine.conn.fetchval = AsyncMock(return_value=True)
         subject_id = new_uuid()
         engine.listen_messages = [json.dumps({"id": str(subject_id)})]
-        request = _request(object(), engine)
+        request = _request(_store(engine), engine)
         response = await web.web_subscribe(
             cast(Request, request),
             identity=_TEST_IDENTITY,
@@ -1020,14 +1022,15 @@ class TestRoutes:
         self,
     ) -> None:
         engine = FakeEngine()
-        # The database says the viewer reads the session, once they hold its audience.
+        # The database says the viewer reads the row, and the session once they hold
+        # its audience.
         engine.conn.fetchval = AsyncMock(return_value=True)
         hidden, shown = new_uuid(), new_uuid()
         engine.listen_messages = [
             json.dumps({"id": str(hidden), "audience": "staff"}),
             json.dumps({"id": str(shown)}),
         ]
-        request = _request(object(), engine)
+        request = _request(_store(engine), engine)
 
         async def relayed(audiences: frozenset[str]) -> list[str | bytes | memoryview]:
             response = await web.web_subscribe(
@@ -1103,13 +1106,14 @@ class TestRoutes:
     @pytest.mark.asyncio
     async def test_subscribe_skips_undecodable_payloads(self) -> None:
         engine = FakeEngine()
+        engine.conn.fetchval = AsyncMock(return_value=True)
         good_id = new_uuid()
         engine.listen_messages = [
             "not-json",
             json.dumps({"no_id_field": True}),
             json.dumps({"id": str(good_id)}),
         ]
-        request = _request(object(), engine)
+        request = _request(_store(engine), engine)
         response = await web.web_subscribe(
             cast(Request, request),
             identity=_TEST_IDENTITY,

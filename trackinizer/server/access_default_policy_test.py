@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, cast
 
+import asyncio
 import uuid
 
 from treekle import from_plain, json_loads
@@ -21,8 +22,10 @@ import pytest
 import pytest_asyncio
 
 from trackinizer.addons.deployment import Deployment
+from trackinizer.conftest import FakeEngine
 from trackinizer.server.access_policy import (
     AccessDeniedError,
+    ChangePings,
     DefaultPolicy,
     Principal,
     Resource,
@@ -49,6 +52,7 @@ from trackinizer.server.auth import (
     bootstrap_admin,
     seed_no_auth_user,
 )
+from trackinizer.server.notify import iter_sse_events
 from trackinizer.server.store.core import Store
 from trackinizer.types.errors import ConflictError
 from trackinizer.wire.bodies import SubmitIssue
@@ -60,7 +64,7 @@ if TYPE_CHECKING:
 
     from fastapi import Request
 
-    from trackinizer.lib.postgres import Conn, PGliteEngine
+    from trackinizer.lib.postgres import Conn, DatabaseEngine, PGliteEngine
     from trackinizer.server.access_policy import AccessPolicy, Action, ResourceKind
     from trackinizer.server.auth import Role
 
@@ -242,6 +246,25 @@ async def test_a_writer_reassigns_a_rows_account_to_a_viewer(served: _Client) ->
     assert json_loads(read.content, dict[str, object])["account"] == VIEWER
 
 
+async def test_a_writer_links_measures_and_files_code_on_another_writers_rows(
+    served: _Client,
+) -> None:
+    client, _ = served
+    _as(ADA)
+    rows = _Rows(
+        source=await _issue(client, "Ada's source"),
+        target=await _issue(client, "Ada's target"),
+        experiment=await _experiment(client, "Ada's run"),
+    )
+
+    _as(BOB, user_id=OTHER_USER_ID)
+    answers = await _row_writes(client, rows, owner=BOB)
+
+    assert [answer.status_code for answer in answers] == [200] * 9, [
+        answer.text for answer in answers
+    ]
+
+
 # -- Seam calls: each guarded point asks the policy once, about the right row. ---
 
 
@@ -307,6 +330,131 @@ async def test_a_refusal_is_a_403_and_writes_nothing(
         "detail": "The row's write grant excludes the caller.",
     }
     assert json_loads(read.content, dict[str, object])["description"] is None
+
+
+async def test_each_edge_metric_and_code_write_asks_the_policy_about_its_row(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    """An edge write asks about its source; a metric or code write about its record."""
+    client, _, policy = recorded
+    _as(ADA)
+    rows = _Rows(
+        source=await _issue(client, "Ada's source"),
+        target=await _issue(client, "Ada's target"),
+        experiment=await _experiment(client, "Ada's run"),
+    )
+    policy.calls.clear()
+
+    answers = await _row_writes(client, rows, owner=ADA)
+
+    ada = Principal(email=ADA, role="writer", groups=GROUPS)
+    source, target, experiment = (
+        Resource(kind="inquiry", id=str(row), account=ADA)
+        for row in (rows.source, rows.target, rows.experiment)
+    )
+    assert [answer.status_code for answer in answers] == [200] * 9, [
+        answer.text for answer in answers
+    ]
+    assert policy.of("check") == [
+        *[(ada, source, "write")] * 5,
+        (ada, target, "write"),
+        *[(ada, experiment, "write")] * 2,
+        (ada, source, "write"),
+    ]
+
+
+async def test_a_refused_edge_metric_or_code_write_is_a_403_and_writes_nothing(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    client, store, policy = recorded
+    _as(ADA)
+    rows = _Rows(
+        source=await _issue(client, "Ada's source"),
+        target=await _issue(client, "Ada's target"),
+        experiment=await _experiment(client, "Ada's run"),
+    )
+    policy.deny_writes = True
+
+    answers = await _row_writes(client, rows, owner=ADA)
+
+    assert [answer.status_code for answer in answers] == [403] * 9, [
+        answer.text for answer in answers
+    ]
+    async with store.engine.acquire() as conn:
+        written = await conn.fetchrow(
+            "SELECT (SELECT count(*) FROM edges WHERE from_id = ANY($1)) AS edges, "
+            "(SELECT count(*) FROM experiment_metrics WHERE experiment_id = $2) "
+            "AS metrics, (SELECT count(*) FROM code_snapshots WHERE record_id = $3) "
+            "AS snapshots",
+            [rows.source, rows.target],
+            rows.experiment,
+            rows.source,
+        )
+    assert written is not None
+    assert dict(written) == {"edges": 0, "metrics": 0, "snapshots": 0}
+
+
+async def test_a_viewer_hears_of_a_change_only_to_a_row_they_read(
+    recorded: tuple[httpx2.AsyncClient, Store, _RecordingPolicy],
+) -> None:
+    """A purged row is heard of by everyone: no grant is left to ask, and a page
+    showing it must drop it.
+    """
+    client, store, policy = recorded
+    _as(ADA)
+    row = await _issue(client, "Ada's row")
+    gone = uuid.uuid4()
+    ada = Principal(email=ADA, role="writer", groups=GROUPS)
+
+    shown = [await _hears(store, policy, ada, subject) for subject in (row, gone)]
+    policy.hide_reads = True
+    hidden = [await _hears(store, policy, ada, subject) for subject in (row, gone)]
+
+    assert (shown, hidden) == ([True, True], [False, True])
+
+
+async def test_a_site_with_no_addon_hears_of_every_change(served: _Client) -> None:
+    client, store = served
+    _as(ADA)
+    row = await _issue(client, "Ada's row")
+
+    heard = await _hears(
+        store,
+        store.access_policy,
+        Principal(email=BOB, role="writer"),
+        row,
+    )
+
+    assert heard
+
+
+async def test_with_no_addon_a_stream_hears_of_a_row_from_no_chat_unasked(
+    served: _Client,
+) -> None:
+    """Its ping says no chat filed it, so the stream asks the database nothing."""
+    client, store = served
+    asked = FakeEngine()
+    asked.conn.fetchval.return_value = True
+    stream = iter_sse_events(
+        store.engine,
+        hears=ChangePings(
+            engine=cast("DatabaseEngine", asked),
+            policy=store.access_policy,
+            principal=Principal(email=BOB, role="writer"),
+            transcripts=_no_transcript,
+        ).hears,
+    )
+    try:
+        assert await anext(stream) == b": open\n\n"
+        _as(ADA)
+        row = await _issue(client, "Ada's row")
+        async with asyncio.timeout(10):
+            frame = await anext(stream)
+    finally:
+        await stream.aclose()
+
+    assert frame == f'data: {{"id": "{row}"}}\n\n'.encode()
+    assert asked.conn.fetchval.await_count == 0
 
 
 async def test_a_hidden_row_reads_by_seq_as_an_absent_one(
@@ -577,6 +725,99 @@ async def _viewer_session(client: httpx2.AsyncClient) -> str:
 def _created_id(response: httpx2.Response) -> str:
     """Read the ``id`` a create's response names."""
     return from_plain(json_loads(response.content, dict[str, object])["id"], str)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Rows:
+    """Two Issues an edge joins, and an Experiment metrics are logged to."""
+
+    source: uuid.UUID
+    target: uuid.UUID
+    experiment: uuid.UUID
+
+
+async def _hears(
+    store: Store,
+    policy: AccessPolicy,
+    principal: Principal,
+    subject: uuid.UUID,
+) -> bool:
+    """Ask the database afresh whether ``principal`` hears of a change to ``subject``."""
+    return await ChangePings(
+        engine=store.engine,
+        policy=policy,
+        principal=principal,
+        transcripts=_no_transcript,
+    ).hears(subject, None, True)
+
+
+async def _no_transcript(session_id: uuid.UUID, audience: str) -> bool:
+    """Hear no transcript: these tests ask of rows alone."""
+    del session_id, audience
+    return False
+
+
+async def _experiment(client: httpx2.AsyncClient, title: str) -> uuid.UUID:
+    """File an Experiment as the installed caller; return its id."""
+    made = await client.post("/api/inquiries/experiment", json={"title": title})
+    assert made.status_code == 201, made.text
+    return uuid.UUID(json_loads(made.content, dict[str, str])["id"])
+
+
+# Five edge writes from ``rows.source``, a batch edge from ``rows.target``, a metric log
+# and a masked metric write to ``rows.experiment``, and a code snapshot of
+# ``rows.source`` filed under ``owner``.
+async def _row_writes(
+    client: httpx2.AsyncClient,
+    rows: _Rows,
+    *,
+    owner: str,
+) -> list[httpx2.Response]:
+    """Write every edge, metric and code route once, as the installed caller."""
+    edge = f"/api/edges/{rows.source}/narrows/{rows.target}"
+    metrics = f"/api/experiments/{rows.experiment}/metrics"
+    return [
+        await client.post(edge, json={}),
+        await client.put(f"{edge}/note", json={"value": "n"}),
+        await client.patch(f"{edge}/labels", json={"op": "add", "value": "x"}),
+        await client.request("DELETE", f"{edge}/note", json={}),
+        await client.request("DELETE", edge, json={}),
+        await client.post(
+            "/api/edges/batch",
+            json={
+                "items": [
+                    {
+                        "from_id": str(rows.target),
+                        "to_id": str(rows.source),
+                        "edge_kind": "narrows",
+                    },
+                ],
+            },
+        ),
+        await client.post(
+            metrics,
+            json={"points": [{"key": "loss", "step": 0, "value": 1.0}]},
+        ),
+        await client.post(
+            f"{metrics}/write",
+            json={
+                "masks": [
+                    {"axis": "key", "op": "is", "value": "loss"},
+                    {"axis": "step", "op": "is", "value": "1"},
+                ],
+                "write": 0.5,
+            },
+        ),
+        await client.put(
+            f"/api/code/records/{rows.source}/snapshot",
+            json={
+                "owner": owner,
+                "private": False,
+                "parent_record_id": None,
+                "files": {},
+            },
+        ),
+    ]
 
 
 if __name__ == "__main__":

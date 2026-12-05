@@ -6,14 +6,16 @@ A run streams batches of step-grained points into ``experiment_metrics``;
 and cross-experiment rank are the ``trax metric`` grammar's surface. The two
 mutating routes require the ``writer`` role; the reads require ``viewer``.
 Every route reaches only the experiments the caller may read, as the
-deployment's access policy says: any other is missing.
+deployment's access policy says: any other is missing. The two mutating routes also
+ask the policy whether the caller may write the experiment.
 
 Thin by construction: ``Store.log_metrics`` / ``read_metrics`` /
 ``write_metrics_masked`` own the Experiment check (raising ``NotFoundError`` /
 ``ConflictError``, which the app maps to 404 / 409), and ``query_metrics``
 owns mask validation (409). The mask query and rank select by id, so an id
-that is not an Experiment matches no cells. These handlers only reject the
-other operation's controls, validate pagination, and serialize.
+that is not an Experiment matches no cells. These handlers only ask the policy
+about a write, reject the other operation's controls, validate pagination, and
+serialize.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api._regex_guard import regex_failures_as_400
 from trackinizer.server.api.query import parse_filter
+from trackinizer.server.api.session_access import require_readable, require_row_write
 from trackinizer.server.api.session_identity import request_principal
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.wire.column_shapes import lowers_into_sql
@@ -94,6 +97,8 @@ async def log_metrics_route(
       result: LogMetricsResponse with logged and skipped counts.
 
     """
+    await require_readable(request, identity, [experiment_id])
+    await require_row_write(request, identity, experiment_id)
     store = get_store(request)
     logged, skipped = await store.log_metrics(
         experiment_id,
@@ -255,6 +260,8 @@ async def write_metrics_route(
     """
     if body.write is None:
         raise HTTPException(status_code=400, detail="write requires a 'to' value")
+    await require_readable(request, identity, [experiment_id])
+    await require_row_write(request, identity, experiment_id)
     store = get_store(request)
     written = await store.write_metrics_masked(
         experiment_id,

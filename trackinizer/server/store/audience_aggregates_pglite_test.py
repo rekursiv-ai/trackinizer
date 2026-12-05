@@ -34,6 +34,7 @@ from trackinizer.addons.embedding.fakes import HashEmbedder, vector_store
 from trackinizer.addons.embedding.search import _ITERATIVE_SCAN, Nearest, ensure_index
 from trackinizer.addons.embedding.sweep import SweepState, sweep_once
 from trackinizer.addons.embedding.units import Settings, settings_key
+from trackinizer.server.access_policy import ChangePings, Principal
 from trackinizer.server.api.export_routes import export_lines
 from trackinizer.server.audience import SessionReader, TranscriptPings
 from trackinizer.server.notify import iter_sse_events
@@ -830,7 +831,12 @@ async def test_a_record_upload_to_a_hidden_session_does_not_wake_a_reader_of_ope
     opened, staffed, owned = (
         iter_sse_events(
             store.engine,
-            hears=TranscriptPings(engine=store.engine, reader=reader).hears,
+            hears=ChangePings(
+                engine=store.engine,
+                policy=store.access_policy,
+                principal=Principal(email=reader.email, role="writer", reader=reader),
+                transcripts=TranscriptPings(engine=store.engine, reader=reader).hears,
+            ).hears,
         )
         for reader in (_OPEN, _BOTH, _OWNER)
     )

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Final, NotRequired, TypedDict
 from uuid import UUID
 
 import asyncio
 import json
 import logging
 
-from treekle import from_plain, json_loads
+from treekle import json_loads
 
 import asyncpg
 
@@ -20,7 +20,13 @@ from trackinizer.lib.postgres import DatabaseEngine
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+    from collections.abc import (
+        AsyncGenerator,
+        Awaitable,
+        Callable,
+        Collection,
+        Sequence,
+    )
 
     from trackinizer.lib.postgres import Conn
 
@@ -48,6 +54,7 @@ __all__ = [
     "changed_id",
     "iter_changed_ids",
     "iter_sse_events",
+    "mark_filed",
     "notify_after_commit",
     "tx",
 ]
@@ -59,9 +66,10 @@ NOTIFY_CHANNEL: Final = "trackinizer"
 SSE_PING: Final = b"event: ping\ndata: {}\n\n"
 """The keep-alive: a named event, because ``EventSource`` never shows the page a comment."""
 
-type Hears = Callable[[UUID, str], Awaitable[bool]]
-"""Whether a live stream's viewer hears of a write to a session's transcript, given
-the session's id and the audience the write's ping names."""
+type Hears = Callable[[UUID, str | None, bool], Awaitable[bool]]
+"""Whether a live stream's viewer hears of a change to an inquiry, given its id; for a
+write to a session's transcript, the audience the write's ping names; and whether the
+row may have been filed from a chat, which only a ping its writer checked denies."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -72,13 +80,16 @@ class Notification:
       engine: Where to publish it.
       subject_id: The inquiry that changed.
       audience: For a write to a session's transcript, the audience a viewer must read
-        to hear of it; ``None`` for any other change, which every viewer hears.
+        to hear of it; ``None`` for a change to the row itself.
+      filed: For a change to the row, whether a chat may have filed it; False only
+        when the writer read that none did.
 
     """
 
     engine: DatabaseEngine
     subject_id: UUID
     audience: str | None = None
+    filed: bool = True
 
 
 NOTIFICATION_BUFFER: ContextVar[list[Notification] | None] = ContextVar(
@@ -156,6 +167,25 @@ async def notify_after_commit() -> AsyncGenerator[None]:
     await _publish_notifications(notifications)
 
 
+def mark_filed(subject_ids: Collection[UUID]) -> None:
+    """Say, in the pings this transaction has buffered, that a chat filed these rows.
+
+    A row's create emits before its transaction stamps the chat it was filed from, so
+    its ping read the row as filed from none; left so, it would reach every stream.
+
+    Args:
+      subject_ids: The rows just stamped.
+
+    """
+    buffer = NOTIFICATION_BUFFER.get()
+    if buffer is None:
+        return
+    buffer[:] = [
+        replace(each, filed=True) if each.subject_id in subject_ids else each
+        for each in buffer
+    ]
+
+
 async def iter_sse_events(
     engine: DatabaseEngine,
     *,
@@ -168,9 +198,9 @@ async def iter_sse_events(
     emits and the SPA's ``EventSource`` parses. Both SSE routes call this so
     they share one generator and one wire contract.
 
-    A payload that names an audience, as a write to a session's transcript does, is
-    relayed only when ``hears`` says the viewer hears of it: a live stream would
-    otherwise tell every viewer when a session they may not read is being written.
+    A payload is relayed only when ``hears`` says the viewer hears of it: a live
+    stream would otherwise tell every viewer the id of each row they may not read,
+    and when a session they may not read is being written.
 
     The stream opens with an SSE comment and sends a ``ping`` event after every
     ``keepalive_sec`` without a frame. ``EventSource`` never shows a comment to
@@ -186,7 +216,7 @@ async def iter_sse_events(
 
     Args:
       engine: Database connection to listen on.
-      hears: Whether the viewer hears of a write to a transcript.
+      hears: Whether the viewer hears of a change.
       keepalive_sec: Longest silence before a ping; must stay
         well under the edge's 125 s idle cutoff.
 
@@ -234,8 +264,7 @@ async def iter_changed_ids(
 
     Args:
       engine: Database connection to listen on.
-      hears: Whether the viewer hears of a write to a transcript; a payload naming
-        one it does not is skipped.
+      hears: Whether the viewer hears of a change; one it does not is skipped.
 
     Yields:
       id: An inquiry id; a malformed payload is logged and skipped.
@@ -255,19 +284,17 @@ async def changed_id(payload: str, *, hears: Hears) -> str | None:
 
     Args:
       payload: The payload ``_publish_notifications`` sent.
-      hears: Whether the viewer hears of a write to a transcript.
+      hears: Whether the viewer hears of a change.
 
     Returns:
-      id: The inquiry id; None for a malformed payload, and for a write to a
-        transcript the viewer does not hear of.
+      id: The inquiry id; None for a malformed payload, and for a change the viewer
+        does not hear of.
 
     """
     try:
-        payload_data = json_loads(payload, dict[str, object])
-        subject_id = from_plain(payload_data["id"], str)
-        audience = from_plain(payload_data.get("audience"), str, default=None)
-        transcript = None if audience is None else (UUID(subject_id), audience)
-    except (KeyError, TypeError, ValueError):
+        ping = json_loads(payload, _Ping)
+        subject_id = UUID(ping["id"])
+    except (TypeError, ValueError):
         # Drop one bad payload rather than kill the stream, but LOG it: a
         # silent drop would hide a payload-shape regression (the producer
         # and this relay drifting apart).
@@ -277,9 +304,8 @@ async def changed_id(payload: str, *, hears: Hears) -> str | None:
             payload,
         )
         return None
-    if transcript is None or await hears(*transcript):
-        return subject_id
-    return None
+    heard = await hears(subject_id, ping.get("audience"), ping.get("filed", True))
+    return str(subject_id) if heard else None
 
 
 async def _sse_frame(payload: str, *, hears: Hears) -> bytes:
@@ -299,8 +325,9 @@ async def _sse_frame(payload: str, *, hears: Hears) -> bytes:
 # only the id, so a second NOTIFY for the same id is pure redundant round-trip latency.
 # The first-seen engine per id wins (a buffer never spans engines within one commit).
 # A ping that names no audience wins over one that does, for the same id: it reaches
-# every viewer, the readers among them, where the other is dropped for every viewer who
-# does not read its audience.
+# every viewer who reads the row, the transcript's readers among them, where the other
+# is dropped for every viewer who does not read its audience. Of two row pings for one
+# id, one that says filed wins: a stream asks of it, where the other is heard unasked.
 async def _publish_notifications(notifications: Sequence[Notification]) -> None:
     """Publish one post-commit NOTIFY per affected inquiry."""
     by_subject: dict[UUID, Notification] = {}
@@ -310,9 +337,16 @@ async def _publish_notifications(notifications: Sequence[Notification]) -> None:
             kept.audience is not None and notification.audience is None
         ):
             by_subject[notification.subject_id] = notification
+        elif kept.audience is None and notification.audience is None:
+            by_subject[notification.subject_id] = replace(
+                kept,
+                filed=kept.filed or notification.filed,
+            )
     for notification in by_subject.values():
-        payload: dict[str, str] = {"id": str(notification.subject_id)}
-        if notification.audience is not None:
+        payload: dict[str, str | bool] = {"id": str(notification.subject_id)}
+        if notification.audience is None:
+            payload["filed"] = notification.filed
+        else:
             payload["audience"] = notification.audience
         try:
             await notification.engine.notify(NOTIFY_CHANNEL, json.dumps(payload))
@@ -322,3 +356,15 @@ async def _publish_notifications(notifications: Sequence[Notification]) -> None:
                 notification.subject_id,
                 exc,
             )
+
+
+class _Ping(TypedDict):
+    """A NOTIFY payload, as ``_publish_notifications`` writes it.
+
+    ``filed`` is absent from a transcript's ping, and from a ping a server sent before
+    it wrote one; either reads as filed, so a stream asks.
+    """
+
+    id: str
+    audience: NotRequired[str]
+    filed: NotRequired[bool]

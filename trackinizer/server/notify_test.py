@@ -16,10 +16,12 @@ from trackinizer.lib.postgres import Conn, DatabaseEngine
 from trackinizer.server.notify import (
     NOTIFICATION_BUFFER,
     NOTIFY_CHANNEL,
+    SSE_PING,
     Notification,
     _publish_notifications,
     iter_changed_ids,
     iter_sse_events,
+    mark_filed,
     notify_after_commit,
     tx,
 )
@@ -85,7 +87,7 @@ class TestTx:
             assert engine.notify_calls == []
         assert NOTIFICATION_BUFFER.get() is None
         assert [json.loads(payload) for _, payload in engine.notify_calls] == [
-            {"id": str(subject)},
+            {"id": str(subject), "filed": True},
         ]
 
     @pytest.mark.asyncio
@@ -144,7 +146,7 @@ class TestPingAudience:
         )
         assert [json.loads(payload) for _, payload in engine.notify_calls] == [
             {"id": str(hidden), "audience": "staff"},
-            {"id": str(plain)},
+            {"id": str(plain), "filed": True},
         ]
 
     @pytest.mark.asyncio
@@ -174,22 +176,75 @@ class TestPingAudience:
             ],
         )
         assert [json.loads(payload) for _, payload in engine.notify_calls] == [
-            {"id": str(subject)},
+            {"id": str(subject), "filed": True},
         ]
 
     @pytest.mark.asyncio
-    async def test_a_stream_relays_a_transcripts_ping_only_when_its_viewer_hears_it(
+    @pytest.mark.parametrize(
+        ("filings", "filed"),
+        [
+            ((False, False), False),
+            ((False, True), True),
+            ((True, False), True),
+            ((None, False), False),
+        ],
+        ids=["neither", "filed last", "filed first", "after a transcript's"],
+    )
+    async def test_a_rows_ping_says_filed_when_any_of_its_pings_does(
         self,
+        filings: tuple[bool | None, bool],
+        filed: bool,
     ) -> None:
-        """Every ping that names no audience is relayed, and its viewer is not asked."""
+        """``None`` stands for a transcript's ping, whose own filing says nothing."""
         engine = FakeEngine()
-        hidden, shown, plain = new_uuid(), new_uuid(), new_uuid()
+        subject = new_uuid()
+        await _publish_notifications(
+            [
+                Notification(
+                    engine=cast(DatabaseEngine, engine),
+                    subject_id=subject,
+                    audience="open" if filing is None else None,
+                    filed=filing is not False,
+                )
+                for filing in filings
+            ],
+        )
+        assert [json.loads(payload) for _, payload in engine.notify_calls] == [
+            {"id": str(subject), "filed": filed},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_marking_rows_filed_rewrites_their_buffered_pings_alone(self) -> None:
+        engine = cast(DatabaseEngine, FakeEngine())
+        stamped, other = new_uuid(), new_uuid()
+        mark_filed([stamped])
+        async with notify_after_commit():
+            buffer = NOTIFICATION_BUFFER.get()
+            assert buffer is not None
+            buffer.extend(
+                Notification(engine=engine, subject_id=each, filed=False)
+                for each in (stamped, other)
+            )
+            mark_filed([stamped])
+            assert [(each.subject_id, each.filed) for each in buffer] == [
+                (stamped, True),
+                (other, False),
+            ]
+
+    @pytest.mark.asyncio
+    async def test_a_stream_relays_a_ping_only_when_its_viewer_hears_it(self) -> None:
+        """The viewer is asked of every ping, a row's as a transcript's; a ping that
+        does not say no chat filed its row reads as filed.
+        """
+        engine = FakeEngine()
+        hidden, shown, plain, unread = new_uuid(), new_uuid(), new_uuid(), new_uuid()
         engine.listen_messages = [
             json.dumps({"id": str(hidden), "audience": "private"}),
             json.dumps({"id": str(shown), "audience": "open"}),
-            json.dumps({"id": str(plain)}),
+            json.dumps({"id": str(plain), "filed": False}),
+            json.dumps({"id": str(unread)}),
         ]
-        hearing = _Hearing(heard=frozenset({shown}))
+        hearing = _Hearing(heard=frozenset({shown, plain}))
 
         relayed = [
             frame
@@ -200,14 +255,20 @@ class TestPingAudience:
         ]
 
         assert relayed == [b": open\n\n", _frame(shown), _frame(plain)]
-        assert hearing.asked == [(hidden, "private"), (shown, "open")]
+        assert hearing.asked == [
+            (hidden, "private", True),
+            (shown, "open", True),
+            (plain, None, False),
+            (unread, None, True),
+        ]
 
     @pytest.mark.asyncio
     async def test_the_canvas_stream_drops_it_too(self) -> None:
         engine = FakeEngine()
-        hidden, shown = new_uuid(), new_uuid()
+        hidden, unread, shown = new_uuid(), new_uuid(), new_uuid()
         engine.listen_messages = [
             json.dumps({"id": str(hidden), "audience": "staff"}),
+            json.dumps({"id": str(unread)}),
             json.dumps({"id": str(shown)}),
         ]
 
@@ -215,7 +276,7 @@ class TestPingAudience:
             subject
             async for subject in iter_changed_ids(
                 cast(DatabaseEngine, engine),
-                hears=_Hearing(heard=frozenset()).hears,
+                hears=_Hearing(heard=frozenset({shown})).hears,
             )
         ]
 
@@ -254,21 +315,23 @@ class TestSseEvents:
         self,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        # A malformed NOTIFY payload (not JSON, or missing ``id``) is dropped
-        # so one bad row can't kill the stream -- but it must be LOGGED, not
-        # silently swallowed, or a payload-shape regression is invisible.
+        # A malformed NOTIFY payload (not JSON, missing ``id``, or an ``id`` that
+        # names no inquiry) is dropped so one bad row can't kill the stream -- but
+        # it must be LOGGED, not silently swallowed, or a payload-shape regression
+        # is invisible.
         engine = FakeEngine()
-        engine.listen_messages = ["not json", '{"no_id": true}', '{"id": "abc-123"}']
+        malformed = ["not json", '{"no_id": true}', '{"id": "abc-123"}']
+        engine.listen_messages = [*malformed, _payload(_ROW)]
         with caplog.at_level("WARNING"):
             frames = [
                 frame
                 async for frame in iter_sse_events(
                     cast(DatabaseEngine, engine),
-                    hears=_DEAF.hears,
+                    hears=_HEARS_ROW.hears,
                 )
             ]
         # Only the well-formed payload yields a frame.
-        assert frames == [b": open\n\n", b'data: {"id": "abc-123"}\n\n']
+        assert frames == [b": open\n\n", _frame(_ROW)]
         # Both malformed payloads were logged (one per drop), naming the
         # channel and the payload, so an operator can find the producer.
         assert [
@@ -278,7 +341,7 @@ class TestSseEvents:
                 "trackinizer.server.notify",
                 f"dropping malformed NOTIFY payload on {NOTIFY_CHANNEL}: {payload!r}",
             )
-            for payload in ["not json", '{"no_id": true}']
+            for payload in malformed
         ]
 
     @pytest.mark.asyncio
@@ -286,7 +349,7 @@ class TestSseEvents:
         # A proxy in front of production holds response headers until the first
         # body byte; a stream with no change never opened and got a 524 at 125 s.
         engine = _QueueEngine()
-        stream = iter_sse_events(cast(DatabaseEngine, engine), hears=_DEAF.hears)
+        stream = iter_sse_events(cast(DatabaseEngine, engine), hears=_HEARS_ROW.hears)
         async with asyncio.timeout(1):
             assert await anext(stream) == b": open\n\n"
         await stream.aclose()
@@ -298,18 +361,18 @@ class TestSseEvents:
         engine = _QueueEngine()
         stream = iter_sse_events(
             cast(DatabaseEngine, engine),
-            hears=_DEAF.hears,
+            hears=_HEARS_ROW.hears,
             keepalive_sec=0.01,
         )
         async with asyncio.timeout(1):
             assert await anext(stream) == b": open\n\n"
             assert await anext(stream) == b"event: ping\ndata: {}\n\n"
             assert await anext(stream) == b"event: ping\ndata: {}\n\n"
-            engine.queue.put_nowait('{"id": "abc-123"}')
+            engine.queue.put_nowait(_payload(_ROW))
             frame = await anext(stream)
             while frame == b"event: ping\ndata: {}\n\n":
                 frame = await anext(stream)
-        assert frame == b'data: {"id": "abc-123"}\n\n'
+        assert frame == _frame(_ROW)
         assert engine.channels == [NOTIFY_CHANNEL]
         await stream.aclose()
 
@@ -322,17 +385,56 @@ class TestSseEvents:
         engine = _QueueEngine()
         stream = iter_sse_events(
             cast(DatabaseEngine, engine),
-            hears=_DEAF.hears,
+            hears=_HEARS_ROW.hears,
             keepalive_sec=0.01,
         )
         async with asyncio.timeout(1):
             assert await anext(stream) == b": open\n\n"
-            engine.publish('{"id": "abc-123"}')
+            engine.publish(_payload(_ROW))
             frame = await anext(stream)
             while frame == b"event: ping\ndata: {}\n\n":
                 frame = await anext(stream)
-        assert frame == b'data: {"id": "abc-123"}\n\n'
+        assert frame == _frame(_ROW)
         await stream.aclose()
+
+    @pytest.mark.asyncio
+    async def test_the_changed_ids_listen_on_the_notify_channel(self) -> None:
+        engine = _QueueEngine()
+        changes = iter_changed_ids(cast(DatabaseEngine, engine), hears=_HEARS_ROW.hears)
+        engine.queue.put_nowait(_payload(_ROW))
+        async with asyncio.timeout(1):
+            assert await anext(changes) == str(_ROW)
+        assert engine.channels == [NOTIFY_CHANNEL]
+        await changes.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_quiet_stream_waits_25_seconds_before_a_ping(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # The page counts a stream silent for 2.5 times this wait as dead, and the
+        # edge cuts one idle for 125 s, so the default is part of both contracts.
+        waited: list[float | None] = []
+        real_wait = asyncio.wait
+
+        async def wait(
+            pending: set[asyncio.Future[str]],
+            **options: float | None,
+        ) -> tuple[set[asyncio.Future[str]], set[asyncio.Future[str]]]:
+            waited.append(options.get("timeout"))
+            if not options:
+                return await real_wait(pending)
+            return set(), pending
+
+        monkeypatch.setattr(asyncio, "wait", wait)
+        stream = iter_sse_events(
+            cast(DatabaseEngine, _QueueEngine()),
+            hears=_HEARS_ROW.hears,
+        )
+        assert await anext(stream) == b": open\n\n"
+        assert await anext(stream) == SSE_PING
+        await stream.aclose()
+        assert waited == [25.0, None]
 
     @pytest.mark.asyncio
     async def test_closing_the_stream_ends_the_subscription(self) -> None:
@@ -340,7 +442,7 @@ class TestSseEvents:
         engine = _QueueEngine()
         stream = iter_sse_events(
             cast(DatabaseEngine, engine),
-            hears=_DEAF.hears,
+            hears=_HEARS_ROW.hears,
             keepalive_sec=0.01,
         )
         async with asyncio.timeout(1):
@@ -353,23 +455,29 @@ class TestSseEvents:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Hearing:
-    """A viewer who hears of the writes to these sessions' transcripts alone."""
+    """A viewer who hears of the changes to these inquiries alone."""
 
     heard: frozenset[UUID]
-    asked: list[tuple[UUID, str]] = field(default_factory=list)
+    asked: list[tuple[UUID, str | None, bool]] = field(default_factory=list)
 
-    async def hears(self, session_id: UUID, audience: str) -> bool:
-        """Note what was asked, and hear it when the session is one of ``heard``."""
-        self.asked.append((session_id, audience))
-        return session_id in self.heard
+    async def hears(self, subject_id: UUID, audience: str | None, filed: bool) -> bool:
+        """Note what was asked, and hear it when the inquiry is one of ``heard``."""
+        self.asked.append((subject_id, audience, filed))
+        return subject_id in self.heard
 
 
-_DEAF: Final = _Hearing(heard=frozenset())
-"""A viewer who hears of no transcript's write."""
+_ROW: Final = UUID(int=1)
+
+_HEARS_ROW: Final = _Hearing(heard=frozenset({_ROW}))
+"""A viewer who hears of the changes to ``_ROW`` alone."""
 
 
 def _frame(subject: object) -> bytes:
     return f'data: {{"id": "{subject}"}}\n\n'.encode()
+
+
+def _payload(subject: UUID) -> str:
+    return json.dumps({"id": str(subject)})
 
 
 class _QueueEngine(FakeEngine):

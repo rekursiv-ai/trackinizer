@@ -17,6 +17,7 @@ from trackinizer.server.api.conftest import SCOUT, make_caller, make_test_identi
 from trackinizer.server.api.session_identity import (
     Asker,
     asker_reader,
+    change_pings,
     hidden_session,
     is_the_assistant,
     request_principal,
@@ -88,6 +89,25 @@ async def test_request_principal_resolves_groups_once_and_keeps_identity() -> No
         api_key_id=expected.api_key_id,
     )
     assert second is first
+
+
+@pytest.mark.asyncio
+async def test_change_pings_hear_as_the_request_principal_and_its_transcript_test() -> (
+    None
+):
+    store, engine = make_store()
+    app = FastAPI()
+    app.state.store = store
+    request = Request({"type": "http", "app": app})
+    identity = make_test_identity(email="Reader@Example.com", role="writer")
+
+    pings = await change_pings(request, identity)
+
+    assert (pings.engine, pings.policy) == (store.engine, store.access_policy)
+    assert pings.principal is await request_principal(request, identity)
+    # The reader holds no ``staff``, so the transcript test refuses without a query.
+    assert not await pings.hears(uuid4(), "staff", True)
+    assert engine.conn.fetchval.await_count == 0
 
 
 @pytest.mark.parametrize("audience", [None, "open", "staff", "private"])
