@@ -39,6 +39,7 @@ class Asker:
       read_audiences: The audiences they hold as a person, which no key narrows.
       hosted_domain: Google's ``hd`` claim from their last login, if any.
       chat: The conversation the assistant reads into for them, if it names one.
+      groups: The access policy's groups for them, as a request of their own finds.
 
     """
 
@@ -47,6 +48,7 @@ class Asker:
     read_audiences: frozenset[str]
     hosted_domain: str | None = None
     chat: uuid.UUID | None = None
+    groups: frozenset[str] = frozenset()
 
 
 async def require_session(store: Store, session_id: uuid.UUID) -> AgentSession:
@@ -106,6 +108,27 @@ async def request_principal(request: Request, identity: AuthIdentity) -> Princip
     return principal
 
 
+async def transcript_reader(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    hidden: bool = True,
+) -> SessionReader:
+    """Describe ``identity`` as each read of a transcript for this request tests it.
+
+    Args:
+      request: The request, which carries the configuration and the access policy.
+      identity: Authenticated caller.
+      hidden: Keep private sessions; a listing passes False unless asked for them.
+
+    Returns:
+      reader: :func:`session_reader`'s; where the access policy owns chats, the one
+        :func:`request_principal` holds, which reads a science chat by its rule.
+
+    """
+    return session_reader(request, identity, hidden=hidden)
+
+
 async def change_pings(request: Request, identity: AuthIdentity) -> ChangePings:
     """Say which changes a live stream opened by ``identity`` tells them of.
 
@@ -127,7 +150,7 @@ async def change_pings(request: Request, identity: AuthIdentity) -> ChangePings:
         principal=await request_principal(request, identity),
         transcripts=TranscriptPings(
             engine=store.engine,
-            reader=session_reader(request, identity),
+            reader=await transcript_reader(request, identity),
         ).hears,
     )
 
@@ -203,7 +226,8 @@ def asker_reader(request: Request, asker: Asker) -> SessionReader:
       asker: The person, as ``session_access.resolve_asker`` finds them.
 
     Returns:
-      reader: Their reader on this server.
+      reader: Their reader on this server, reading a science chat by the access
+        policy's rule for them when it has one.
 
     """
     assistant = get_assistant(request)

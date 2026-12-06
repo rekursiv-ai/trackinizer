@@ -142,6 +142,7 @@ async def test_the_default_policy_allows_everything_and_sends_nothing() -> None:
     policy = DefaultPolicy()
 
     assert await policy.groups(conn, _READER) == frozenset()
+    assert await policy.chat_reader_groups(conn, conversation=uuid.UUID(int=1)) == {}
     await policy.check(conn, principal=_READER, resource=_SESSION, action="write")
     await policy.on_create(conn, principal=None, resource=_SESSION)
     await policy.prepare_account_change(conn, resource=_SESSION)
@@ -273,7 +274,7 @@ async def test_only_a_row_no_chat_filed_under_no_filter_is_heard_unasked(
 
 @pytest.mark.asyncio
 async def test_the_policy_is_asked_of_rows_as_the_read_gate_asks() -> None:
-    """Of the stream's viewer, about inquiries under the read gate's alias."""
+    """Of the stream's viewer, about inquiries, as ``reads_every_row`` asks."""
     policy = _AskedPolicy()
     pings = ChangePings(
         engine=cast("DatabaseEngine", FakeEngine()),
@@ -283,7 +284,7 @@ async def test_the_policy_is_asked_of_rows_as_the_read_gate_asks() -> None:
     )
 
     assert await pings.hears(uuid.UUID(int=9), None, False)
-    assert policy.asked == [("inquiry", "readable_inquiry", _GROUPED)]
+    assert policy.asked == [("inquiry", "t", _GROUPED)]
 
 
 _GROUPED = Principal(email="ada@example.com", role="viewer", groups=frozenset({"g"}))

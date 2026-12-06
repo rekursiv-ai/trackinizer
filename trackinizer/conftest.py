@@ -408,6 +408,15 @@ class RecordingPolicy:
         if self.deny_writes:
             raise AccessDeniedError("The row's write grant excludes the caller.")
 
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: uuid.UUID,
+    ) -> dict[str, frozenset[str]]:
+        self._called(conn, "chat_reader_groups", conversation)
+        return {}
+
     async def on_create(
         self,
         conn: Conn,

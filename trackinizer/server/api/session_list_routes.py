@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from trackinizer.server.api._deps import get_session_relay, get_store
 from trackinizer.server.api._routes_shared import request_engine
-from trackinizer.server.api.session_identity import request_principal, session_reader
+from trackinizer.server.api.session_identity import request_principal, transcript_reader
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.visuals.session_list import (
     MAX_DAYS,
@@ -51,7 +51,7 @@ async def list_sessions_route(
     return await list_own_sessions(
         request_engine(request),
         email=identity.email,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         relay=get_session_relay(request),
         days=days,
         limit=limit,

@@ -1030,6 +1030,8 @@ GET    /api/chats/<uuid>
 DELETE /api/chats/<uuid>
 PUT    /api/chats/<uuid>/shares/<email>
 DELETE /api/chats/<uuid>/shares/<email>
+PUT    /api/addons/access/chats/<uuid>/groups/<group>
+DELETE /api/addons/access/chats/<uuid>/groups/<group>
 GET    /api/canvases/<uuid>/events
 ```
 
@@ -1154,6 +1156,19 @@ is shared only with a person who holds `staff` now, else 409
 `chat_not_starter`; a chat the caller cannot find is 404.
 A `DELETE` again changes nothing. The answer is the chat's shares, a JSON array of
 emails, oldest share first.
+
+Sharing with a group, where the access add-on is installed.
+`PUT /api/addons/access/chats/<uuid>/groups/<group>` shares a chat with an access
+group the caller reads: its members read the chat, and with `?writes=true` post into
+it as a share that writes does; a `PUT` again moves it between the two.
+`DELETE` of the same path stops it. Who may is who may share with a person: writer
+role, browser only (an API key is 403), the chat's starter, and an admin stopping a
+share; anyone else is 403 `chat_not_starter`. A chat or group the caller cannot find
+is 404. A person's own group is 409 `chat_group_personal` (a person reads a chat by
+the share above), and any group for a `staff` chat is 409 `chat_staff_only`, since
+the server cannot see that a group's members hold `staff`. The answer is 204. Under
+`audit` the members read and post as under `enforce`; nothing else about the chat
+widens.
 
 Deleting. `DELETE /api/chats/<uuid>` (writer role) deletes a whole chat: every
 session under its id, whoever's key opened it, with its records (each purged as

@@ -105,6 +105,16 @@ class _RecordingPolicy:
         self.calls.append(("read_filter", None))
         return "FALSE" if self.hide_reads else "TRUE"
 
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: uuid.UUID,
+    ) -> dict[str, frozenset[str]]:
+        del conn
+        self.calls.append(("chat_reader_groups", conversation))
+        return {}
+
     async def check(
         self,
         conn: Conn,
@@ -295,8 +305,9 @@ async def test_each_guarded_write_asks_the_policy_once_about_its_row(
     assert policy.of("groups") == [ADA, ADA, ADA, ADA, ROOT, ADA]
     assert policy.of("validate") == []
     # Each write's gate asks whether its row is readable, and a writer's lock check
-    # asks again so that it names only a row the writer may read.
-    assert policy.of("read_filter") == [None] * 9
+    # asks again so that it names only a row the writer may read; each request's
+    # principal asks once whether the policy owns who reads a chat.
+    assert policy.of("read_filter") == [None] * (9 + 6)
 
 
 async def test_a_refusal_is_a_403_and_writes_nothing(
