@@ -106,6 +106,8 @@ class SessionReader:
         them; a read by id keeps them for whoever may read them.
       assistant: The configured assistant's email, empty when none: a chat's first
         session that its key opened names the chat's starter.
+      chat_rule: The access policy's own test of who reads a science chat, bound to
+        this reader; ``None``, or a rule that answers ``TRUE``, leaves core's.
 
     """
 
@@ -115,6 +117,7 @@ class SessionReader:
     every_session: bool = False
     oversight: bool = False
     hidden: bool = True
+    # Bound to the reader it was made for, so two readers of one caller compare equal.
 
 
 NOBODY: Final = SessionReader()

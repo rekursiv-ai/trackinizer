@@ -149,6 +149,7 @@ def test_asker_reader_keeps_the_humans_personal_rights(
         Assistant(actor="scout", email="bot@example.com") if configured else None
     )
     app.state.config = Config(chat_orgs="domain", assistant=assistant)
+    app.state.store, _ = make_store()
     request = Request({"type": "http", "app": app})
     asker = Asker(
         email="Reader@Lab.Example",
@@ -171,6 +172,9 @@ def test_asker_reader_keeps_the_humans_personal_rights(
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Policy(DefaultPolicy):
     seen: list[Principal] = field(default_factory=list)
+    filtered: list[tuple[str, str, str]] = field(default_factory=list)
+    principals: list[Principal] = field(default_factory=list)
+    owns_chats: bool = False
 
     @override
     async def groups(self, conn: Conn, principal: Principal) -> frozenset[str]:

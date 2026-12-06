@@ -46,7 +46,7 @@ from trackinizer.lib.postgres import Conn
 from trackinizer.mock_test_support import AsyncMockProtocol
 from trackinizer.sagent.journal.types import AgentMessage, stored_names
 from trackinizer.server import web
-from trackinizer.server.access_policy import Principal
+from trackinizer.server.access_policy import DefaultPolicy, Principal
 from trackinizer.server.api import auth_routes
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.query import get_inquiry_route
@@ -127,6 +127,7 @@ _EDGE_RELATIONS: Final = frozenset(
 @dataclass(slots=True, kw_only=True)
 class _FeedStore:
     engine: FakeEngine = field(default_factory=FakeEngine)
+    access_policy: DefaultPolicy = field(default_factory=DefaultPolicy)
     read_feed: AsyncMockProtocol[list[FeedEvent]] = field(
         default_factory=lambda: cast(AsyncMockProtocol[list[FeedEvent]], AsyncMock()),
     )

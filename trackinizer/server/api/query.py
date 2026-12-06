@@ -37,7 +37,7 @@ from trackinizer.server.api.session_identity import (
     change_pings,
     hidden_session,
     request_principal,
-    session_reader,
+    transcript_reader,
 )
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.notify import iter_sse_events
@@ -313,7 +313,7 @@ async def list_inquiries_route(
                     seq_ranges=seq_ranges,
                     filters=filters,
                     edges=edges,
-                    reader=session_reader(request, identity),
+                    reader=await transcript_reader(request, identity),
                     principal=principal,
                 )
         except asyncio.CancelledError:

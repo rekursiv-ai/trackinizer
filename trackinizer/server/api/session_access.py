@@ -67,7 +67,7 @@ from trackinizer.server.api.session_identity import (
     hidden_session,
     is_the_assistant,
     request_principal,
-    session_reader,
+    transcript_reader,
 )
 from trackinizer.server.audience import person_audiences, reads_session
 from trackinizer.server.notify import guard_transactions
@@ -136,17 +136,30 @@ async def resolve_asker(
       chat: The conversation the assistant reads into for them, if it names one.
 
     Returns:
-      asker: The named user, holding nothing when the account is unknown, disabled or
-        blank; ``None`` when no one is named or the caller is not the assistant.
+      asker: The named user, with the access policy's groups for them, holding
+        nothing when the account is unknown, disabled or blank; ``None`` when no one
+        is named or the caller is not the assistant.
 
     """
     if email is None or not is_the_assistant(identity, get_assistant(request)):
         return None
-    async with get_store(request).engine.acquire() as conn:
+    store = get_store(request)
+    async with store.engine.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT email, role, hosted_domain FROM users "
             "WHERE email = $1 AND status = 'active'",
             email.lower(),
+        )
+        groups = (
+            frozenset[str]()
+            if row is None
+            else await store.access_policy.groups(
+                conn,
+                Principal(
+                    email=from_plain(row["email"], str),
+                    role=cast("Role", row["role"]),
+                ),
+            )
         )
     # Not ``None``: a read for an asker is the asker's alone, so one the server does
     # not hold must not fall back to what the assistant reads as itself.
@@ -169,6 +182,7 @@ async def resolve_asker(
         ),
         hosted_domain=hosted_domain,
         chat=chat,
+        groups=groups,
     )
 
 
@@ -296,14 +310,12 @@ async def require_session_access(
         return
     if _opened_by(identity, session.opened_by_api_key_id):
         return
+    # Read before the connection is held: a policy that owns chats is asked on its own.
+    reader = await transcript_reader(request, identity)
     async with get_store(request).engine.acquire() as conn:
         if (
             mode == "read" or _holds(identity, account=session.account)
-        ) and await reads_session(
-            conn,
-            reader=session_reader(request, identity),
-            session_id=session.id,
-        ):
+        ) and await reads_session(conn, reader=reader, session_id=session.id):
             return
     raise hidden_session(session.audience)
 

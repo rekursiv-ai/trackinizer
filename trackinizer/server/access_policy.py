@@ -37,6 +37,7 @@ __all__ = [
     "Resource",
     "ResourceKind",
     "inquiry_read_filter",
+    "reads_every_row",
 ]
 
 
@@ -133,7 +134,10 @@ class AccessPolicy(Protocol):
 
         Readers AND it into their WHERE clauses before pagination. For a session,
         ``session`` is the transcript (its records) and ``inquiry`` is the row,
-        both keyed by the session's inquiry UUID.
+        both keyed by the session's inquiry UUID. ``session`` is asked of science
+        chats alone: ``TRUE`` leaves who reads one, and who posts into one, to core's
+        rule; any other answer replaces that rule, and ``check`` with ``write`` on
+        the transcript then decides who posts.
 
         Args:
           kind: The kind of the rows ``alias`` names.
@@ -156,6 +160,27 @@ class AccessPolicy(Protocol):
         action: Action,
     ) -> None:
         """Raise :class:`AccessDeniedError` unless ``principal`` may act on it."""
+        ...
+
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: UUID,
+    ) -> dict[str, frozenset[str]]:
+        """Return each group a science chat is shared with, reading or writing.
+
+        Core's copy into a chat (``chat_readers``) reads, for each, as no more than
+        every member of it surely reads: one holding the groups it maps to.
+
+        Args:
+          conn: The caller's connection.
+          conversation: The chat's conversation id.
+
+        Returns:
+          groups: Each group's id, with the groups every member of it holds.
+
+        """
         ...
 
     async def on_create(
@@ -203,7 +228,9 @@ class AccessPolicy(Protocol):
         """Note who now reads a session's transcript.
 
         Core calls it after a session's audience changes, in the same transaction:
-        a hide or a show by its owner, a private resume, a chat made ``staff``.
+        a hide or a show by its owner, a private resume, a chat made ``staff``; and
+        after a science chat's share is made, stopped, or let write or not, naming
+        the chat's head session.
 
         Args:
           conn: The caller's connection, inside its transaction.
@@ -234,6 +261,16 @@ class AccessPolicy(Protocol):
 
         """
         ...
+
+
+def reads_every_row(
+    policy: AccessPolicy,
+    kind: ResourceKind,
+    *,
+    principal: Principal,
+) -> bool:
+    """Say whether ``policy``'s filter of ``kind`` for ``principal`` is ``TRUE``."""
+    return policy.read_filter(kind, "t", params=[], principal=principal) == "TRUE"
 
 
 def inquiry_read_filter(
@@ -326,7 +363,11 @@ class ChangePings:
             return await self.transcripts(subject_id, audience)
         # ``inquiry_read_filter`` adds only the chat filing test to the policy's
         # filter; a term added there must be added here, or this opens what it hides.
-        if not filed and self._reads_every_row():
+        if not filed and reads_every_row(
+            self.policy,
+            "inquiry",
+            principal=self.principal,
+        ):
             return True
         now = monotonic()
         kept = self._kept.get(subject_id)
@@ -356,18 +397,6 @@ class ChangePings:
         self._kept[subject_id] = (now, heard)
         return heard
 
-    def _reads_every_row(self) -> bool:
-        """Say whether the policy's own filter holds for every row the viewer asks of."""
-        return (
-            self.policy.read_filter(
-                "inquiry",
-                "readable_inquiry",
-                params=[],
-                principal=self.principal,
-            )
-            == "TRUE"
-        )
-
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DefaultPolicy:
@@ -386,7 +415,7 @@ class DefaultPolicy:
         params: list[object],
         principal: Principal,
     ) -> str:
-        """Return ``TRUE``: audiences, not this seam, filter reads by default."""
+        """Return ``TRUE``: audiences and core's chat rule, not this seam, decide."""
         del kind, alias, params, principal
         return "TRUE"
 
@@ -400,6 +429,16 @@ class DefaultPolicy:
     ) -> None:
         """Allow: the route's role and audience guards decide by default."""
         del conn, principal, resource, action
+
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: UUID,
+    ) -> dict[str, frozenset[str]]:
+        """Return none: the default policy keeps no groups to share a chat with."""
+        del conn, conversation
+        return {}
 
     async def on_create(
         self,

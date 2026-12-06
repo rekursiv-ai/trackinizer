@@ -70,7 +70,7 @@ from trackinizer.server.api._routes_shared import parse_fields
 from trackinizer.server.api.session_identity import (
     change_pings,
     request_principal,
-    session_reader,
+    transcript_reader,
 )
 from trackinizer.server.auth import AuthIdentity, current_user, require_role
 from trackinizer.server.notify import iter_sse_events, tx
@@ -311,7 +311,7 @@ async def web_search_sessions(
             vectors=_state(request).vector_search,
             mode=mode,
             limit=limit,
-            scope=feed_scope(
+            scope=await feed_scope(
                 request,
                 identity,
                 whose=whose or _searched_by_default(request, identity),
@@ -364,7 +364,7 @@ async def web_search_inquiries(
                 vectors=_state(request).vector_search,
                 policy=store.access_policy,
                 principal=await request_principal(request, identity),
-                sessions=session_reader(request, identity),
+                sessions=await transcript_reader(request, identity),
                 mode=mode,
                 kind=kind,
                 limit=limit,
@@ -909,7 +909,7 @@ async def web_subscribe_probe(
     )
 
 
-def feed_scope(
+async def feed_scope(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(require_role("viewer"))],
     *,
@@ -957,7 +957,7 @@ def feed_scope(
         ),
         account=identity.email if whose == "mine" else "",
         asker=identity.email if whose == "campaigns" else "",
-        reader=session_reader(request, identity, hidden=hidden),
+        reader=await transcript_reader(request, identity, hidden=hidden),
     )
 
 

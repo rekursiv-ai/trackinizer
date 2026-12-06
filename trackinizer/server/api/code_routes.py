@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.session_access import checked_row_writes, require_readable
-from trackinizer.server.api.session_identity import request_principal, session_reader
+from trackinizer.server.api.session_identity import request_principal, transcript_reader
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.store.code_store import (
     SnapshotOwnerError,
@@ -180,7 +180,7 @@ async def code_snapshot_route(
     snapshot = await read_snapshot(
         store.engine,
         record_id=record_id,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         policy=store.access_policy,
         principal=await request_principal(request, identity),
     )
@@ -213,7 +213,7 @@ async def code_file_route(
         store.engine,
         record_id=record_id,
         path=path,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         policy=store.access_policy,
         principal=await request_principal(request, identity),
     )
@@ -249,7 +249,7 @@ async def code_diff_route(
         from_id=from_record,
         to_id=to_record,
         context=context,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         policy=store.access_policy,
         principal=await request_principal(request, identity),
     )
