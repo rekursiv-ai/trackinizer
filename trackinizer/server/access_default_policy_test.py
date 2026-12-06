@@ -305,9 +305,8 @@ async def test_each_guarded_write_asks_the_policy_once_about_its_row(
     assert policy.of("groups") == [ADA, ADA, ADA, ADA, ROOT, ADA]
     assert policy.of("validate") == []
     # Each write's gate asks whether its row is readable, and a writer's lock check
-    # asks again so that it names only a row the writer may read; each request's
-    # principal asks once whether the policy owns who reads a chat.
-    assert policy.of("read_filter") == [None] * (9 + 6)
+    # asks again so that it names only a row the writer may read.
+    assert policy.of("read_filter") == [None] * 9
 
 
 async def test_a_refusal_is_a_403_and_writes_nothing(
