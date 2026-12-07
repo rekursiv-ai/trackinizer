@@ -540,10 +540,11 @@ async def test_the_audience_of_each_session_is_read_by_id(
 async def staff_owner(
     pglite_route_client: _Client,
     monkeypatch: pytest.MonkeyPatch,
+    cheap_scrypt: None,
 ) -> None:
     """Seed the staff user whose keys the tests below present, and serve as staff."""
+    del cheap_scrypt
     _, store = pglite_route_client
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
     patch_state(monkeypatch, "config", Config(staff=(STAFF_USER.email,)))
     async with store.engine.acquire() as conn:
         await conn.execute(

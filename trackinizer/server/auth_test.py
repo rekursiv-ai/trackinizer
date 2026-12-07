@@ -132,14 +132,11 @@ class TestHashSecret:
         assert auth._b64encode(raw) == encoded
         assert auth._b64decode(encoded) == raw
 
-    def test_distinct_hashes_for_same_secret(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
+    @pytest.mark.usefixtures("cheap_scrypt")
+    def test_distinct_hashes_for_same_secret(self) -> None:
         # Salts must randomize per call; two hashes of the same input
         # must differ -- otherwise the hash leaks a fingerprint. The work factor is
         # no part of that, and four hashes at the server's cost 0.11 s on x86.
-        monkeypatch.setattr(auth, "_SCRYPT_N", 16)
         a = hash_secret("hunter2")
         b = hash_secret("hunter2")
         assert a != b
@@ -1076,17 +1073,6 @@ class TestCurrentUserNoAuth:
 
 
 # ---- audiences ------------------------------------------------------------
-
-
-@pytest.fixture
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep hashing real without production cost or a process-shared sentinel."""
-    monkeypatch.setattr(auth, "_SCRYPT_N", 2)
-    monkeypatch.setattr(
-        auth,
-        "_dummy_verify_hash",
-        cache(auth._dummy_verify_hash.__wrapped__),
-    )
 
 
 async def _bearer_identity(
@@ -3461,10 +3447,6 @@ class TestCredentialEdges:
 
 class TestProcessKeys:
     """A key minted for an agent process is found again by the name holding its id."""
-
-    @pytest.fixture
-    def cheap_scrypt(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
 
     async def _keys(
         self,

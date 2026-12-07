@@ -24,6 +24,8 @@ if TYPE_CHECKING:
     from trackinizer.lib.postgres import Conn
 
 
+pytestmark = pytest.mark.usefixtures("cheap_scrypt")
+
 _ACCOUNT: Final = uuid.UUID("11111111-1111-1111-1111-111111111111")
 _KEY: Final = uuid.UUID("22222222-2222-2222-2222-222222222222")
 _HELD: Final = "trax_held-key-0123456789"
@@ -75,12 +77,6 @@ class _Told:
 
     async def on_user(self, conn: Conn, *, email: str, role: Role) -> None:
         self.users.append((conn, email, role))
-
-
-@pytest.fixture(autouse=True)
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hash secrets at the smallest accepted cost so a test pays no scrypt round."""
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
 
 
 @pytest.fixture
