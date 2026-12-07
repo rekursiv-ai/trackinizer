@@ -446,6 +446,14 @@ def test_a_placements_chat_name_is_trimmed_and_held_to_a_canvas_names_bounds() -
             _ = PlaceSession(name=bad)
 
 
+def test_a_placements_workspace_title_is_trimmed_and_never_blank() -> None:
+    assert PlaceSession(workspace=None).workspace is None
+    assert PlaceSession(workspace=" #general: why? ").workspace == "#general: why?"
+    for bad in ("", "   ", "x" * 121):
+        with pytest.raises(ValidationError):
+            _ = PlaceSession(workspace=bad)
+
+
 def test_a_campaigns_asker_label_joins_its_slug_and_lowercased_email() -> None:
     assert campaign_asker_label("lab", "Ann@Lab.Example") == "lab:asker:ann@lab.example"
 

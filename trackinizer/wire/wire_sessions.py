@@ -55,6 +55,7 @@ __all__ = [
     "FEED_HISTOGRAM_PATH",
     "FEED_PATH",
     "GIT_LABEL_PREFIX",
+    "LINE_ACTION_TOKENS",
     "LINE_CANVAS",
     "SEND_MESSAGE_PATH",
     "SESSIONS_PATH",
@@ -67,6 +68,7 @@ __all__ = [
     "SESSION_START_PATH",
     "SESSION_WORKSPACE_PATH",
     "VERSION_PATH",
+    "WORKSPACE_TITLE_MAX",
     "CanvasMark",
     "CanvasRecordContext",
     "CanvasVisibleVisual",
@@ -105,6 +107,9 @@ __all__ = [
 
 _CANVAS_NAME_MAX: Final = 120
 """The most characters a canvas's name has, trimmed."""
+
+WORKSPACE_TITLE_MAX: Final = 120
+"""The most characters a workspace's title has."""
 
 CAMPAIGN_ASKER_INFIX: Final = ":asker:"
 """What joins a campaign's slug and the email of the person who launched it, in the
@@ -306,11 +311,25 @@ class PlaceSession(BaseModel):
     opened, so its tab shows by that name. ``None`` leaves the canvas as it is, and a
     canvas made for the chat closed."""
 
+    workspace: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=WORKSPACE_TITLE_MAX,
+    )
+    """The title of a workspace made for a session the rules place nowhere, in place
+    of the default; a service account's session is placed only when it names one."""
+
     @field_validator("name")
     @classmethod
     def _trimmed_and_bounded(cls, name: str | None) -> str | None:
         """Hold a supplied name to a canvas's bounds."""
         return None if name is None else checked_canvas_name(name)
+
+    @field_validator("workspace")
+    @classmethod
+    def _trimmed(cls, workspace: str | None) -> str | None:
+        """Trim a workspace title; one of blanks alone is refused."""
+        return _reject_blank(workspace and workspace.strip())
 
 
 class SessionPlacement(BaseModel):
@@ -582,6 +601,12 @@ from, a UUID as text. The server passes it on to the agent process only from the
 session's own account (``session_relay_routes``), and the process moves its agents'
 canvas tools to the canvas it names."""
 
+LINE_ACTION_TOKENS: Final = "action_tokens"
+"""The key of a line's ``extra`` under which an app's gateway hands the process each
+thread's latest action token, thread id to token: what an app's search asks of its
+bot (Slack's ``assistant.search.context``). Passed on from the session's own account
+alone, as :data:`LINE_CANVAS` is; the process keeps it out of its records."""
+
 
 type MessageKind = Literal["ask", "reply", "tell"]
 """How an agent's team booked a message to another agent: a request, owed a reply; a
@@ -674,6 +699,12 @@ class SendMessage(BaseModel):
 
     booked: MessageKind | None = None
     """How the sending agent's team booked it, so the books are kept across sessions."""
+
+    extra: JSON | None = None
+    """What a Chat line's ``extra`` holds: the canvas it comes from
+    (:data:`LINE_CANVAS`), an app thread's action tokens
+    (:data:`LINE_ACTION_TOKENS`); those reach the process from the session's own
+    account alone."""
 
     _validate_scalars = field_validator(
         "actor",

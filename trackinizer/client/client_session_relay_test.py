@@ -311,6 +311,149 @@ def test_closing_a_lines_stream_wakes_its_reader_on_another_thread(
         assert read[0] == Opened()
 
 
+def test_a_lines_stream_closes_its_socket_only_once_its_reader_left_the_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Freed under a read, a socket's number is the next one opened, in any thread.
+
+    A stream closed under its reader in production: glibc's netlink
+    socket for ``getaddrinfo`` took the number, a ``recvmsg`` on it never returned,
+    and every name the process looked up hung after it.
+    """
+    read: list[ViewerFrame | ClientError] = []
+    in_recv: set[int] = set()
+    waiting = threading.Event()
+    closed_in_recv: list[bool] = []
+    recv = socket.socket.recv
+    close = socket.socket.close
+
+    def receiving(sock: socket.socket, size: int) -> bytes:
+        in_recv.add(id(sock))
+        # Past the ``Opened``, the reader's next read waits on the quiet stream.
+        if read and threading.current_thread().name == "reader":
+            waiting.set()
+        try:
+            return recv(sock, size)
+        finally:
+            in_recv.discard(id(sock))
+
+    def closing(sock: socket.socket) -> None:
+        closed_in_recv.append(id(sock) in in_recv)
+        close(sock)
+
+    monkeypatch.setattr(socket.socket, "recv", receiving)
+    monkeypatch.setattr(socket.socket, "close", closing)
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _QuietStream(listener, dropped=False),
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        with found.lines_stream(_SESSION) as frames:
+            reader = threading.Thread(
+                target=_read_all,
+                args=(frames, read),
+                name="reader",
+                daemon=True,
+            )
+            reader.start()
+            assert waiting.wait(5)
+        reader.join(5)
+
+    assert not reader.is_alive()
+    assert read[0] == Opened()
+    assert closed_in_recv
+    assert not any(closed_in_recv)
+
+
+def test_a_lines_stream_its_wake_missed_closes_without_waiting_on_its_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F4: the owner never waits on a read; the reader closes once its read returns.
+
+    A read the wake missed returns only at the read timeout, which each keep-alive
+    restarts: waiting for it blocked the gateway's event loop without bound.
+    """
+    monkeypatch.setattr("trackinizer.client.client._wake_reader", _missed)
+    read: list[ViewerFrame | ClientError] = []
+    in_recv, closed_in_recv, waiting = _recvs(monkeypatch, read)
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        with _QuietStream(listener, dropped=False):
+            with found.lines_stream(_SESSION) as frames:
+                reader = threading.Thread(
+                    target=_read_all,
+                    args=(frames, read),
+                    name="reader",
+                    daemon=True,
+                )
+                reader.start()
+                assert waiting.wait(5)
+                began = time.monotonic()
+            waited = time.monotonic() - began
+            still_reading = reader.is_alive()
+        # The server hangs up: the read returns, and the reader closes the stream.
+        reader.join(5)
+
+    assert waited < 1
+    assert still_reading
+    assert not reader.is_alive()
+    assert closed_in_recv
+    assert not any(closed_in_recv)
+    assert not in_recv
+
+
+def test_a_lines_stream_read_after_its_close_ends_as_a_stream_does() -> None:
+    """O1: the next read of a closed stream ends it; httpx2's ``StreamClosed`` was
+    raised to the reader, a traceback in the gateway's reader thread.
+    """
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _QuietStream(listener, dropped=False) as server,
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        with found.lines_stream(_SESSION) as frames:
+            assert server.sent.wait(5)
+            assert next(frames) == Opened()
+
+        assert list(frames) == []
+
+
+def _missed(response: httpx2.Response) -> None:
+    """Wake no reader, as a wake that failed."""
+    del response
+
+
+def _recvs(
+    monkeypatch: pytest.MonkeyPatch,
+    read: list[ViewerFrame | ClientError],
+) -> tuple[set[int], list[bool], threading.Event]:
+    """Watch every socket's ``recv`` and ``close``: whether one closed mid-``recv``."""
+    in_recv: set[int] = set()
+    closed_in_recv: list[bool] = []
+    waiting = threading.Event()
+    recv = socket.socket.recv
+    close = socket.socket.close
+
+    def receiving(sock: socket.socket, size: int) -> bytes:
+        in_recv.add(id(sock))
+        if read and threading.current_thread().name == "reader":
+            waiting.set()
+        try:
+            return recv(sock, size)
+        finally:
+            in_recv.discard(id(sock))
+
+    def closing(sock: socket.socket) -> None:
+        closed_in_recv.append(id(sock) in in_recv)
+        close(sock)
+
+    monkeypatch.setattr(socket.socket, "recv", receiving)
+    monkeypatch.setattr(socket.socket, "close", closing)
+    return in_recv, closed_in_recv, waiting
+
+
 class _QuietStream(threading.Thread):
     """Answer one lines request with an ``Opened``, then say nothing until stopped.
 
@@ -386,6 +529,18 @@ def test_open_lines_reads_a_refusals_body_before_it_names_the_refusal() -> None:
         f"GET /api/sessions/{_SESSION}/lines -> 400: no such session",
         400,
     )
+
+
+def test_a_refusal_whose_body_breaks_is_said_as_the_break_and_closes() -> None:
+    refused = httpx2.Response(400, content=_broken_lines())
+
+    with _client(_Recorder(refused)) as found, pytest.raises(ClientError) as raised:
+        _ = list(found.open_lines(_SESSION))
+
+    assert str(raised.value) == (
+        f"GET /api/sessions/{_SESSION}/lines failed: stream broke"
+    )
+    assert refused.is_closed
 
 
 @pytest.mark.parametrize(

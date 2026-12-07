@@ -161,6 +161,44 @@ class TestSendMessageIdempotency:
         ]
         assert len(relay.sent) == 1
 
+    def test_a_messages_extra_reaches_the_process_as_a_lines(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """What only the session's account names is ``handed_input``'s to keep."""
+        client, store, _engine = route_client
+        session_id = uuid.uuid4()
+        monkeypatch.setattr(
+            store,
+            "resolve_live_sessions",
+            AsyncMock(return_value=[(session_id, ("sear",))]),
+        )
+        monkeypatch.setattr(
+            store,
+            "get_inquiry",
+            AsyncMock(return_value=live_session()),
+        )
+        relay = _relayed(monkeypatch, {session_id: "attached"})
+
+        sent = client.post(
+            "/api/messages",
+            json={
+                "actor": "scientist",
+                "room": "sear",
+                "text": "hi",
+                "extra": {"files": [{"name": "a.png"}]},
+            },
+        )
+
+        assert sent.status_code == 200, sent.text
+        [(_, payload, _, _, _)] = relay.sent
+        assert payload == {
+            "py/object": "UserMessage",
+            "content": "hi",
+            "extra": {"files": [{"name": "a.png"}]},
+        }
+
 
 class TestSessionEnd:
     @pytest.mark.parametrize("original_id", [None, "vendor-old"])

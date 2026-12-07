@@ -58,7 +58,7 @@ from trackinizer.wire.wire_session_relay import (
     ServeSession,
     StateLine,
 )
-from trackinizer.wire.wire_sessions import LINE_CANVAS
+from trackinizer.wire.wire_sessions import LINE_ACTION_TOKENS, LINE_CANVAS
 from trackinizer.wire.wire_terminals import CLOSE_ENDED, CLOSE_REFUSED
 
 
@@ -1592,9 +1592,13 @@ async def test_process_control_requires_the_descendants_own_account(
 
 _NAMED: Final[JSON] = {
     "content": "hi",
-    "extra": {LINE_CANVAS: str(UUID(int=7)), "files": 1},
+    "extra": {
+        LINE_CANVAS: str(UUID(int=7)),
+        LINE_ACTION_TOKENS: {"slack:C1:1.2": "token"},
+        "files": 1,
+    },
 }
-"""A line as Chat sends it, naming the canvas it came from."""
+"""A line as Chat sends it, naming the canvas it came from, and a thread's token."""
 
 
 @pytest.mark.parametrize(
@@ -1609,7 +1613,7 @@ _NAMED: Final[JSON] = {
     ids=[
         "the account's line names its canvas",
         "whatever the case of its email",
-        "another person's names none, and keeps the rest",
+        "another person's names no canvas nor token, and keeps the rest",
         "a line with no extra is as sent",
         "an extra that is no object is the process's to refuse",
     ],
@@ -1622,7 +1626,7 @@ def test_a_line_names_its_canvas_to_the_process_only_from_the_sessions_account(
     """Another person's line in a shared chat comes from a canvas the agent's key may not use."""
     new = NewInput(kind="UserMessage", payload=payload)
 
-    passed = session_relay_routes._handed(new, sender=sender, account="ADA@x.y")
+    passed = session_relay_routes.handed_input(new, sender=sender, account="ADA@x.y")
 
     assert passed == NewInput(id=new.id, kind="UserMessage", payload=handed)
 

@@ -29,7 +29,7 @@ from trackinizer.server.api.session_access import (
     require_session_write_access,
 )
 from trackinizer.server.api.session_identity import request_principal, require_session
-from trackinizer.server.api.session_relay_routes import stop_process
+from trackinizer.server.api.session_relay_routes import handed_input, stop_process
 from trackinizer.server.auth import (
     AuthIdentity,
     assert_account_active,
@@ -52,6 +52,8 @@ from trackinizer.wire.wire_sessions import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from trackinizer.wire.json_types import JSONValue
 
 
 router = APIRouter()
@@ -231,7 +233,8 @@ async def send_message_route(
     its socket with, else 403 ``not_its_process``; the session's number then follows
     ``from_label``. A key minted for an agent process must name it, and is 403
     ``not_its_process`` without. An unknown number or UUID in ``to`` is 404
-    ``no_session``.
+    ``no_session``. Its ``extra`` reaches the process as a Chat line's does, what it
+    names for the session's own account alone (``handed_input``).
 
     Policy: only the session's account or opening key may send input; a science
     chat takes a message from whoever may post a line into it, as
@@ -268,7 +271,7 @@ async def send_message_route(
     store = get_store(request)
     relay = get_session_relay(request)
     author = await _author(request, identity, body=body)
-    targets: list[UUID] = []
+    targets: list[tuple[UUID, str]] = []
     for session_id in await _sessions(request, body):
         # Re-check liveness immediately before building the target: ``resolve``
         # and the send are separate steps, and a concurrent ``end`` between
@@ -290,7 +293,7 @@ async def send_message_route(
             continue
         # As the access check, before anything is sent: one refusal refuses the send.
         await refuse_line(request, identity, session_id=session_id)
-        targets.append(session_id)
+        targets.append((session_id, cast(AgentSession, session).account))
     key = _idempotency_key(request)
     # One receipt per key: a replay answers what the first send answered, and two
     # concurrent sends under one key send once.
@@ -298,7 +301,14 @@ async def send_message_route(
         delivered=await get_replays(request).messages.run(
             None if key is None else (identity.user_id, identity.api_key_id, key),
             fingerprint="",
-            operation=partial(_sent, request, targets, body=body, author=author),
+            operation=partial(
+                _sent,
+                request,
+                targets,
+                body=body,
+                sender=identity.email,
+                author=author,
+            ),
         ),
     )
 
@@ -468,22 +478,27 @@ async def _sessions(request: Request, body: SendMessage) -> list[UUID]:
 # A send no target took and one refused is that refusal, 409 ``input_refused``.
 async def _sent(
     request: Request,
-    targets: Sequence[UUID],
+    targets: Sequence[tuple[UUID, str]],
     *,
     body: SendMessage,
+    sender: str,
     author: str,
 ) -> list[UUID]:
     """Send ``body``'s text to each target's agent process; return those sent to."""
     relay = get_session_relay(request)
     sent: list[UUID] = []
     refused: InputRefusedError | None = None
-    for session_id in targets:
+    payload: dict[str, JSONValue] = {"py/object": "UserMessage", "content": body.text}
+    if body.extra is not None:
+        payload["extra"] = body.extra
+    for session_id, account in targets:
         try:
             _ = relay.send_input(
                 session_id,
-                NewInput(
-                    kind="UserMessage",
-                    payload={"py/object": "UserMessage", "content": body.text},
+                handed_input(
+                    NewInput(kind="UserMessage", payload=payload),
+                    sender=sender,
+                    account=account,
                 ),
                 author=author,
                 recipient="" if body.to is None else body.to.label,
