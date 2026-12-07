@@ -33,10 +33,13 @@ its session's spawned tree (``auth.request_user``). Process start and stop requi
 strict descendant in the same account, never the key's own session; its socket,
 parts and records also accept its own session. Its account's hosts and their tools,
 and messages sent as an agent of its session, retain their route checks. It is revoked by its
-name: when its daemon reports the process ended, a minute after a stop, 30 seconds
-after its daemon took the start if it neither attached nor was reported by then, as
-long after the start as a host takes to read offline if no daemon took it by then,
-and with its host. A server with authentication off answers every route here 403, as the
+name: when its daemon reports the process ended; a minute after a stop, a move's or a
+restart's too, or a give-up of a start that said ``Hello``, each of which tells the
+process to upload its last records; 30 seconds after its daemon took the start if it
+neither attached nor was reported by then; as long after the start as a host takes to
+read offline if no daemon took it by then; and with its host. Within that minute it
+serves no socket once another process has held the session (``SessionRelay``'s
+``minted``). A server with authentication off answers every route here 403, as the
 tool wait does: a start mints a key, and its stand-in caller may own none.
 
 A WebSocket cannot answer 403 after its handshake, so the process's socket accepts and
@@ -399,9 +402,11 @@ async def start_process_route(
                 status_code=409,
                 detail="Stop and exit the foreground agent before switching hosts.",
             )
+        # Its key is not revoked here but by the stop's minute or its own end: a stop
+        # tells the process to upload its last records, which need it. The relay keeps
+        # it from serving the session again (``minted``).
         if stopped:
             await stop_process(request, session_id)
-        await _revoke(get_store(request), process_id=current.process_id)
     moved = current is not None and current.host != place.host
     # Its agent answers the line: the person who moved the session waits on its word,
     # and the agent that asked for the move has been stopped, with any command of its
@@ -651,6 +656,7 @@ async def process_socket(websocket: WebSocket, session_id: UUID) -> None:
         remote=remote,
         allowed=partial(_answers, serves),
         key=identity.api_key_id,
+        minted=identity.process is not None,
         attached=partial(
             _seen_while_open,
             get_store(websocket),
@@ -1269,6 +1275,8 @@ def _move_failed(failed: AgentProcess, output: str) -> str:
     return f'<session-move-failed host="{failed.host}">\n{why}\n</session-move-failed>'
 
 
+# One that said ``Hello`` is told it ended, as a stop tells it, and keeps its key the
+# stop's minute to upload its last records.
 async def _give_up(
     connection: HTTPConnection,
     *,
@@ -1279,8 +1287,13 @@ async def _give_up(
 ) -> None:
     """Detach a start that did not take, answer or come up in its time; revoke its key."""
     relay = get_session_relay(connection)
-    if relay.give_up(session_id, process_id=process_id, taken=taken, hello=hello):
-        await _revoke(get_store(connection), process_id=process_id)
+    if not relay.give_up(session_id, process_id=process_id, taken=taken, hello=hello):
+        return
+    revoke = partial(_revoke, get_store(connection), process_id=process_id)
+    if hello:
+        _ = get_later(connection).run(_REVOKE_AFTER_SEC, revoke)
+    else:
+        await revoke()
 
 
 async def _revoke(

@@ -994,9 +994,11 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
     if switching:
         assert process.process_id != serve.process_id
         assert (process.host, process.state) == (target.name, "starting")
+        # Stopped as a stop stops it: its key stays its minute, to upload its last.
+        assert (await world.call("GET", path, headers=minted)).status_code == 200
+        assert await world.key_live(serve.process_id)
+        revoking = world.later.ran[world.later.delays.index(60.0)]
         if operation == "switch":
-            assert (await world.call("GET", path, headers=minted)).status_code == 401
-            assert not await world.key_live(serve.process_id)
             assert await peer.close_code() == CLOSE_ENDED
         offered = await world.served(target)
         assert (offered.session_id, offered.process_id, offered.spec.host) == (
@@ -1039,9 +1041,14 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
             task.cancel()
         await asyncio.gather(closed, changed, return_exceptions=True)
         await watch.aclose()
+        # Its key still lives, and still serves no process but the start it was for.
         assert closed in done, world.relay.process(session_id)
-        assert closed.result() == CLOSE_REFUSED
+        assert closed.result() == CLOSE_ENDED
         assert world.relay.process(session_id) == replacement
+        assert (await world.call("GET", path, headers=minted)).status_code == 200
+        await world.sleeps.asked(60.0)
+        assert world.sleeps.pass_(60.0) >= 1
+        await asyncio.wait_for(revoking, 5)
         assert (await world.call("GET", path, headers=minted)).status_code == 401
         assert (
             StopProcess.model_validate((await world.wait(service)).json()).process_id
@@ -1311,7 +1318,13 @@ async def _back(world: _World, move: _Move) -> _Peer:
     """Let the fallback run; return its process, started on the source again, attached."""
     await world.sleeps.asked(0.0)
     assert world.sleeps.pass_(0.0) == 1
-    await asyncio.wait_for(world.later.ran[-1], 5)
+    # Its key's revoke may come after: a start that said ``Hello`` keeps it a minute.
+    *_, fallback = (
+        ran
+        for ran, delay in zip(world.later.ran, world.later.delays, strict=True)
+        if not delay
+    )
+    await asyncio.wait_for(fallback, 5)
     again = await world.served(move.source)
     assert (again.spec, again.remote) == (move.first.spec, move.first.remote)
     return await _attach(world, again, move.session_id)
@@ -1411,7 +1424,20 @@ async def test_a_move_to_a_client_hung_after_its_hello_runs_again_where_it_ran(
     assert await moved.close_code() == CLOSE_ENDED
     peer = await _back(world, move)
     assert await _told(peer) == [_move_failed("den", "its agent did not come up")]
+    # Told it ended, as a stop tells it: it keeps its key a minute to upload its last.
+    assert await world.key_live(move.moved.process_id)
+    revoking = [
+        ran
+        for ran, delay in zip(world.later.ran, world.later.delays, strict=True)
+        if delay == 60.0
+    ]
+    await world.sleeps.asked(60.0)
+    # Its own, and that of the agent it moved from, which the move stopped.
+    assert len(revoking) == 2
+    assert world.sleeps.pass_(60.0) >= 2
+    await asyncio.wait_for(asyncio.gather(*revoking), 5)
     assert not await world.key_live(move.moved.process_id)
+    assert not await world.key_live(move.first.process_id)
 
 
 async def test_a_start_that_said_hello_keeps_its_key_while_it_restores_past_30_s(
@@ -1432,6 +1458,64 @@ async def test_a_start_that_said_hello_keeps_its_key_while_it_restores_past_30_s
     assert process is not None
     assert (process.process_id, process.state) == (move.moved.process_id, "attached")
     assert await _told(moved) == [_resumed("den")]
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["from lab", "from the cloud"])
+async def test_an_agent_a_move_stopped_stores_its_last_records_in_its_stop_s_minute(
+    world: _World,
+    *,
+    cloud: bool,
+) -> None:
+    """A move stops the agent it moves from as a stop does, ``CLOSE_ENDED``: told so,
+    the agent uploads each journal's last records before it ends, its children's too.
+    """
+    move = await _move(world, cloud=cloud)
+
+    stored = await world.call(
+        "POST",
+        session_records_path(move.session_id),
+        headers={"Authorization": f"Bearer {move.first.token}"},
+        body=AppendRecordsRequest(
+            name="journal.jsonl",
+            manifest=ManifestBody(
+                name="journal.jsonl",
+                ir_id=uuid.uuid4(),
+                format="sagent",
+                records=1,
+            ),
+            records=[RecordBody(idx=0, kind="UncategorizedRecord", text="ended")],
+        ).model_dump(mode="json"),
+    )
+
+    assert stored.status_code == 200, stored.text
+
+
+async def test_a_start_in_the_minute_after_a_stop_leaves_the_stopped_key_its_minute(
+    world: _World,
+) -> None:
+    """Chat's next line starts the agent again while the one stopped still uploads."""
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    first = await world.served(lab)
+    _ = await _attach(world, first, session_id)
+    path = SESSION_PROCESS_PATH.format(session_id=session_id)
+    assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+    revoking = world.later.ran[world.later.delays.index(60.0)]
+
+    started = await world.start(headers, session_id, host="lab")
+    second = await world.served(lab)
+
+    assert started.status_code == 200, started.text
+    minted = {"Authorization": f"Bearer {first.token}"}
+    parts = session_parts_path(session_id)
+    assert (await world.call("GET", parts, headers=minted)).status_code == 200
+    await world.sleeps.asked(60.0)
+    assert world.sleeps.pass_(60.0) >= 1
+    await asyncio.wait_for(revoking, 5)
+    assert not await world.key_live(first.process_id)
+    assert await world.key_live(second.process_id)
 
 
 async def test_chat_s_start_while_a_moved_agent_is_still_to_come_up_waits_for_it(

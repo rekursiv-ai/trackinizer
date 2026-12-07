@@ -59,7 +59,7 @@ from trackinizer.wire.wire_session_relay import (
     StateLine,
 )
 from trackinizer.wire.wire_sessions import LINE_CANVAS
-from trackinizer.wire.wire_terminals import CLOSE_REFUSED
+from trackinizer.wire.wire_terminals import CLOSE_ENDED, CLOSE_REFUSED
 
 
 if TYPE_CHECKING:
@@ -1366,6 +1366,65 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
         engine.conn.fetch.assert_not_called()
         return
     assert (process.state, process.reason) == ("detached", reason)
+    revoked = engine.conn.fetch.call_args
+    assert revoked is not None
+    assert revoked.args[1:] == (f"agent process {process_id}", None)
+    assert forgotten == [UUID(int=7)]
+
+
+@pytest.mark.asyncio
+async def test_a_give_up_of_a_start_that_said_hello_revokes_its_key_a_minute_later(
+    route_client: tuple[TestClient, Store, FakeEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Told it ended, as a stop tells it, it uploads its last records meanwhile."""
+    _, store, engine = route_client
+    relay, later = SessionRelay(), _Later()
+    patch_state(monkeypatch, "session_relay", relay)
+    patch_state(monkeypatch, "later", later)
+    process_id, host_id = UUID(int=2), UUID(int=3)
+    _ = relay.start(
+        _SESSION,
+        ProcessSpec(),
+        process_id=process_id,
+        host_id=host_id,
+        host="lab",
+        token=f"key-{process_id.hex}",
+        remote=False,
+        watcher=False,
+    )
+    _ = await relay.wait(host_id, wait_sec=0, dropped=AsyncMock(return_value=False))
+    starlette = _Starlette()
+    serving = asyncio.ensure_future(
+        relay.serve_process(
+            _SESSION,
+            _socket(starlette),
+            Hello(process_id=process_id, version="1", host="lab"),
+            host_id=host_id,
+            remote=False,
+            allowed=AsyncMock(return_value=True),
+            minted=True,
+        ),
+    )
+    await asyncio.sleep(0)
+    engine.conn.fetch.return_value = [{"id": UUID(int=7)}]
+    forgotten: list[UUID] = []
+    monkeypatch.setattr(store, "forget_bearer_identity_for_key", forgotten.append)
+
+    await session_relay_routes._give_up(
+        cast("Request", SimpleNamespace(app=app)),
+        session_id=_SESSION,
+        process_id=process_id,
+        taken=True,
+        hello=True,
+    )
+    await asyncio.wait_for(serving, 1)
+
+    assert starlette.closed == [(CLOSE_ENDED, "its agent did not come up")]
+    engine.conn.fetch.assert_not_called()
+    ((delay_sec, revoke),) = later.asked
+    assert delay_sec == 60.0
+    await revoke()
     revoked = engine.conn.fetch.call_args
     assert revoked is not None
     assert revoked.args[1:] == (f"agent process {process_id}", None)
