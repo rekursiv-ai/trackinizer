@@ -18,6 +18,7 @@ from treekle import from_plain
 import httpx2
 import pytest
 
+from trackinizer.client import client
 from trackinizer.client.client import Client
 from trackinizer.client.errors import ClientError
 from trackinizer.wire.wire_session_relay import (
@@ -258,6 +259,8 @@ def test_open_lines_yields_each_frame_and_skips_what_is_not_one() -> None:
     )
     # A quiet session must not end the read, so the read outlasts a keep-alive.
     assert _read_timeout(recorder.requests[0]) == 2.5 * LINES_PING_SEC
+    # Its socket, which its end shuts down, serves no other request after it.
+    assert recorder.requests[0].headers["connection"] == "close"
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -404,6 +407,150 @@ def test_a_lines_stream_its_wake_missed_closes_without_waiting_on_its_reader(
     assert not in_recv
 
 
+def test_a_lines_stream_its_wake_missed_ends_its_reader_at_the_next_ping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """N4: the reader leaves at the next line it reads, a keep-alive included.
+
+    A ping was read inside one frame's read, so a reader whose wake failed waited for
+    a frame the quiet session never sent, and whoever joined it waited too.
+    """
+    monkeypatch.setattr("trackinizer.client.client._wake_reader", _missed)
+    read: list[ViewerFrame | ClientError] = []
+    in_recv, closed_in_recv, waiting = _recvs(monkeypatch, read)
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _QuietStream(listener, dropped=False, ping_sec=0.05),
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        with found.lines_stream(_SESSION) as frames:
+            reader = threading.Thread(
+                target=_read_all,
+                args=(frames, read),
+                name="reader",
+                daemon=True,
+            )
+            reader.start()
+            assert waiting.wait(5)
+        reader.join(1)
+        still_reading = reader.is_alive()
+
+    assert not still_reading
+    assert read == [Opened()]
+    assert not any(closed_in_recv)
+    assert not in_recv
+
+
+def test_a_read_woken_before_its_end_is_marked_still_ends_quietly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner marks the stream ended before it wakes the read the wake breaks.
+
+    Woken first, the read failed before the mark, and the reader raised
+    ``ClientError``, whose traceback the gateway logged.
+    """
+    wake = client._wake_reader
+    left = threading.Event()
+
+    def slow(response: httpx2.Response) -> None:
+        # The owner goes on only once the woken reader has left, as a slow one would.
+        wake(response)
+        _ = left.wait(5)
+
+    monkeypatch.setattr(client, "_wake_reader", slow)
+    read: list[ViewerFrame | ClientError] = []
+    first = threading.Event()
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _QuietStream(listener, dropped=False),
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        with found.lines_stream(_SESSION) as frames:
+            reader = threading.Thread(
+                target=_read_then_set,
+                args=(frames, read, first, left),
+                name="reader",
+                daemon=True,
+            )
+            reader.start()
+            assert first.wait(5)
+        reader.join(5)
+
+    assert read == [Opened()]
+
+
+def test_a_read_its_owners_wake_breaks_ends_the_stream_quietly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """1b: over TLS a woken read fails ``Broken pipe`` rather than end, measured.
+
+    The gateway's restart logged that for each stream it stopped watching, with a
+    traceback: an end its owner asked for, which is no failure.
+    """
+    woke = threading.Event()
+    recv = socket.socket.recv
+    wake = client._wake_reader
+
+    def broken(sock: socket.socket, size: int) -> bytes:
+        if woke.is_set() and threading.current_thread().name == "reader":
+            raise BrokenPipeError(32, "Broken pipe")
+        return recv(sock, size)
+
+    def waking(response: httpx2.Response) -> None:
+        woke.set()
+        wake(response)
+
+    monkeypatch.setattr(socket.socket, "recv", broken)
+    monkeypatch.setattr(client, "_wake_reader", waking)
+    read: list[ViewerFrame | ClientError] = []
+    first = threading.Event()
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _QuietStream(listener, dropped=False),
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+    ):
+        with found.lines_stream(_SESSION) as frames:
+            reader = threading.Thread(
+                target=_read_noting,
+                args=(frames, read, first),
+                name="reader",
+                daemon=True,
+            )
+            reader.start()
+            assert first.wait(5)
+        reader.join(5)
+
+    assert not reader.is_alive()
+    assert read == [Opened()]
+
+
+def _read_then_set(
+    frames: Iterator[ViewerFrame],
+    read: list[ViewerFrame | ClientError],
+    first: threading.Event,
+    left: threading.Event,
+) -> None:
+    """Read as ``_read_noting`` does; set ``left`` once the reader leaves."""
+    try:
+        _read_noting(frames, read, first)
+    finally:
+        left.set()
+
+
+def _read_noting(
+    frames: Iterator[ViewerFrame],
+    read: list[ViewerFrame | ClientError],
+    first: threading.Event,
+) -> None:
+    """Read every frame, as ``_read_all`` does; set ``first`` once one is read."""
+    try:
+        for frame in frames:
+            read.append(frame)
+            first.set()
+    except ClientError as error:
+        read.append(error)
+
+
 def test_a_lines_stream_read_after_its_close_ends_as_a_stream_does() -> None:
     """O1: the next read of a closed stream ends it; httpx2's ``StreamClosed`` was
     raised to the reader, a traceback in the gateway's reader thread.
@@ -454,16 +601,85 @@ def _recvs(
     return in_recv, closed_in_recv, waiting
 
 
+def test_a_lines_stream_that_ended_leaves_the_connection_it_read_alone() -> None:
+    """1: a drained stream hands its connection on; its end must not shut it down.
+
+    The end woke a reader by shutting the socket, whether or not one read: the next
+    request on the pooled connection broke mid-stream.
+    """
+    with (
+        socket.create_server(("127.0.0.1", 0)) as listener,
+        _TwoStreams(listener) as server,
+        Client(f"http://127.0.0.1:{listener.getsockname()[1]}") as found,
+        contextlib.ExitStack() as later,
+    ):
+        with found.lines_stream(_SESSION) as drained:
+            assert list(drained) == [Opened()]
+            second = later.enter_context(found.lines_stream(_SESSION))
+            assert next(second) == Opened()
+        server.more.set()
+
+        assert list(second) == [Opened()]
+
+
+class _TwoStreams(threading.Thread):
+    """Answer two lines requests: the first with a whole stream, the second with an
+    ``Opened``, then another once ``more`` is set, on whichever connection asks.
+    """
+
+    def __init__(self, listener: socket.socket) -> None:
+        super().__init__(daemon=True)
+        self._listener = listener
+        self.more = threading.Event()
+
+    def __enter__(self) -> Self:
+        self.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.more.set()
+        self.join(5)
+
+    @override
+    def run(self) -> None:
+        frame = f"data: {Opened().model_dump_json()}\n\n".encode()
+        chunk = f"{len(frame):x}\r\n".encode() + frame + b"\r\n"
+        head = (
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+            b"Transfer-Encoding: chunked\r\n\r\n"
+        )
+        with contextlib.ExitStack() as held:
+            connection = held.enter_context(self._listener.accept()[0])
+            _ = connection.recv(65_536)
+            connection.sendall(head + chunk + b"0\r\n\r\n")
+            self._listener.settimeout(0.5)
+            # The same connection's next request, or a new connection's.
+            with contextlib.suppress(TimeoutError):
+                connection = held.enter_context(self._listener.accept()[0])
+            _ = connection.recv(65_536)
+            connection.sendall(head + chunk)
+            _ = self.more.wait(5)
+            connection.sendall(chunk + b"0\r\n\r\n")
+
+
 class _QuietStream(threading.Thread):
     """Answer one lines request with an ``Opened``, then say nothing until stopped.
 
-    Dropped, it closes the connection mid-stream instead.
+    Dropped, it closes the connection mid-stream instead. With ``ping_sec``, it sends
+    a keep-alive that often, as the server does, and no frame.
     """
 
-    def __init__(self, listener: socket.socket, *, dropped: bool) -> None:
+    def __init__(
+        self,
+        listener: socket.socket,
+        *,
+        dropped: bool,
+        ping_sec: float = 0.0,
+    ) -> None:
         super().__init__(daemon=True)
         self._listener = listener
         self._dropped = dropped
+        self._ping_sec = ping_sec
         self.sent = threading.Event()
         self._stopped = threading.Event()
 
@@ -488,8 +704,12 @@ class _QuietStream(threading.Thread):
                 + b"\r\n",
             )
             self.sent.set()
-            if not self._dropped:
-                _ = self._stopped.wait(10)
+            if self._dropped:
+                return
+            ping = b"event: ping\ndata: {}\n\n"
+            while not self._stopped.wait(self._ping_sec or 10) and self._ping_sec:
+                with contextlib.suppress(OSError):
+                    connection.sendall(f"{len(ping):x}\r\n".encode() + ping + b"\r\n")
 
 
 def _read_all(
