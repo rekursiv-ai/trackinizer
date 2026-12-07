@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from types import TracebackType
 
+    from trackinizer.wire.json_types import JSON
     from trackinizer.wire.seq_ranges import SeqRange
     from trackinizer.wire.wire_metrics_query import MetricMaskClause, MetricRankRow
     from trackinizer.wire.wire_sessions import MessageKind, SessionAgent
@@ -1044,6 +1045,7 @@ class FakeClient:
         from_label: str = "",
         booked: MessageKind | None = None,
         key: uuid.UUID | None = None,
+        extra: JSON | None = None,
     ) -> list[uuid.UUID]:
         """Message agent."""
         self.calls.append(
@@ -1055,6 +1057,7 @@ class FakeClient:
                     "from_label": from_label,
                     "booked": booked,
                     "key": key,
+                    "extra": extra,
                 },
             ),
         )

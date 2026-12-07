@@ -2621,7 +2621,13 @@ def test_send_messages_the_agent_of_a_session_a_bare_hash_names(
     run(["send", target, "status?"], client)
 
     sends = [c for c in client.calls if c[0] in {"send_message", "message_agent"}]
-    unnamed = {"from_session": None, "from_label": "", "booked": None, "key": None}
+    unnamed = {
+        "from_session": None,
+        "from_label": "",
+        "booked": None,
+        "key": None,
+        "extra": None,
+    }
     assert sends == [("message_agent", (agent, "status?"), unnamed)]
     assert capsys.readouterr().out == "sent to 1 session(s)\n"
 

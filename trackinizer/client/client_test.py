@@ -2645,6 +2645,7 @@ class TestSessionMethods:
                 booked="ask",
                 key=key,
             )
+            _ = client.message_agent(lead, "hi", extra={"canvas_id": "c"})
             # The label is the sender's own, never a default.
             with pytest.raises(ValueError, match="from_label"):
                 _ = client.message_agent(lead, "hi", from_session=own, booked="ask")
@@ -2658,6 +2659,11 @@ class TestSessionMethods:
                 "from_session": str(own),
                 "from_label": "Agent",
                 "booked": "ask",
+            },
+            {
+                "to": {"label": "lead", "session": 412},
+                "text": "hi",
+                "extra": {"canvas_id": "c"},
             },
         ]
         assert sent[1][1] == str(key)

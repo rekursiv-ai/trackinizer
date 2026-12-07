@@ -145,7 +145,7 @@ from trackinizer.wire.wire_session_relay import (
     remote_flags_refused,
     start_failure,
 )
-from trackinizer.wire.wire_sessions import LINE_CANVAS
+from trackinizer.wire.wire_sessions import LINE_ACTION_TOKENS, LINE_CANVAS
 from trackinizer.wire.wire_terminals import CLOSE_REFUSED
 from trackinizer.wire.wire_tools import WAIT_MAX_SEC
 
@@ -164,6 +164,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ProcessKeySweep",
+    "handed_input",
     "process_socket",
     "read_process_route",
     "router",
@@ -280,7 +281,7 @@ async def send_input_route(
     try:
         sent = get_session_relay(request).send_input(
             session_id,
-            _handed(body, sender=identity.email, account=session.account),
+            handed_input(body, sender=identity.email, account=session.account),
             author=identity.email,
         )
     # Also while a process whose socket dropped dials again: a start then would take
@@ -760,6 +761,38 @@ async def sessions_ended_route(
     return Response(status_code=204)
 
 
+# The agent process moves its agents' canvas tools to the canvas a line names, and its
+# key may use only a canvas of its own account (``canvas_store``), which is the
+# session's: only the account's key, or the one that opened the session, serves it
+# (``session_access``). A line another person posts into a shared chat comes from
+# their own canvas. Its name is dropped here, where the sender is attested, so every
+# process is told a canvas by its own account alone: passed on, it would leave the
+# account's tools on a canvas their key is refused, until the account's tab reloads.
+# An app thread's action token is the account's gateway's to hand on, by the same rule.
+def handed_input(body: NewInput, *, sender: str, account: str) -> NewInput:
+    """Return ``body`` as the process is handed it: its canvas and tokens from ``account``.
+
+    Args:
+      body: A line, a stop or a slash line, as its sender posted it.
+      sender: Who the route attests sent it.
+      account: The session's account.
+
+    Returns:
+      handed: ``body``, its ``extra`` without a canvas or tokens unless ``sender`` is
+        ``account``.
+
+    """
+    extra = body.payload.get("extra")
+    if sender.lower() == account.lower() or not isinstance(extra, Mapping):
+        return body
+    kept = {
+        key: value
+        for key, value in extra.items()
+        if key not in {LINE_CANVAS, LINE_ACTION_TOKENS}
+    }
+    return body.model_copy(update={"payload": {**body.payload, "extra": kept}})
+
+
 # One read of ``frames`` stays pending across pings: a timeout that cancelled it would
 # end the viewer's stream.
 async def _sse_frames(
@@ -844,22 +877,6 @@ class _Place:
     remote: bool
     """Whether it is a remote agent service, which serves accounts other than its
     own, by the configuration."""
-
-
-# The agent process moves its agents' canvas tools to the canvas a line names, and its
-# key may use only a canvas of its own account (``canvas_store``), which is the
-# session's: only the account's key, or the one that opened the session, serves it
-# (``session_access``). A line another person posts into a shared chat comes from
-# their own canvas. Its name is dropped here, where the sender is attested, so every
-# process is told a canvas by its own account alone: passed on, it would leave the
-# account's tools on a canvas their key is refused, until the account's tab reloads.
-def _handed(body: NewInput, *, sender: str, account: str) -> NewInput:
-    """Return ``body`` as the process is handed it: naming its canvas only from ``account``."""
-    extra = body.payload.get("extra")
-    if sender.lower() == account.lower() or not isinstance(extra, Mapping):
-        return body
-    kept = {key: value for key, value in extra.items() if key != LINE_CANVAS}
-    return body.model_copy(update={"payload": {**body.payload, "extra": kept}})
 
 
 async def _session(connection: HTTPConnection, session_id: UUID) -> AgentSession:
