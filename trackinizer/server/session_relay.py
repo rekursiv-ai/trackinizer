@@ -34,7 +34,9 @@ Who holds a session is decided by each process's :class:`Hello`:
   session's process is ``starting`` or ``attached``, and attaches as a process a person
   started once it is ``detached``;
 - a ``Hello`` naming the session's own process after it was stopped or ended is closed
-  with ``CLOSE_ENDED``: it has nothing left to serve.
+  with ``CLOSE_ENDED``: it has nothing left to serve. So is one naming another process
+  from the key a start minted for it once the session's process is ``detached``: a
+  later start replaced it, which stopped it.
 
 A start is not lost. A wait asks whether its caller is still there just before it
 takes a start, so a daemon that died while its wait was held takes none, and the next
@@ -268,6 +270,7 @@ class SessionRelay:
         allowed: Allowed,
         key: UUID | None = None,
         attached: Attached = _nothing,
+        minted: bool = False,
     ) -> None:
         """Serve an agent process's socket until it closes, however it closes.
 
@@ -285,10 +288,12 @@ class SessionRelay:
           attached: What runs while the socket is the session's process's: started
             once the relay has taken it, cancelled as it ends; a socket refused never
             starts it.
+          minted: Whether it opened its socket with the key a start minted for it,
+            which serves only as that start: once another replaced it, never again.
 
         """
         live = self._sessions.setdefault(session_id, _Session())
-        refused = _refusal(live.process, hello)
+        refused = _refusal(live.process, hello, minted=minted)
         if refused is not None:
             _logger.info(
                 "process refused: session=%s process=%s code=%d",
@@ -946,9 +951,10 @@ class SessionRelay:
         """Forget each session nothing of is live, no viewer watches and no line waits.
 
         Nothing of it is live when it has had no process, or its process is detached
-        and its key is not: a process whose key still lives may say ``Hello`` again,
-        and must still hear that it was stopped. Lines a failed start held wait for
-        the next start. A session forgotten reads as one that has had no process.
+        and neither its key nor that of the last process stopped is: a process whose
+        key still lives may say ``Hello`` again, and must still hear that it was
+        stopped, a start since or not. Lines a failed start held wait for the next
+        start. A session forgotten reads as one that has had no process.
 
         Args:
           keyed: Each process a live key was minted for.
@@ -958,7 +964,11 @@ class SessionRelay:
             process = live.process
             if not (live.viewers or live.carried) and (
                 process is None
-                or (process.state == "detached" and process.process_id not in keyed)
+                or (
+                    process.state == "detached"
+                    and process.process_id not in keyed
+                    and live.stopped not in keyed
+                )
             ):
                 del self._sessions[session_id]
 
@@ -1374,7 +1384,8 @@ class _Session:
     """What runs if ``coming_up`` fails to come up."""
 
     stopped: UUID | None = None
-    """The last process a person stopped, whose exit code then tells of no failure."""
+    """The last process a person stopped, whose exit code then tells of no failure, and
+    whose key lives on a minute after a start replaced it."""
 
     state: AgentState | None = None
     settings: tuple[Setting, ...] = ()
@@ -1397,17 +1408,33 @@ class _Session:
     writer of the session reads; never in a line."""
 
 
-def _refusal(process: AgentProcess | None, hello: Hello) -> tuple[int, str] | None:
+def _refusal(
+    process: AgentProcess | None,
+    hello: Hello,
+    *,
+    minted: bool,
+) -> tuple[int, str] | None:
     """Return the close a ``Hello`` gets instead of the session, or ``None``."""
     if process is None:
         return None
     if process.state != "detached":
         if hello.process_id == process.process_id:
             return None
-        return (wire_terminals.CLOSE_TAKEN_OVER, "another process holds this session")
-    if hello.process_id == process.process_id and process.reason != "disconnected":
-        return (wire_terminals.CLOSE_ENDED, "this process was stopped or has ended")
-    return None
+        return (
+            wire_terminals.CLOSE_TAKEN_OVER,
+            "another process holds this session",  # pragma: no mutate[diagnostic-text] -- A process reads the code; a person reads this.
+        )
+    if hello.process_id == process.process_id:
+        if process.reason == "disconnected":
+            return None
+    # Another process has held the session since, and a minted key serves only its own
+    # start: a move's source keeps its key a minute after, for its last upload.
+    elif not minted:
+        return None
+    return (
+        wire_terminals.CLOSE_ENDED,
+        "this process was stopped or has ended",  # pragma: no mutate[diagnostic-text] -- A process reads the code; a person reads this.
+    )
 
 
 def _stoppable(process: AgentProcess) -> bool:

@@ -183,6 +183,7 @@ def _serve(
     remote: bool = False,
     allowed: Allowed = _always,
     key: UUID | None = None,
+    minted: bool = False,
 ) -> asyncio.Future[None]:
     """Run the process socket's route, as the server runs it, in a task of its own."""
     return asyncio.ensure_future(
@@ -194,6 +195,7 @@ def _serve(
             remote=remote,
             allowed=allowed,
             key=key,
+            minted=minted,
         ),
     )
 
@@ -358,6 +360,35 @@ async def test_a_hello_from_a_process_that_was_stopped_is_told_it_ended() -> Non
     process = relay.process(_SESSION)
     assert process is not None
     assert (process.state, process.reason) == ("detached", "stopped")
+
+
+@pytest.mark.parametrize("minted", [True, False], ids=["a start's", "a person's"])
+async def test_a_process_a_start_replaced_is_told_it_ended_once_its_successor_fails(
+    *,
+    minted: bool,
+) -> None:
+    """A move stops its source, which keeps its key a minute to upload its last records.
+
+    Its successor failing leaves the session detached, which a person's own process
+    may then take; a process whose key a start minted serves only as that start.
+    """
+    relay = SessionRelay()
+    _ = _start(relay)
+    _ = await relay.stop(_SESSION)
+    _ = _start(relay, process=_OTHER)
+    assert relay.give_up(_SESSION, process_id=_OTHER, taken=False)
+    socket = _Socket()
+
+    served = _serve(relay, socket, minted=minted)
+    _ = await asyncio.wait({served}, timeout=0.1)
+
+    process = relay.process(_SESSION)
+    assert process is not None
+    if minted:
+        assert await socket.close_code() == wire_terminals.CLOSE_ENDED
+        assert (process.process_id, process.state) == (_OTHER, "detached")
+    else:
+        assert (process.process_id, process.state) == (_PROCESS, "attached")
 
 
 @pytest.mark.parametrize(
@@ -2907,6 +2938,25 @@ async def test_a_session_nothing_of_is_live_and_no_viewer_watches_is_forgotten()
     assert {session_id: relay.process(session_id) for session_id in kept} == kept
     assert set(relay._sessions) == set(kept)
     assert relay.watched(watched)
+
+
+async def test_a_session_is_kept_while_the_process_a_start_replaced_holds_a_live_key() -> (
+    None
+):
+    """Forgotten, the source a move stopped would attach as a process the relay never knew."""
+    relay = SessionRelay()
+    _ = _start(relay)
+    _ = await relay.stop(_SESSION)
+    _ = _start(relay, process=_OTHER)
+    assert relay.give_up(_SESSION, process_id=_OTHER, taken=False)
+
+    relay.forget_idle(keyed=frozenset({_PROCESS}))
+    kept = relay.process(_SESSION)
+    relay.forget_idle(keyed=frozenset())
+
+    assert kept is not None
+    assert (kept.process_id, kept.state) == (_OTHER, "detached")
+    assert relay.process(_SESSION) is None
 
 
 async def test_a_forgotten_sessions_next_process_attaches_as_a_new_one() -> None:
