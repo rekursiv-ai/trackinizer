@@ -3520,7 +3520,8 @@ def test_only_a_line_that_escapes_unicode_carries_the_flag() -> None:
 
 def test_an_all_escaped_transcript_states_its_spelling_once() -> None:
     escaped = '{"type":"user","message":{"role":"user","content":"\\u00e9"}}\n'
-    text = escaped * 1000
+    # Past the writer's 32 lines of lookahead, so lines leave it already written.
+    text = escaped * 40
 
     records = list(claude.normalize(StringIO(text)))
     out = StringIO()

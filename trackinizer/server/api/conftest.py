@@ -225,12 +225,6 @@ async def pglite_route_client(
             yield http, store
 
 
-@pytest.fixture
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hash secrets at the smallest accepted cost so a test pays no scrypt round."""
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
-
-
 class TerminalWorld:
     """A served app with users, a joined host and a fresh terminal hub."""
 

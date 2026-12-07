@@ -50,12 +50,6 @@ pytestmark = [
 _ACCOUNTS = "/api/admin/service-accounts"
 
 
-@pytest.fixture
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hash secrets at the smallest accepted cost so a test pays no scrypt round."""
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
-
-
 def _serve(monkeypatch: pytest.MonkeyPatch, *staff: str, session: str = "") -> None:
     """Serve the app with Canvas members of ``example.com`` and these entries as staff."""
     config = Config(

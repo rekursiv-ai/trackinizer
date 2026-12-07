@@ -56,6 +56,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from functools import cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, Self, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -79,6 +80,7 @@ from trackinizer.lib.testing.resources import (
     pytest_configure,
 )
 from trackinizer.mock_test_support import MockConnection
+from trackinizer.server import auth
 from trackinizer.server.access_policy import AccessDeniedError
 from trackinizer.server.api.addons_routes import attach_deployment
 from trackinizer.server.auth import BOOTSTRAP_ADMIN_ENV, BOOTSTRAP_TOKEN_FILE_ENV
@@ -124,6 +126,23 @@ def isolate_bootstrap_environment() -> Iterator[None]:
     """Keep operator bootstrap settings out of test databases, including session setup."""
     with without_operator_bootstrap():
         yield
+
+
+@pytest.fixture
+def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hash secrets at the least scrypt cost, for a test whose subject is not key strength.
+
+    A hash at the server's work factor costs ~40 ms, and :func:`auth.verify_secret` reads
+    the cost from the hash, so every hash and check stays real. The miss sentinel is
+    cached per process, so the test gets its own: one hashed cheaply here would make
+    every later miss in the process cheap too.
+    """
+    monkeypatch.setattr(auth, "_SCRYPT_N", 2)
+    monkeypatch.setattr(
+        auth,
+        "_dummy_verify_hash",
+        cache(auth._dummy_verify_hash.__wrapped__),  # noqa: SLF001 -- The per-process sentinel this fixture isolates.
+    )
 
 
 def make_conn() -> MockConnection:
