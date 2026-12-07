@@ -378,14 +378,19 @@ async def test_a_process_a_start_replaced_is_told_it_ended_once_its_successor_fa
     _ = _start(relay, process=_OTHER)
     assert relay.give_up(_SESSION, process_id=_OTHER, taken=False)
     socket = _Socket()
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
 
     served = _serve(relay, socket, minted=minted)
-    _ = await asyncio.wait({served}, timeout=0.1)
+    if minted:
+        assert await socket.close_code() == wire_terminals.CLOSE_ENDED
+        await asyncio.wait_for(served, 1)
+    else:
+        _ = await viewer.process()
 
     process = relay.process(_SESSION)
     assert process is not None
     if minted:
-        assert await socket.close_code() == wire_terminals.CLOSE_ENDED
         assert (process.process_id, process.state) == (_OTHER, "detached")
     else:
         assert (process.process_id, process.state) == (_PROCESS, "attached")
