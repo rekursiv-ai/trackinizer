@@ -2671,6 +2671,9 @@ class Client:
             where,
             # The read outlasts the server's keep-alive, or a quiet session would end it.
             timeout=2.5 * wire_session_relay.LINES_PING_SEC,
+            # Never pooled: ``_Shared.end`` shuts its socket down, which broke whatever
+            # request took the connection next once the stream was read to its end.
+            headers={"Connection": "close"},
         )
         try:
             # Not ``stream()``, whose exit closes the response at once, under a read
@@ -3516,29 +3519,56 @@ class _Shared:
     ended: threading.Event = field(default_factory=threading.Event)
     """Set once the owner ended the stream."""
 
+    # Marked ended first, so the read the wake breaks reads as the end it is, not a
+    # failure. The wake reaches the stream's own socket alone: it is never pooled
+    # (``Connection: close``), so no other request holds it.
     def end(self) -> None:
-        """Wake the reader, and close the stream now unless a read is in it."""
-        _wake_reader(self.response)
+        """Close the stream now if no read is in it; else wake the read, which closes it."""
         self.ended.set()
         if self.reading.acquire(blocking=False):
             try:
                 self.response.close()
             finally:
                 self.reading.release()
+        else:
+            _wake_reader(self.response)
+
+    # A line at a time, a keep-alive's included: a read the wake missed then ends at
+    # the next keep-alive, where one frame's read went on past every keep-alive.
+    def lines(self) -> Iterator[str]:
+        """Yield the stream's lines, each read under ``reading``, until it ends.
+
+        Yields:
+          line: Each line of the stream, a keep-alive's included.
+
+        """
+        lines = self.response.iter_lines()
+        while True:
+            with self.reading:
+                line = None if self.ended.is_set() else self._next(lines)
+                if self.ended.is_set():
+                    self.response.close()
+            if line is None:
+                return
+            yield line
+
+    # The wake breaks the read it ends: a half-read chunk, or over TLS ``Broken pipe``,
+    # as the gateway logged for each stream it stopped watching.
+    def _next(self, lines: Iterator[str]) -> str | None:
+        """Return the next line; ``None`` at the end, or the end its owner asked for."""
+        try:
+            return next(lines, None)
+        except httpx2.TransportError:
+            if self.ended.is_set():
+                return None
+            raise
 
 
 def _line_frames(stream: _Shared, *, where: str) -> Iterator[ViewerFrame]:
     """Yield the stream's frames until it ends; close it if its owner ended it mid-read."""
     frames = pydantic.TypeAdapter(wire_session_relay.ViewerFrame)
-    lines = _sse_data(stream.response.iter_lines())
     try:
-        while True:
-            with stream.reading:
-                data = None if stream.ended.is_set() else next(lines, None)
-                if stream.ended.is_set():
-                    stream.response.close()
-            if data is None:
-                return
+        for data in _sse_data(stream.lines()):
             yield frames.validate_json(data)
     except httpx2.TransportError as error:
         raise ClientError(f"GET {where} failed: {error}") from error
