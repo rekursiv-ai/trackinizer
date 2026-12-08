@@ -830,6 +830,35 @@ async def test_an_input_reaches_the_process_under_its_senders_name(
     assert (sent.status_code, sent.json()) == (200, {"id": str(new.id)})
     got = await peer.input()
     assert (got.id, got.author, got.payload) == (new.id, "ada@x.y", {"content": "hi"})
+    assert got.recipient == ""
+
+
+async def test_a_halt_for_all_reaches_the_process_for_every_agent(
+    world: _World,
+) -> None:
+    """An app's Stop: every agent of the process halts, and every call it runs."""
+    headers = await world.key(await world.person("ada@x.y"))
+    session_id = await world.session("ada@x.y")
+    peer = world.process(
+        headers,
+        session_id,
+        hello=Hello(process_id=uuid.uuid4(), version="1", host="laptop"),
+    )
+    viewer = world.relay.lines(session_id, allowed=_always)
+    _ = await anext(viewer)
+    _ = await asyncio.wait_for(anext(viewer), 5)
+    new = NewInput(kind="ModelHalt", payload={}, recipient="all")
+
+    sent = await world.call(
+        "POST",
+        SESSION_INPUTS_PATH.format(session_id=session_id),
+        headers=headers,
+        body=new.model_dump(mode="json"),
+    )
+
+    assert sent.status_code == 200
+    got = await peer.input()
+    assert (got.id, got.kind, got.recipient) == (new.id, "ModelHalt", "all")
 
 
 @pytest.mark.parametrize(

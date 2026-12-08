@@ -5066,7 +5066,7 @@
    },
    "NewInput": {
     "additionalProperties": false,
-    "description": "What a person posts for the session's root agent.",
+    "description": "What a person posts for the session's root agent, or a stop for every agent.",
     "properties": {
      "id": {
       "format": "uuid",
@@ -5078,6 +5078,15 @@
      },
      "payload": {
       "$ref": "#/components/schemas/JSON-Input"
+     },
+     "recipient": {
+      "default": "",
+      "enum": [
+       "",
+       "all"
+      ],
+      "title": "Recipient",
+      "type": "string"
      }
     },
     "required": [

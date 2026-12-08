@@ -496,8 +496,13 @@ class Command(BaseModel):
     message, which names no sender."""
 
 
+def _for_the_root(recipient: str) -> bool:
+    """Return whether a post is for the root agent alone: it names no recipient."""
+    return not recipient
+
+
 class NewInput(BaseModel):
-    """What a person posts for the session's root agent."""
+    """What a person posts for the session's root agent, or a stop for every agent."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -510,11 +515,23 @@ class NewInput(BaseModel):
     payload: JSON
     """That sagent message in the events' codec; for ``Command``, a :class:`Command`."""
 
+    recipient: Literal["", "all"] = Field(default="", exclude_if=_for_the_root)
+    """``all`` for a ``ModelHalt`` alone, as an app's Stop: every agent of the process
+    halts, and every call each runs is stopped; empty for the root's, and then left
+    off the wire, as a server older than the field refuses it."""
+
     @model_validator(mode="after")
     def _a_command_is_a_slash_line(self) -> Self:
         """Refuse a ``Command`` whose payload is not one slash line."""
         if self.kind == "Command":
             _ = Command.model_validate(self.payload)
+        return self
+
+    @model_validator(mode="after")
+    def _only_a_halt_is_for_all(self) -> Self:
+        """Refuse a recipient on anything but a ``ModelHalt``."""
+        if self.recipient and self.kind != "ModelHalt":
+            raise ValueError("only a ModelHalt may be for all agents")
         return self
 
 
@@ -541,8 +558,9 @@ class Input(BaseModel):
     payload: JSON
     recipient: str = ""
     """The agent it is for, by its label in the session; empty for the root. A
-    ``ModelHalt`` for ``all`` halts every agent of the process: the server's, when the
-    deployment's agent policy asks it to."""
+    ``ModelHalt`` for ``all`` halts every agent of the process and stops every call
+    each runs: the server's, when the deployment's agent policy asks it to, or an
+    app's Stop."""
 
     booked: MessageKind | None = None
     """How the sending agent's team booked it; ``None`` for a person's input."""
