@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { availableParallelism } from "node:os";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vitest/config";
 import { APP_BASE } from "./src/base";
@@ -27,7 +27,7 @@ const identity = TRACKINIZER;
 // (src/debug/details.ts) and dist/version.json for the deploy: read at run time,
 // version.json could already name a newer build than the one the tab loaded.
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {
-  cwd: fileURLToPath(new URL(".", import.meta.url)),
+  cwd: import.meta.dirname,
   encoding: "utf8",
 }).trim();
 
@@ -51,6 +51,7 @@ export default defineConfig({
     // A worker runs many test files; src/testSetup.ts gives each what a fresh
     // worker would.
     isolate: false,
+    maxWorkers: testWorkers(availableParallelism()),
     // Every test that runs by itself takes under 100 ms warm on x86. One that
     // cannot is tagged `manual`, which skips it unless `npm run test:manual` sets
     // TRACKINIZER_WEB_MANUAL_TESTS and picks the manual tests out; only that run
@@ -88,6 +89,16 @@ export default defineConfig({
     ],
   },
 });
+
+/**
+ * Vitest's own worker count on `cpus` CPUs, at most 8. Its run default
+ * (resolveMaxWorkers, which it does not export) is a fork per CPU but one: 123 forks
+ * and 18.8 GiB on a 124-thread host, against 3.5 GiB at 8 and no slower. A cap only
+ * lowers it: a flat 8 on a 2-vCPU CI runner timed tests out.
+ */
+export function testWorkers(cpus: number): number {
+  return Math.min(8, Math.max(cpus - 1, 1));
+}
 
 /** The identity in the page: its name in index.html, and the install manifest, emitted by a build and served by the dev server. */
 function appIdentity(): Plugin {
