@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
 import asyncio
-import gc
 import hashlib
 import io
 import json
@@ -230,14 +229,15 @@ async def test_an_engine_dropped_unexited_releases_its_socket_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A claim held for an engine nothing exits goes with the engine."""
-    engine = PGliteEngine(workdir=tmp_path / "pg", extensions=())
     scratch = tmp_path / "tmp"
     _boot_without_node(monkeypatch, scratch=scratch)
+    engine = PGliteEngine(workdir=tmp_path / "pg", extensions=())
     await engine._start_once(tmp_path)
     assert len(list(scratch.iterdir())) == 2
 
+    # No collection: a reference cycle that kept the engine past its last
+    # reference would leave its claim to a later sweep.
     del engine
-    gc.collect()
 
     assert list(scratch.iterdir()) == []
 
