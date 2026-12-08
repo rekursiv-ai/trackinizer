@@ -19,7 +19,6 @@ from unicodedata import normalize
 from unittest.mock import Mock
 
 import ast
-import gc
 import json
 import subprocess
 import sys
@@ -403,35 +402,27 @@ def _blocked_imports(
     reached: dict[str, set[str]] = {}
     pending = list(modules)
     seen = set(modules)
-    collecting = gc.isenabled()
-    gc.disable()
-    try:
-        while pending:
-            module = pending.pop()
-            path = module_path(module)
-            assert path is not None, module
-            package = (
-                module if path.name == "__init__.py" else module.rpartition(".")[0]
-            )
-            for name in _imported_names(path.read_text(), package=package):
-                hit = _blocked_prefix(name, blocked)
-                if hit is not None:
-                    reached.setdefault(module, set()).add(hit)
-                    continue
-                # Importing a.b.c also imports a and a.b.
-                parts = name.split(".")
-                for end in range(1, len(parts) + 1):
-                    parent = ".".join(parts[:end])
-                    if (
-                        parent not in seen
-                        and parent not in skip
-                        and module_path(parent) is not None
-                    ):
-                        seen.add(parent)
-                        pending.append(parent)
-    finally:
-        if collecting:
-            gc.enable()
+    while pending:
+        module = pending.pop()
+        path = module_path(module)
+        assert path is not None, module
+        package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+        for name in _imported_names(path.read_text(), package=package):
+            hit = _blocked_prefix(name, blocked)
+            if hit is not None:
+                reached.setdefault(module, set()).add(hit)
+                continue
+            # Importing a.b.c also imports a and a.b.
+            parts = name.split(".")
+            for end in range(1, len(parts) + 1):
+                parent = ".".join(parts[:end])
+                if (
+                    parent not in seen
+                    and parent not in skip
+                    and module_path(parent) is not None
+                ):
+                    seen.add(parent)
+                    pending.append(parent)
     return reached
 
 

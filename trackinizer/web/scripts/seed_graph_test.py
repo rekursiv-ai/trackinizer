@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import itertools
 import uuid
@@ -82,8 +82,7 @@ def test_the_showcase_is_the_island_most_argued_over_and_its_most_cited_belief()
 @pytest.mark.parametrize("structure", ["small", "two_carriers", "committed"])
 def test_nodes_are_created_in_order_and_every_edge_once_with_its_sign(
     structure: str,
-    committed: Structure,
-    committed_seed: tuple[_FakeClient, SeededGraph],
+    request: pytest.FixtureRequest,
 ) -> None:
     if structure in {"small", "two_carriers"}:
         seeding, client = (
@@ -92,8 +91,13 @@ def test_nodes_are_created_in_order_and_every_edge_once_with_its_sign(
         )
         seeded = seed_graph(client, seeding, actor="ada@example.com")
     else:
-        seeding = committed
-        client, seeded = committed_seed
+        # Asked for here, not in the signature: the committed seed takes ~290 ms,
+        # which the small cases, run first, would otherwise pay.
+        seeding = cast(Structure, request.getfixturevalue("committed"))
+        client, seeded = cast(
+            tuple[_FakeClient, SeededGraph],
+            request.getfixturevalue("committed_seed"),
+        )
     assert [kind for kind, _ in client.items] == [n.kind for n in seeding.nodes]
     index = {node: n for n, node in enumerate(seeded.ids)}
     written = {

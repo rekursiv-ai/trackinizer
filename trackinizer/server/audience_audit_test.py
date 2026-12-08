@@ -27,7 +27,6 @@ import ast
 import bisect
 import dataclasses
 import functools
-import gc
 import re
 
 from fastapi import FastAPI
@@ -448,17 +447,11 @@ def _modules(root: Path) -> Iterator[Path]:
 @functools.cache
 def _repository_scopes() -> tuple[tuple[str, _Reader], ...]:
     """Return ``(path, reader)`` for each scope with SQL on a session table."""
-    # The trees die with each module; the collector would rescan the live ones
-    # again and again, which is half the cost of the audit.
-    gc.disable()
-    try:
-        return tuple(
-            (path.relative_to(_TRACKINIZER).as_posix(), reader)
-            for path in _modules(_TRACKINIZER)
-            for reader in _classified(path.read_text(encoding="utf-8"))
-        )
-    finally:
-        gc.enable()
+    return tuple(
+        (path.relative_to(_TRACKINIZER).as_posix(), reader)
+        for path in _modules(_TRACKINIZER)
+        for reader in _classified(path.read_text(encoding="utf-8"))
+    )
 
 
 def _repository_gated() -> frozenset[tuple[str, str]]:
