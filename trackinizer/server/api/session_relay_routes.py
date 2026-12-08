@@ -283,6 +283,7 @@ async def send_input_route(
             session_id,
             handed_input(body, sender=identity.email, account=session.account),
             author=identity.email,
+            recipient=body.recipient,
         )
     # Also while a process whose socket dropped dials again: a start then would take
     # the session from it, so the refusal tells no one to start one.

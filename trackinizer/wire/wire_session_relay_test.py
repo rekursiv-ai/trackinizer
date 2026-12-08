@@ -339,6 +339,8 @@ def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:
         {"kind": "ModelHalt"},
         {"kind": "Command", "payload": {"line": "model opus"}},
         {"kind": "Command", "payload": {}},
+        {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "all"},
+        {"kind": "ModelHalt", "payload": {}, "recipient": "critic"},
     ],
     ids=[
         "a kind no person may send",
@@ -347,9 +349,11 @@ def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:
         "no payload",
         "a command that is no slash line",
         "a command with no line",
+        "a line for every agent",
+        "a halt for one agent",
     ],
 )
-def test_a_persons_post_is_refused_outside_its_three_kinds_and_three_fields(
+def test_a_persons_post_is_refused_outside_its_kinds_and_fields(
     body: dict[str, object],
 ) -> None:
     with pytest.raises(pydantic.ValidationError):
@@ -366,6 +370,16 @@ def test_a_post_keeps_its_senders_id_and_is_given_one_when_it_names_none() -> No
     assert named.id == UUID(int=7)
     assert first.id != second.id
     assert NewInput.model_validate_json(first.model_dump_json()) == first
+
+
+def test_a_halt_for_all_names_it_and_any_other_post_names_no_recipient() -> None:
+    """A server older than ``recipient`` refuses a post that names it, even empty."""
+    stop = NewInput(kind="ModelHalt", payload={}, recipient="all")
+    halt = NewInput(kind="ModelHalt", payload={})
+
+    assert stop.model_dump(mode="json")["recipient"] == "all"
+    assert NewInput.model_validate_json(stop.model_dump_json()) == stop
+    assert "recipient" not in halt.model_dump(mode="json")
 
 
 def test_a_commands_body_is_one_slash_line() -> None:
