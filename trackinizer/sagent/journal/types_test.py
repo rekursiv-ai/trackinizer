@@ -60,8 +60,6 @@ from trackinizer.sagent.journal.types import (
     SessionContext,
     SessionRecord,
     SessionResult,
-    SessionSummary,
-    SessionVignette,
     SkillResult,
     Splice,
     Succeeded,
@@ -286,22 +284,6 @@ def _every_record() -> list[SessionRecord]:
         ),
         UncategorizedRecord(kind="custom", payload={"k": "v"}),
         IncompleteRecord(text="{torn"),
-        SessionSummary(
-            text="Fixing the parser's handling of nested quotes.",
-            text_embedding=(0.6, 0.8),
-            embedding_model="m@2",
-            record_end=12,
-            extra=_json(),
-        ),
-        SessionVignette(
-            text="### Quotes nest (3 failures -> 0)\n1. **Problem:** ...",
-            text_embedding=(1.0, 0.0),
-            moment_embeddings=((0.6, 0.8), (0.0, 1.0)),
-            embedding_model="m@2",
-            record_start=3,
-            record_end=12,
-            extra=_json(),
-        ),
     ]
 
 

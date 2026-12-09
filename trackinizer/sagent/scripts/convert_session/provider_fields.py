@@ -30,8 +30,6 @@ from trackinizer.sagent.journal.types import (
     ContextCompaction,
     ContextState,
     SessionContext,
-    SessionSummary,
-    SessionVignette,
     SystemMessage,
     Thinking,
     TokenUsage,
@@ -73,8 +71,6 @@ type Stamped = (
     | ContextClear
     | AgentMessage
     | SessionContext
-    | SessionSummary
-    | SessionVignette
     | UncategorizedRecord
 )
 """A record that says when it happened."""

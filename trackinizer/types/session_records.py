@@ -58,8 +58,6 @@ from trackinizer.sagent.journal.types import (
     EditResult,
     IncompleteRecord,
     ReadResult,
-    SessionSummary,
-    SessionVignette,
     Splice,
     SystemMessage,
     Thinking,
@@ -444,8 +442,6 @@ def _parts(record: object) -> tuple[str, ...]:
             )
         case ToolMessage():
             return _result_parts(record)
-        case SessionSummary() | SessionVignette():
-            return (record.text,)
         case IncompleteRecord() | Stdin() | Stdout() | Stderr():
             # A captured stream is prose and nothing else, so the line IS the
             # searchable text -- including a question typed IN, which is what
@@ -504,9 +500,12 @@ def _result_parts(record: ToolMessage) -> tuple[str, ...]:
 
 def _truncate(text: str) -> str:
     """Cap ``text`` at the byte bound, cutting on a character boundary."""
+    encoded = text.encode()
+    if len(encoded) <= MAX_SEARCH_TEXT_BYTES:
+        return text
     # ``errors="ignore"`` drops the partial codepoint the cut landed inside,
     # so the result is always re-encodable; a raw slice is not.
-    return text.encode()[:MAX_SEARCH_TEXT_BYTES].decode(errors="ignore")
+    return encoded[:MAX_SEARCH_TEXT_BYTES].decode(errors="ignore")
 
 
 # A scrape stream keeps its time as text; the column is TIMESTAMPTZ so it can be
