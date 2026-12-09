@@ -183,7 +183,8 @@ def test_main_dumps_a_running_servers_schema_to_stdout(
 
 
 # Generating the whole app's schema takes 0.14 s on the dev Mac, over the 100 ms
-# unit budget, so this runs in the slow tier, which CI runs on every pull request.
+# unit budget, so this runs in the slow tier, which CI runs on main three times a
+# day, not on pull requests.
 @pytest.mark.compute_large_fixture
 def test_main_writes_the_in_repo_apps_schema_as_committed(
     monkeypatch: pytest.MonkeyPatch,
