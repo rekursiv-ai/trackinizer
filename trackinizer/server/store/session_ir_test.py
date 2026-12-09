@@ -1317,6 +1317,32 @@ async def test_manifest_readers_decode_metadata_and_keep_the_opening_key() -> No
 
 
 @pytest.mark.asyncio
+async def test_a_manifest_reads_its_ids_as_uuids_and_no_opening_key_as_none() -> None:
+    """A part no key opened reads none; an id given as text still reads as a UUID."""
+    store, engine = make_store()
+    ir_id, key = uuid4(), uuid4()
+    engine.conn.fetch.return_value = [
+        {
+            "part": part,
+            "name": "a.jsonl",
+            "metadata": "{}",
+            "ir_id": str(ir_id),
+            "format": "claude",
+            "records": 1,
+            "opened_by_api_key_id": opener,
+        }
+        for part, opener in enumerate([str(key), None])
+    ]
+
+    manifests = await store.read_session_manifests(uuid4())
+
+    assert [(read.ir_id, read.opened_by_api_key_id) for read in manifests] == [
+        (ir_id, key),
+        (ir_id, None),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_copy_parts_remaps_each_table_with_the_same_prefix_bounds() -> None:
     store, engine = make_store()
     source, target, key = uuid4(), uuid4(), uuid4()

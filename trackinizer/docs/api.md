@@ -1185,8 +1185,10 @@ caller cannot find. An admin deletes any chat, and so does the key that opened
 every session under its id; any other API key is 403, so a person's browser deletes
 it otherwise. Its starter deletes it while every person's line in it is theirs,
 counting only the sessions the assistant or the starter's own key opened (a line a
-fork copied from its original counts as its original poster's, and a session whose
-audience they do not read as someone else's); once someone else has posted, the starter is 403
+fork copied from its original counts as no one's, as it was posted into the original,
+not into the copy, so a forker deletes their copy while no one has posted into it
+since, even after the original is deleted; a session whose
+audience they do not read counts as someone else's); once someone else has posted, the starter is 403
 `{"detail": {"code": "chat_has_other_posters"}}`. Anyone else is 403
 `{"detail": {"code": "chat_not_starter"}}`. A session that is locked, or linked to a
 locked row, needs an admin, as a purge does. The chat's forks stay. Its sessions'

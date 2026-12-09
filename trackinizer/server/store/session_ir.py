@@ -802,7 +802,9 @@ class _SessionIRMixin(_CascadeAuditMixin):
         Each prefix becomes the target's next part, numbered from 0 in the order given,
         under the source part's file name, metadata, id and format, so a reader takes
         the copy as it took the original. Its records keep their positions, stamps,
-        payloads, ciphertext and offloaded bodies; the embedding sweep embeds the
+        ``created``, payloads, ciphertext and offloaded bodies: a chat's delete rule
+        (``science_chats._HEAD``) tells a copied line from one posted since by its
+        ``created`` being before its session began. The embedding sweep embeds the
         copy as it does any new record. The target must hold no part yet: one it
         holds collides with the copy, and the caller's transaction fails.
 
