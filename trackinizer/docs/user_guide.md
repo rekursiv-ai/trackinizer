@@ -107,7 +107,7 @@ a touch screen.
   - **Public** or **Private** shows for the chat's starter. It says which the
     chat is; a click switches it.
   - **Share** shows for the chat's starter. It adds people by email, and each
-    person listed has Remove.
+    person listed has Remove, and it holds **Let people copy this chat** (below).
 
 ### Who reads a chat
 
@@ -119,9 +119,20 @@ and the people they share it with. Do not type secrets into Chat.
 
 A chat's starter and the people they share it with post in it, and so does the
 starter's organization on a server that groups people by organization; their lines
-go to the starter's own agent. Anyone else who reads a public chat cannot post in
-it: what they type starts their own copy, a fork. **Fork from here**, on an answer
-in a public chat, starts a new chat holding the lines up to that answer.
+go to the starter's own agent. Anyone else who reads a chat cannot post in it: what
+they type starts their own copy, a fork. Someone who posts may fork too: ⌥⌘↵, or
+**Send message in a forked session** in ⌘K, sends the box's line into a new copy
+instead. A copy holds every line so far. A copy is yours, like a copied
+document: you may share it or make it public. A copy of a private chat is private,
+yours alone, and it holds only the agents you could read in the original.
+
+### Letting people copy a chat
+
+The starter's **Share** holds **Let people copy this chat**. It is on
+for every new chat, public or private. Turned off, only the people who may post in
+the chat can copy it; everyone else who reads it still reads every line, and the
+copies made before stay their makers'. A copy starts with copying on, whatever its
+original says.
 
 ### Talking to the assistant
 

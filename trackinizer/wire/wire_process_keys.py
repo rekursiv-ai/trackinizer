@@ -150,6 +150,10 @@ PROCESS_KEY_ROUTES: Final[Mapping[tuple[str, str], Scope]] = _route_union(
         (WEBSOCKET, "/api/hosts/{name}/tools/ws"): "account",
         # Its agents' messages to another session's agents, sent as its own session's.
         ("POST", "/api/messages"): "account",
+        # Its chat's head, which the agent reads at its start: a copy names the chat it
+        # copied. The route reads the head of any chat for any caller, its lines for
+        # the chat's members alone.
+        ("GET", "/api/chats/{conversation_id}"): "account",
         # Its agents' canvas tools (``know/op/client/tools/canvas.py``): the canvas
         # whose Chat shows its session, and no other (``canvas_store``), and a row
         # named ``Kind#seq``, as the account reads it.

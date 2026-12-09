@@ -1030,6 +1030,8 @@ GET    /api/chats/<uuid>
 DELETE /api/chats/<uuid>
 PUT    /api/chats/<uuid>/shares/<email>
 DELETE /api/chats/<uuid>/shares/<email>
+PUT    /api/chats/<uuid>/copying
+DELETE /api/chats/<uuid>/copying
 PUT    /api/addons/access/chats/<uuid>/groups/<group>
 DELETE /api/addons/access/chats/<uuid>/groups/<group>
 GET    /api/canvases/<uuid>/events
@@ -1066,11 +1068,13 @@ with no live API key is 409 `no_key`.
 
 `GET /api/chats/<uuid>` returns `{conversation_id, session_id, title, account, live,
 forks, forked_from, forks_on_typing, audience, may_post, may_hide, shared_with,
-writers, may_share, may_delete}` and is 404
+writers, may_share, may_delete, copyable}` and is 404
 until the assistant has opened the session, and 410 `chat_deleted` once it was
 deleted (Deleting below); any signed-in user may
 read it, which is how a chat opens by link, though only its members read its
-records. It is browser only. A chat that the caller's own key opened is found for
+records. A browser reads it, and so does an API key: the key a start minted for an
+agent process reads its chat's head at its start (`wire_process_keys.py`). A chat
+that the caller's own key opened is found for
 its starter only. Its `session_id` is the assistant's session under the id whenever
 one exists, and `account` is the chat's starter (Forking below). `shared_with` lists the emails
 the chat is shared with, oldest share first, and `writers` those of them that
@@ -1078,8 +1082,9 @@ write; both are empty for anyone but its starter and an admin; `audience` is the
 `may_post` whether the caller posts into it (its starter, the people it is shared
 with who write and, under `domain`, its organisation, while they read it; Forking below),
 `may_hide` whether the caller may hide it or show it again (its starter, unless it
-is `staff`), and `may_share` and `may_delete` whether the caller may share it and
-delete it (Sharing and Deleting below).
+is `staff`), `may_share` and `may_delete` whether the caller may share it and
+delete it (Sharing and Deleting below), and `copyable` whether its starter lets its
+readers copy it (Copying below).
 
 Forking. A fork is a new science chat that starts from a line of another: its
 `account` is the forker, it has its own conversation id (the key), and its canvas
@@ -1094,7 +1099,8 @@ written, and a fork point is dropped for a conversation that already has lines. 
 campaigns and the new canvas belong to the forker. `forks` on the original's head counts
 the conversations with such an edge to it, counting only an edge that the key that
 opened the fork's session added with the fork label; `forked_from` on a fork's
-head is the original's conversation (the earliest such edge). A fork the forker's
+head is the original's conversation (the earliest such edge from the session that
+began the fork, which a later session of it, a rotated key's, never holds). A fork the forker's
 own key serves counts for the forker alone, since the head counts what the viewer
 may find. A
 person is always a member of their own chat, and so is each person it is shared
@@ -1111,7 +1117,9 @@ organisation. Anyone else's post, of any `kind`,
 every other member's on a `single` server included, is 403
 `{"detail": {"code": "chat_not_shared", "message": ...}}` and queues
 nothing, whether the conversation is named by `conversation_id` or by the
-`Idempotency-Key` of a post that names none. Such a member forks the chat to continue. The chat's starter is
+`Idempotency-Key` of a post that names none. Such a member continues in a chat of
+their own: a fork of this one, while its starter lets it be copied (Copying below),
+and their agents answer in their own chats. The chat's starter is
 the account of
 its oldest session that the assistant opened or that its own account's key opened,
 or, before any session carries the id, the
@@ -1126,13 +1134,20 @@ alone) never moves a session into or out of one, and is 403 if it would. A
 is `private` or `staff` and they may not read it; their post is refused, they read
 none of it, and the browser says so. A `fork` copies lines its poster reads, so it
 names a line of a chat they read; a line of any other chat is 422, as a line past
-the end of one is. A `private` or `staff` chat is not forked at all, since a fork's
-copies would not keep its audience: 409 `{"detail": {"code": "chat_fork_closed"}}`.
-A fork is open to its forker's organisation when that organisation reads the chat,
-and else `private`, the forker's alone, as is each agent it copies: under `domain`, a
-person a chat is shared with from another organisation posts in it, or forks a copy
-no one else reads. A consumer mail domain is no one's organisation, so its people's
-forks are open.
+the end of one is, and so is a line of a session whose `cli_session_id` is not
+`chat:` and a UUID. A fork of a `private` chat is `private`, its forker's alone, and a
+fork of a `staff` chat is `staff`, read as every staff chat is: its copies keep the
+audience, so they reach no one the chat does not. A fork of an open chat is open to
+its forker's organisation when that organisation reads the chat, and else `private`,
+the forker's alone: under `domain`, a person a chat is shared with from another
+organisation posts in it, or forks a copy no one else reads. A consumer mail domain
+is no one's organisation, so its people's forks of open chats are open. A fork holds a
+copy of each agent of the chat its forker reads, in the fork's audience; a share who
+is neither staff nor an admin reads no agent of a `private` chat, so their copy holds
+its lines and none of its agents. A fork is its forker's, as any chat of theirs: they
+share it, or open a private one to their organisation. A fork of a chat whose starter
+turned copying off (Copying below) is 409 `{"detail": {"code": "chat_fork_closed"}}`
+for a forker who does not post into it, a retry under the fork's own key included.
 A fork of a chat that was since deleted keeps its lines, and its `forked_from` is
 null.
 
@@ -1140,7 +1155,8 @@ Sharing. `PUT /api/chats/<uuid>/shares/<email>` (writer role, browser only) shar
 chat with one person, who then reads it. With `?writes=true` they also post into it
 as its starter does: a line, a slash line or a stop, a start from a canvas holding
 it, and their agents' messages to its agent. Without it the share reads only, and
-each of those is 403 `chat_not_shared`; they fork the chat to continue. A `PUT`
+each of those is 403 `chat_not_shared`: they continue in a fork of it, while its
+starter lets it be copied, and their agents answer in their own chats. A `PUT`
 again changes only `writes`, and only when it names `writes`: one without it
 keeps what the share has. A share made before the server took
 `writes` keeps write. The head's `writers` lists the shares that write, for the
@@ -1156,6 +1172,24 @@ is shared only with a person who holds `staff` now, else 409
 `chat_not_starter`; a chat the caller cannot find is 404.
 A `DELETE` again changes nothing. The answer is the chat's shares, a JSON array of
 emails, oldest share first.
+
+Copying. A chat's starter lets its readers copy it (fork it) until they turn copying
+off: `DELETE /api/chats/<uuid>/copying` turns it off and `PUT` of the same path turns
+it on again, each 204, and either again changes nothing. Only the chat's starter
+switches it, from a browser: an API key is 403, and anyone else, an admin included,
+is 403 `{"detail": {"code": "chat_not_starter"}}`; a chat the caller cannot find is
+404, and a deleted one 410 `chat_deleted`. The switch is a `no-copy` label on the
+session that began the chat, which shows in trax listings as `science-chat` does; the
+key that opened that session may edit it too, and a purge of that session drops it.
+While it is off, a fork by anyone who does not post into the chat (Forking above says
+who does: its starter, a share that writes, under `domain` its organisation, or whom
+an access policy that owns chats lets write) is 409
+`{"detail": {"code": "chat_fork_closed"}}`. The switch stops copies and nothing else:
+a reader still reads every line, and the assistant or an agent may still read the
+transcript for its reader. A copy made before stays its maker's, and a copy does not
+inherit the switch: it is copyable until its own starter turns it off. The head's
+`copyable` says whether it is on, the same for every caller; a server that predates
+it reads as copyable.
 
 Sharing with a group, where the access add-on is installed.
 `PUT /api/addons/access/chats/<uuid>/groups/<group>` shares a chat with an access
@@ -2260,7 +2294,7 @@ counted twice, and `size` is one blob's. `files` is sorted by path.
 401  missing or invalid auth; an unusable enrollment token or host credential
 403  role too low; `modified` on an inquiry create from a non-admin; a service account's key on a route that manages keys; a grant beyond the caller's role or audiences; a chat's share or delete the caller may not make; a session's transcript the caller does not read (`session_audience`), or may not hide (`session_not_owner`), or a chat it may not read into (`chat_not_member`); code filed under another's email by a caller who does not hold `staff`
 404  row not found
-409  idempotency conflict, expected mismatch, immutable field, edge cycle, citation kind mismatch, plain value for a secret variable, host in service, another host connected, service account name taken or account disabled; a `staff` session hidden (`session_staff`), a private or staff chat forked (`chat_fork_closed`), a staff chat shared outside staff (`chat_staff_only`), a staff read into a private chat (`chat_private`); a code snapshot whose blob is not stored (`code_blobs_missing`) or whose parent holds none of its owner (`code_parent_missing`)
+409  idempotency conflict, expected mismatch, immutable field, edge cycle, citation kind mismatch, plain value for a secret variable, host in service, another host connected, service account name taken or account disabled; a `staff` session hidden (`session_staff`), a chat copied by a reader who does not post into it while its starter has copying off (`chat_fork_closed`), a staff chat shared outside staff (`chat_staff_only`), a staff read into a private chat (`chat_private`); a code snapshot whose blob is not stored (`code_blobs_missing`) or whose parent holds none of its owner (`code_parent_missing`)
 410  host credential revoked; a deleted science chat (`chat_deleted`)
 422  well-formed body rejected by domain validation (e.g. self-loop edge, priority on a non-priority edge kind)
 500  server fault
