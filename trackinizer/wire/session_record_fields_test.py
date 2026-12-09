@@ -17,8 +17,6 @@ from trackinizer.sagent.journal.types import (
     IncompleteRecord,
     ReadResult,
     SessionContext,
-    SessionSummary,
-    SessionVignette,
     SystemMessage,
     Thinking,
     TokenUsage,
@@ -100,8 +98,8 @@ class TestTheFieldSetIsDerived:
         (``TokenUsage``), and the one whose payload is untyped
         (``UncategorizedRecord``). Everything else carries prose.
         """
-        assert len(_BY_KIND) == 47
-        assert len(SESSION_RECORD_FIELDS) == 44
+        assert len(_BY_KIND) == 45
+        assert len(SESSION_RECORD_FIELDS) == 42
 
 
 # One populated instance per stored kind, spelled out rather than reflected: the
@@ -275,8 +273,6 @@ _SAMPLES: Final[dict[str, TraxRecord]] = {
     "ContextState": ContextState(content="probe"),
     "ContextCompaction": ContextCompaction(summary="probe"),
     "IncompleteRecord": IncompleteRecord(text="probe"),
-    "SessionSummary": SessionSummary(text="probe"),
-    "SessionVignette": SessionVignette(text="probe"),
     "Stdin": Stdin(text="probe"),
     "Stdout": Stdout(text="probe"),
     "Stderr": Stderr(text="probe"),
