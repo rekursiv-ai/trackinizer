@@ -87,10 +87,21 @@ team cannot take (no such agent, or peer messaging off) is refused back to its
 sender as a `tell` from the agent it named, `[message refused] <why>`, unless it is
 a `tell`: refusals are tells, so none goes back and forth.
 
+An answer refused because the asker's chat takes no post from the answerer's person
+(`chat_not_shared`) also says where to leave it: the root leaves it in its own chat,
+and a child gives it to the root to leave there, since the asker knows only the
+session's number. The asker could post in that chat, so its person reads it, and its
+agent reads it with `trax agentsession N records`, which its tool description tells
+it of. The asker's person lets answers come straight in by sharing their chat with
+the answerer's person and letting them write. No one tells the answerer when they do,
+so the note says to send the next answer first all the same.
+
 ## Not here
 
 - Waking a stopped agent for a message: until `SessionRelay` does it for every
   sender, a session with no process is not reached.
 - A directory of reachable agents, pushed to each process.
+- Telling an asker that its answer waits in another chat: only the answering agent is
+  told where it left it, and the asker reads it there when it next looks.
 
 The PTY-injection runner this document once designed is gone; git history holds it.

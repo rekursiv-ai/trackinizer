@@ -41,6 +41,7 @@ __all__ = [
     "CHATS_PATH",
     "CHAT_ACTOR_PREFIX",
     "CHAT_COPYING_PATH",
+    "CHAT_NOT_SHARED",
     "CHAT_PATH",
     "CHAT_SESSION_PREFIX",
     "CHAT_SHARE_PATH",
@@ -80,6 +81,11 @@ CHAT_ACTOR_PREFIX: Final = "chat-"
 
 POSTER_LABEL_PREFIX: Final = "poster:"
 """The start of the label that names a person who posted in a science chat."""
+
+CHAT_NOT_SHARED: Final = "chat_not_shared"
+"""The code of a line or an agent's message refused from one who may not post in the
+chat: Chat shows the refusal and reads the chat again, so the next line forks it, and
+an agent's relay reads it to say where a refused answer can be left."""
 
 FORK_EDGE_LABEL: Final = "chat-fork"
 """The label on the edge from a fork's session to the session it was forked from."""
