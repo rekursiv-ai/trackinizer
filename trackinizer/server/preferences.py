@@ -48,6 +48,7 @@ ASSISTANT_KEYS: Final = frozenset(
         "skin",
         "scanlines",
         "terminal_colors",
+        "theme_colors",
         "chat_side",
         "app_bar",
         "app_bar_pinned",
@@ -296,6 +297,16 @@ class TerminalColors(_Strict):
     """Bold text in colours 0 to 7 shows in 8 to 15."""
 
 
+class ThemeColors(_Strict):
+    """The person's own colours over the theme; one left None is the theme's."""
+
+    ground: _Colour | None = None
+    """Tints the theme's grounds, lines and inks, each keeping its lightness."""
+
+    accent: _Colour | None = None
+    """Recolours the theme's accent, each shade keeping its lightness."""
+
+
 class ChatView(_Strict):
     """How Chat draws a chat: which view, and what each view shows of it.
 
@@ -434,6 +445,16 @@ class Preferences(_Strict):
             "profile names them. Null follows the app's theme, its text, ground and "
             "ANSI colours. In light mode a set on a dark background gives way to "
             "GNOME's light one."
+        ),
+        json_schema_extra=SETTING,
+    )
+    theme_colors: ThemeColors | None = Field(
+        default=None,
+        description=(
+            "Your own colours over the theme, in light and dark mode alike: ground "
+            "tints the backgrounds, lines and grey text, accent recolours buttons, "
+            "links and selection. Each shade keeps the theme's lightness, so text "
+            "stays as readable as the theme's. Null draws the theme's own."
         ),
         json_schema_extra=SETTING,
     )

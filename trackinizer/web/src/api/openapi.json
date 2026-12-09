@@ -5650,6 +5650,18 @@
       "type": "string",
       "x-setting": true
      },
+     "theme_colors": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ThemeColors"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Your own colours over the theme, in light and dark mode alike: ground tints the backgrounds, lines and grey text, accent recolours buttons, links and selection. Each shade keeps the theme's lightness, so text stays as readable as the theme's. Null draws the theme's own.",
+      "x-setting": true
+     },
      "unread_tabs": {
       "default": [],
       "description": "The tabs whose session finished since you looked, or that you marked unread, by canvas id: each shows a dot until you open it.",
@@ -10066,6 +10078,38 @@
      "cols"
     ],
     "title": "TerminalWait",
+    "type": "object"
+   },
+   "ThemeColors": {
+    "additionalProperties": false,
+    "description": "The person's own colours over the theme; one left None is the theme's.",
+    "properties": {
+     "accent": {
+      "anyOf": [
+       {
+        "pattern": "^#[0-9a-f]{6}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Accent"
+     },
+     "ground": {
+      "anyOf": [
+       {
+        "pattern": "^#[0-9a-f]{6}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ground"
+     }
+    },
+    "title": "ThemeColors",
     "type": "object"
    },
    "TokenRole": {

@@ -39,6 +39,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "skin": "default",
     "scanlines": True,
     "terminal_colors": None,
+    "theme_colors": None,
     "chat_side": "left",
     "app_bar": "top",
     "app_bar_width": 220,
@@ -271,6 +272,41 @@ async def test_a_null_terminal_set_takes_the_stored_one_away_so_the_theme_draws_
         ],
         _USER,
     )
+
+
+def test_the_theme_draws_its_own_colours_until_the_user_or_their_agent_picks_theirs() -> (
+    None
+):
+    assert stored_preferences(None).theme_colors is None
+    picked = {"ground": "#e8e6dc", "accent": "#d97757"}
+    kept = stored_preferences({"theme_colors": picked}).theme_colors
+    assert kept is not None
+    assert kept.model_dump() == picked
+    only_accent = Preferences.model_validate({"theme_colors": {"accent": "#d97757"}})
+    assert only_accent.theme_colors is not None
+    assert only_accent.theme_colors.model_dump() == {
+        "ground": None,
+        "accent": "#d97757",
+    }
+    assert "theme_colors" in ASSISTANT_KEYS
+    assert "theme_colors" in AGENT_KEYS
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"ground": "warm"},
+        {"ground": "#E8E6DC"},
+        {"accent": "#d97"},
+        {"accent": "#d9775780"},
+        {"ground": "#e8e6dc", "text": "#141413"},
+    ],
+)
+def test_theme_colours_are_lowercase_hex_and_only_the_ground_and_accent(
+    wrong: dict[str, JsonValue],
+) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"theme_colors": wrong})
 
 
 def test_scanlines_are_on_until_the_user_turns_them_off() -> None:

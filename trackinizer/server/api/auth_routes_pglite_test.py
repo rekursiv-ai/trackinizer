@@ -53,6 +53,7 @@ _DEFAULTS: dict[str, object] = {
     "skin": "default",
     "scanlines": True,
     "terminal_colors": None,
+    "theme_colors": None,
     "chat_side": "left",
     "app_bar": "top",
     "app_bar_width": 220,
