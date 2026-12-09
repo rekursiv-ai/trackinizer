@@ -103,6 +103,8 @@ __all__ = [
     "SessionContext",
     "SessionRecord",
     "SessionResult",
+    "SessionSummary",
+    "SessionVignette",
     "SkillResult",
     "Splice",
     "StreamErr_co",
@@ -992,6 +994,60 @@ class AgentMessage:
         _freeze(self, "extra")
 
 
+# Summaries and vignettes are the journal's alone: a resume skips them, so the model
+# never reads them back, and a later one never rewrites an earlier one.
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SessionSummary:
+    """What the session is working on now, in a few lines: what recall searches by."""
+
+    context_id: int | None = None
+    timestamp: datetime | None = None
+    text: str
+    text_embedding: tuple[float, ...] = ()
+    """``text`` as a query vector; ``()`` when no embedder was at hand."""
+
+    embedding_model: str = ""
+    """Which model and build made ``text_embedding``: only vectors of one compare."""
+
+    record_end: int = 0
+    """The number of the journal record the summary was written after."""
+
+    extra: Mapping[str, PlainTree] = field(default_factory=_no_json)
+
+    def __post_init__(self) -> None:
+        _freeze(self, "extra")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SessionVignette:
+    """One story of a stretch of the session: its problem, its loops, its outcome."""
+
+    context_id: int | None = None
+    timestamp: datetime | None = None
+    text: str
+    text_embedding: tuple[float, ...] = ()
+    """The story's title and problem as a document vector; ``()`` with no embedder."""
+
+    moment_embeddings: tuple[tuple[float, ...], ...] = ()
+    """The lines said and done just before each time the user or a watcher
+    corrected the agent in the stretch, each as a document vector: what recall
+    matches the session's last lines against. ``()`` with no embedder."""
+
+    embedding_model: str = ""
+    """As ``SessionSummary.embedding_model``."""
+
+    record_start: int = 0
+    """The number of the first journal record the stretch holds."""
+
+    record_end: int = 0
+    """The number of the journal record after the stretch's last."""
+
+    extra: Mapping[str, PlainTree] = field(default_factory=_no_json)
+
+    def __post_init__(self) -> None:
+        _freeze(self, "extra")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class UncategorizedRecord:
     """A source record no other type describes."""
@@ -1057,6 +1113,8 @@ type SessionRecord = (
     | ContextClear
     | AgentMessage
     | SessionContext
+    | SessionSummary
+    | SessionVignette
     | UncategorizedRecord
     | IncompleteRecord
 )
@@ -1386,6 +1444,8 @@ def record_classes() -> dict[str, type]:
             ContextCompaction,
             ContextClear,
             AgentMessage,
+            SessionSummary,
+            SessionVignette,
             UncategorizedRecord,
             IncompleteRecord,
             AgentIdle,
