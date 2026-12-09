@@ -43,12 +43,10 @@ Four choices worth knowing before changing this:
   dump does.
 
 Columns come from the catalog rather than a list kept here, so a column added
-by a migration is exported without touching this file. Only
-:data:`_SKIPPED_COLUMNS` holds one back: ``inquiries.last_turn_at``, which would
-tell a reader its transcript is withheld from when a session was last spoken in,
-and ``session_records.search``, derived from the exported ``text``. A new TABLE is a
-decision, not a default: ``export_pglite_test`` fails until it is named in
-``EXPORT_TABLES`` or in that test's list of deliberate omissions.
+by a migration is exported without touching this file, unless
+:data:`_SKIPPED_COLUMNS` names it. A new TABLE is a decision, not a default:
+``export_pglite_test`` fails until it is named in ``EXPORT_TABLES`` or in that
+test's list of deliberate omissions.
 """
 
 from __future__ import annotations
@@ -99,9 +97,8 @@ table has one, so rows written since the last export land at the end of the
 next one instead of reshuffling it."""
 
 _SKIPPED_COLUMNS: Final[Mapping[str, frozenset[str]]] = {
-    # When a session last took a turn, which its triggers derive from its records. A
-    # session's row is exported to readers its transcript is withheld from, and the
-    # time would tell them when it was last spoken in.
+    # When a session last took a turn. A caller who may not read a session's transcript
+    # still gets its row, and this time would show them when the session was last used.
     "inquiries": frozenset({"last_turn_at"}),
     # A ``tsvector`` the database derives from ``text``; the text is exported.
     "session_records": frozenset({"search"}),

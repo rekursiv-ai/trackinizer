@@ -12,9 +12,9 @@ Line 1 is the header::
 
 ``migrations`` names the applied schema files, oldest first, so a reader knows
 which column set the rows were written under, less two columns no export carries:
-``inquiries.last_turn_at``, when a session last took a turn, since a session's row
-reaches readers its transcript is withheld from and the time would tell them when
-it was last spoken in; and ``session_records.search``, a ``tsvector`` the database
+``inquiries.last_turn_at``, when a session last took a turn, since a caller who may
+not read a session's transcript still gets its row and the time would show when
+the session was last used; and ``session_records.search``, a ``tsvector`` the database
 derives from ``text``, which is exported. ``audiences`` names, sorted, the
 audiences the caller reads: the session tables hold no row of a session outside
 them, so a file that names fewer than the deployment has is a partial backup.
