@@ -1737,6 +1737,48 @@ class _EditMixin(_CascadeAuditMixin):
             include=False,
         )
 
+    async def label_held(
+        self,
+        conn: Conn,
+        target_id: UUID,
+        label: str,
+        *,
+        include: bool,
+        api_key_id: UUID | None,
+        actor: Inquiry.Actor,
+    ) -> UUID | None:
+        """Add or remove one label inside the caller's transaction, audited.
+
+        :meth:`add_label` and :meth:`remove_label` each open their own; this one
+        keeps whatever ``conn``'s transaction already holds, such as a science chat's
+        lock, until the edit is written. Wrap the transaction in
+        ``notify_after_commit``.
+
+        Args:
+          conn: The connection, inside the caller's transaction.
+          target_id: ID of the Inquiry to edit.
+          label: The label.
+          include: Add it; False removes it.
+          api_key_id: ID of the API key used for this edit, if any.
+          actor: Identifier of the user making this edit.
+
+        Returns:
+          change_id: The change's id; None when the label already stood as asked.
+
+        Raises:
+          NotFoundError: No inquiry has ``target_id``.
+
+        """
+        return await self._mutate_list_field_on_conn(
+            conn,
+            target_id,
+            label,
+            column="labels",
+            api_key_id=api_key_id,
+            actor=actor,
+            include=include,
+        )
+
     async def add_issue_kind(
         self,
         target_id: UUID,

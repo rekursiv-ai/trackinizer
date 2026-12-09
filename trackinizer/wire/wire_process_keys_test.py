@@ -18,6 +18,7 @@ from trackinizer.wire.wire_process_keys import (
     _route_union,
     listed_route,
 )
+from trackinizer.wire.wire_science_chat import CHAT_PATH
 from trackinizer.wire.wire_session_ir import session_parts_path, session_records_path
 from trackinizer.wire.wire_session_relay import (
     SESSION_LINES_PATH,
@@ -92,9 +93,14 @@ def test_each_route_is_the_one_its_client_dials() -> None:
         ("GET", "/api/web/search_sessions"),
         ("GET", "/api/web/search_inquiries"),
         ("GET", "/api/version"),
+        ("GET", CHAT_PATH),
     } == PROCESS_KEY_ROUTES.keys() - RECORD_WRITE_ROUTES.keys() - {
         (method, path) for method, path in PROCESS_KEY_ROUTES if "{session_id}" in path
     }
+    # A chat's agent reads its chat's head, as its client dials it, by the chat's id.
+    head = ("GET", CHAT_PATH.format(conversation_id=UUID(int=8)))
+    assert listed_route(*head, PROCESS_KEY_ROUTES) == ("GET", CHAT_PATH)
+    assert PROCESS_KEY_ROUTES[("GET", CHAT_PATH)] == "account"
     assert {
         route for route, scope in PROCESS_KEY_ROUTES.items() if scope == "descendant"
     } == {
