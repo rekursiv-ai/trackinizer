@@ -2171,9 +2171,9 @@ decoded value.
 Not exported: the embedding add-on's `embedding.vectors` (derived), `session_ciphertext`
 (encrypted, retention-managed), and `users` / `api_keys` / `allowlist`
 (credentials and access control). Nor two columns of exported tables:
-`inquiries.last_turn_at`, when a session last took a turn, since a session's
-row reaches readers its transcript is withheld from and the time would tell
-them when it was last spoken in; and `session_records.search`, a `tsvector`
+`inquiries.last_turn_at`, when a session last took a turn, since a caller who
+may not read a session's transcript still gets its row and the time would show
+when the session was last used; and `session_records.search`, a `tsvector`
 the database derives from `text`, which is exported.
 
 ### 3.25 Variables

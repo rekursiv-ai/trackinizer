@@ -150,6 +150,7 @@ async def test_session_ir_migrations_match_the_baseline_indexes(
     await conn.execute(load_sql("schema.019"))
     await conn.execute(load_sql("schema.029"))
     await conn.execute(load_sql("schema.063"))
+    await conn.execute(load_sql("schema.086"))
     migrated = [dict(r) for r in await conn.fetch(indexes, _SESSION_IR_TABLES)]
 
     assert migrated == baseline
@@ -3204,6 +3205,123 @@ async def test_migration_083_matches_a_fresh_schema(
         "autovacuum_vacuum_insert_scale_factor=0",
         "autovacuum_vacuum_insert_threshold=200000",
     }
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_migration_086_matches_a_fresh_schema_and_fills_each_sessions_last_turn(
+    pglite_rollback_conn: Conn,
+    fresh_install: list[str],
+) -> None:
+    """An 085 database migrated by 086, once or twice, has a fresh install's catalog.
+
+    Its triggers and their function are compared too, which the catalog holds none of,
+    and a session it held before has the last turn its records say.
+    """
+    conn = pglite_rollback_conn
+    refreshers = await _last_turn_refreshers(conn)
+    assert len(refreshers) == 4, "the baseline lacks a last-turn trigger or function"
+    await conn.execute(_UNDO_086)
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.086.sql'")
+    assert await _catalog_names_aside(conn) != fresh_install
+    said = datetime(2026, 11, 30, 9, tzinfo=UTC)
+    session = await _session_with_a_turn(conn, said=said)
+
+    await conn.execute(load_sql("schema.086"))
+    await conn.execute(load_sql("schema.086"))
+
+    assert await _catalog_names_aside(conn) == fresh_install
+    assert await _last_turn_refreshers(conn) == refreshers
+    assert (
+        await conn.fetchval("SELECT last_turn_at FROM inquiries WHERE id = $1", session)
+        == said
+    )
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_boot_runs_086_on_an_085_database_and_records_it(
+    store: Store,
+    fresh_install: list[str],
+) -> None:
+    """Bootstrap, as a stack host boots, takes an 085 database to a fresh catalog.
+
+    The ledger row 086 lacked comes back; a session it held is backfilled.
+    """
+    async with store.engine.acquire() as conn:
+        refreshers = await _last_turn_refreshers(conn)
+        await conn.execute(_UNDO_086)
+        await conn.execute(
+            "DELETE FROM applied_migrations WHERE name = 'schema.086.sql'",
+        )
+        said = datetime(2026, 11, 30, 9, tzinfo=UTC)
+        session = await _session_with_a_turn(conn, said=said)
+
+    await store.bootstrap()
+
+    async with store.engine.acquire() as conn:
+        assert await _catalog_names_aside(conn) == fresh_install
+        assert await _last_turn_refreshers(conn) == refreshers
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM applied_migrations WHERE name = 'schema.086.sql'",
+            )
+            == 1
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT last_turn_at FROM inquiries WHERE id = $1",
+                session,
+            )
+            == said
+        )
+
+
+_UNDO_086: Final = (
+    "DROP TRIGGER session_records_last_turn ON session_records; "
+    "DROP TRIGGER session_manifests_insert_last_turn ON session_manifests; "
+    "DROP TRIGGER session_manifests_update_last_turn ON session_manifests; "
+    "DROP FUNCTION session_last_turn_refresh(); "
+    "DROP INDEX idx_inquiries_session_activity, idx_session_records_goals; "
+    "ALTER TABLE inquiries DROP COLUMN last_turn_at"
+)
+"""Take away what 086 adds, as an 085 database lacks it."""
+
+
+async def _last_turn_refreshers(conn: Conn) -> set[str]:
+    """Return the definitions of 086's triggers and their function."""
+    rows = await conn.fetch(
+        "SELECT pg_get_triggerdef(oid) AS def FROM pg_trigger "
+        "WHERE tgname LIKE '%last_turn' UNION ALL SELECT pg_get_functiondef(oid) "
+        "FROM pg_proc WHERE proname = 'session_last_turn_refresh'",
+    )
+    return {from_plain(row["def"], str) for row in rows}
+
+
+async def _session_with_a_turn(conn: Conn, *, said: datetime) -> uuid.UUID:
+    """Insert a session whose one live record is an answer given at ``said``."""
+    session = from_plain(
+        await conn.fetchval(
+            "INSERT INTO inquiries (id, kind, seq, status, account, title, "
+            "agentsession_audience) VALUES (gen_random_uuid(), 'AgentSession', "
+            "nextval('seq_agentsession'), 'active', 'tester@example.com', 's', 'open') "
+            "RETURNING id",
+        ),
+        uuid.UUID,
+    )
+    await conn.execute(
+        "INSERT INTO session_manifests (session_id, part, name, metadata, ir_id, "
+        "format, records) VALUES ($1, 0, 's.jsonl', '{}', gen_random_uuid(), "
+        "'claude', 1)",
+        session,
+    )
+    await conn.execute(
+        "INSERT INTO session_records (session_id, part, idx, kind, timestamp, payload) "
+        "VALUES ($1, 0, 0, 'AssistantMessage', $2, '{}')",
+        session,
+        said,
+    )
+    return session
 
 
 async def _stamps(conn: Conn) -> set[str]:

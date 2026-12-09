@@ -206,20 +206,16 @@ class _Places:
 
 
 # Audience: gated -- ``visible_sql`` keeps out every session the caller does not read,
-# and the turn time read for each is of a session it keeps.
+# and ``last_turn_at``, which a session's transcript sets, is read only of one it keeps.
+# The order is ``idx_inquiries_session_activity``'s, so the read stops at the limit.
 _RECENT: Final = (
     "SELECT s.id, s.seq, s.title, s.status, s.labels, s.created, "
     "s.agentsession_cli AS cli, s.agentsession_cli_session_id AS chat, "
-    "s.agentsession_ended AS ended, coalesce(turn.at, s.created) AS active "
-    "FROM inquiries AS s LEFT JOIN LATERAL ("
-    "SELECT coalesce(r.timestamp, r.created) AS at FROM session_records AS r "
-    "JOIN session_manifests AS m ON m.session_id = r.session_id AND m.part = r.part "
-    "WHERE r.session_id = s.id AND r.idx < m.records "
-    "AND r.kind IN ('UserMessage', 'AssistantMessage') "
-    "ORDER BY r.part DESC, r.idx DESC LIMIT 1) AS turn ON TRUE "
+    "s.agentsession_ended AS ended, coalesce(s.last_turn_at, s.created) AS active "
+    "FROM inquiries AS s "
     "WHERE s.kind = 'AgentSession' AND s.account = $1 "
     "AND ((s.status = 'active' AND s.agentsession_ended IS NULL) "
-    "OR coalesce(turn.at, s.created) >= $2) AND "
+    "OR coalesce(s.last_turn_at, s.created) >= $2) AND "
 )
 
 

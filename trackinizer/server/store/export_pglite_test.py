@@ -13,14 +13,20 @@ from uuid import UUID, uuid4
 
 import json
 
+from fastapi import HTTPException
 from treekle import from_plain, json_loads
 
 import pytest
 
+from trackinizer.sagent.journal.types import AssistantMessage
 from trackinizer.server.access_policy import Principal
+from trackinizer.server.api._routes_shared import parse_fields
 from trackinizer.server.api.export_routes import export_lines
+from trackinizer.server.api.query import _parse_filter_param
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.store.export import _SCOPE_COLUMNS
+from trackinizer.server.store.session_ir import PartFile
+from trackinizer.server.web import _row_to_dict
 from trackinizer.types.session_records import SessionRecordRow
 from trackinizer.types.streams import Stdout
 from trackinizer.wire.audience import AUDIENCES
@@ -188,6 +194,71 @@ async def test_the_export_carries_every_seeded_row(store: Store) -> None:
     assert "search" not in record
     (command,) = _rows(graph, "session_slash_commands")
     assert command["command"] == "compact"
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_no_export_and_no_detail_tells_when_a_session_last_took_a_turn(
+    store: Store,
+) -> None:
+    """The time is the transcript's: only the session list, behind its gate, reads it."""
+    session = (await _seed(store))["session"]
+    said = datetime(2026, 9, 19, 12, tzinfo=UTC)
+    await store.append_session_part(
+        session,
+        file=PartFile(
+            name="session.jsonl",
+            metadata={"encoding": "utf-8"},
+            ir_id=uuid4(),
+            format="claude",
+            records=2,
+        ),
+        rows=[
+            SessionRecordRow.of(
+                session_id=session,
+                part=0,
+                idx=1,
+                record=AssistantMessage(content="Done.", timestamp=said),
+            ),
+        ],
+    )
+    async with store.engine.acquire() as conn:
+        row = await conn.fetchrow("SELECT * FROM inquiries WHERE id = $1", session)
+    assert row is not None
+    assert row["last_turn_at"] == said
+
+    exported = [
+        exported_row
+        for graph in (
+            await store.export_graph(),
+            await store.export_graph(reader=_ANYONE),
+        )
+        for exported_row in _rows(graph, "inquiries")
+    ]
+    detail = _row_to_dict(row)
+
+    assert not [each for each in exported if "last_turn_at" in each]
+    assert "last_turn_at" not in detail
+    assert said.isoformat() not in json.dumps(detail, default=str)
+
+
+def test_no_read_projects_or_filters_by_when_a_session_last_took_a_turn() -> None:
+    with pytest.raises(HTTPException) as projected:
+        parse_fields(["last_turn_at"])
+    with pytest.raises(HTTPException) as filtered:
+        _parse_filter_param(
+            json.dumps({"field": "last_turn_at", "op": "is", "value": "2026"}),
+            "AgentSession",
+        )
+
+    assert (projected.value.status_code, projected.value.detail) == (
+        400,
+        "unknown field 'last_turn_at'",
+    )
+    assert (filtered.value.status_code, filtered.value.detail) == (
+        400,
+        "unknown filter field 'last_turn_at' for AgentSession",
+    )
 
 
 @pytest.mark.db_pglite

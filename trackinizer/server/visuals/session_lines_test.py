@@ -19,7 +19,9 @@ from trackinizer.server.visuals.session_lines import (
     LINE_CHARS,
     LastLine,
     SessionLines,
+    SessionName,
     session_lines,
+    session_names,
 )
 
 
@@ -88,12 +90,36 @@ def test_the_last_line_says_who_said_it_on_one_line(
     assert _said(**last) == SessionLines(last_line=said)
 
 
+def test_a_name_is_a_goal_and_a_first_line_and_has_no_last_line_to_read() -> None:
+    """Names are keyed by the session's id, read back as text or not."""
+    conn = make_conn()
+    conn.fetch.return_value = [
+        {
+            "id": str(_SESSION),
+            "content": "Hi",
+            "room": None,
+            "source": None,
+            "goal": "Ship",
+        },
+    ]
+
+    named = asyncio.run(session_names(cast("Conn", conn), session_ids=[_SESSION]))
+
+    assert named == {_SESSION: SessionName(goal="Ship", first_line="Hi")}
+    assert not hasattr(named[_SESSION], "last_line")
+    assert conn.fetch.await_args is not None
+    sql, *args = conn.fetch.await_args.args
+    assert args == [[_SESSION]]
+    assert "AS goal ON TRUE" in str(sql)
+    assert "last" not in str(sql)
+
+
 def _said(**columns: object) -> SessionLines:
     """Make what one session's row says of it, every column empty but ``columns``."""
     conn = make_conn()
     conn.fetch.return_value = [
         {
-            "id": _SESSION,
+            "id": str(_SESSION),
             "content": None,
             "room": None,
             "source": None,
@@ -111,6 +137,7 @@ def _said(**columns: object) -> SessionLines:
     )
     assert conn.fetch.await_args is not None
     assert conn.fetch.await_args.args[1:] == ([_SESSION],)
+    assert "AS last ON TRUE" in str(conn.fetch.await_args.args[0])
     return said[_SESSION]
 
 

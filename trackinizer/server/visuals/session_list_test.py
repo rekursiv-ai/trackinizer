@@ -6,9 +6,10 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, cast
 from unittest.mock import AsyncMock, Mock
 
+import asyncio
 import uuid
 
-from treekle import immutable
+from treekle import from_plain, immutable
 
 import pytest
 import pytest_asyncio
@@ -25,8 +26,11 @@ from trackinizer.sagent.journal.types import (
 from trackinizer.server.access_policy import Principal
 from trackinizer.server.api.session_test_support import attached_process
 from trackinizer.server.audience import SessionReader
+from trackinizer.server.notify import tx
 from trackinizer.server.primitives import insert_inquiry
 from trackinizer.server.session_relay import SessionRelay
+from trackinizer.server.store.legacy_retype_runner import retype_session
+from trackinizer.server.store.session_ir import PartFile, PartPrefix
 from trackinizer.server.visuals import session_list
 from trackinizer.server.visuals.session_lines import LINE_CHARS, LastLine, SessionLines
 from trackinizer.server.visuals.session_list import (
@@ -194,6 +198,78 @@ def _turn(at: datetime) -> AssistantMessage:
     return AssistantMessage(content="Done.", timestamp=at)
 
 
+def _tool() -> ToolCall:
+    """One tool call, which is no turn."""
+    return ToolCall(call_id="c1", name="Bash", arguments=immutable({"cmd": "ls"}))
+
+
+async def _append(
+    store: Store,
+    session_id: uuid.UUID,
+    *,
+    name: str,
+    at: int,
+    records: Sequence[SessionRecord],
+) -> None:
+    """Append ``records`` to the part of file ``name`` from ``idx`` ``at``, as a run does."""
+    _ = await store.append_session_part(
+        session_id,
+        file=PartFile(
+            name=name,
+            metadata=immutable({}),
+            ir_id=uuid.uuid4(),
+            format="claude",
+            records=at + len(records),
+        ),
+        rows=[
+            SessionRecordRow.of(
+                session_id=session_id,
+                part=0,
+                idx=at + offset,
+                record=record,
+            )
+            for offset, record in enumerate(records)
+        ],
+    )
+
+
+async def _bound(store: Store, session_id: uuid.UUID, *, records: int) -> None:
+    """Set how much of the session's ``s.jsonl`` part is live, as a compaction does."""
+    _ = await store.upsert_session_manifest(
+        session_id,
+        name="s.jsonl",
+        metadata=immutable({}),
+        ir_id=uuid.uuid4(),
+        format="claude",
+        records=records,
+    )
+
+
+async def _last_turn(store: Store, session_id: uuid.UUID) -> datetime | None:
+    """Read the session's stored last turn time."""
+    async with store.engine.acquire() as conn:
+        return from_plain(
+            await conn.fetchval(
+                "SELECT last_turn_at FROM inquiries WHERE id = $1",
+                session_id,
+            ),
+            datetime,
+            default=None,
+        )
+
+
+async def _row_version(store: Store, session_id: uuid.UUID) -> str:
+    """Read the transaction that last wrote the session's row."""
+    async with store.engine.acquire() as conn:
+        return from_plain(
+            await conn.fetchval(
+                "SELECT xmin::text FROM inquiries WHERE id = $1",
+                session_id,
+            ),
+            str,
+        )
+
+
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
 async def test_recent_and_open_sessions_are_listed_by_last_turn_and_no_others(
@@ -222,6 +298,330 @@ async def test_recent_and_open_sessions_are_listed_by_last_turn_and_no_others(
         [old_but_active],
         True,
     )
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_records_before_their_manifest_have_no_turn_until_it_lands(
+    store: Store,
+) -> None:
+    session = await _session(store)
+    await store.append_session_records(
+        session,
+        [
+            SessionRecordRow.of(
+                session_id=session,
+                part=0,
+                idx=0,
+                record=_turn(_NOW - timedelta(hours=3)),
+            ),
+        ],
+    )
+    unbounded = await _last_turn(store, session)
+
+    await _bound(store, session, records=1)
+
+    assert unbounded is None
+    assert await _last_turn(store, session) == _NOW - timedelta(hours=3)
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_shrink_below_the_first_turn_has_none_and_a_regrowth_has_it_back(
+    store: Store,
+) -> None:
+    first, second = _NOW - timedelta(hours=2), _NOW - timedelta(hours=1)
+    session = await _session(
+        store,
+        records=[UserMessage(content="Hi", timestamp=first), _turn(second), _tool()],
+    )
+    seen = [await _last_turn(store, session)]
+
+    for records in (1, 0, 3):
+        await _bound(store, session, records=records)
+        seen.append(await _last_turn(store, session))
+
+    assert seen == [second, first, None, second]
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_last_turn_is_the_newest_parts_whatever_an_older_part_says_later(
+    store: Store,
+) -> None:
+    early, late = _NOW - timedelta(hours=2), _NOW - timedelta(hours=1)
+    session = await _session(store)
+    await _append(store, session, name="old.jsonl", at=0, records=[_turn(early)])
+    await _append(store, session, name="new.jsonl", at=0, records=[_tool()])
+    # The newest part holds no turn, so an older part's newest turn is the last.
+    await _append(store, session, name="old.jsonl", at=1, records=[_turn(late)])
+    before_newest = await _last_turn(store, session)
+    await _append(store, session, name="new.jsonl", at=1, records=[_turn(early)])
+
+    await _append(store, session, name="old.jsonl", at=2, records=[_turn(_NOW)])
+
+    assert before_newest == late
+    assert await _last_turn(store, session) == early
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_fork_has_the_last_turn_of_the_prefix_it_copied(store: Store) -> None:
+    early, late = _NOW - timedelta(hours=2), _NOW - timedelta(hours=1)
+    source = await _session(store, records=[_turn(early), _turn(late)])
+    fork = await _session(store)
+
+    async with store.engine.acquire() as conn, tx(conn):
+        await store.copy_session_parts(
+            conn,
+            source=source,
+            target=fork,
+            prefixes=[PartPrefix(part=0, records=1)],
+            api_key_id=None,
+        )
+
+    assert (await _last_turn(store, source), await _last_turn(store, fork)) == (
+        late,
+        early,
+    )
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_retyped_legacy_part_takes_the_turn_it_now_holds(store: Store) -> None:
+    said = _NOW - timedelta(days=3)
+    session = await _session(store)
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO session_manifests (session_id, part, name, metadata, ir_id, "
+            "format, records) VALUES ($1, -1, 'legacy', '{}', $2, '', 1)",
+            session,
+            uuid.uuid4(),
+        )
+    await store.append_session_records(
+        session,
+        [
+            SessionRecordRow.of(
+                session_id=session,
+                part=-1,
+                idx=0,
+                record=UncategorizedRecord(
+                    kind="legacy/UserMessage",
+                    payload=immutable({"text": "deploy the thing"}),
+                    timestamp=said,
+                ),
+            ),
+        ],
+    )
+    legacy = await _last_turn(store, session)
+
+    async with store.engine.acquire() as conn:
+        stats = await retype_session(conn, session)
+
+    assert (stats.rewritten, legacy) == (1, None)
+    assert await _last_turn(store, session) == said
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_write_that_moves_no_turn_leaves_the_sessions_row_alone(
+    store: Store,
+) -> None:
+    """A batch of tool calls, or a manifest written again as it was, writes no row."""
+    session = await _session(store, records=[_turn(_NOW - timedelta(hours=1))])
+    before = await _row_version(store, session)
+
+    await _append(store, session, name="s.jsonl", at=1, records=[_tool(), _tool()])
+    await _bound(store, session, records=3)
+
+    assert await _row_version(store, session) == before
+    assert await _last_turn(store, session) == _NOW - timedelta(hours=1)
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_turn_with_no_stamp_is_dated_when_its_record_was_written(
+    store: Store,
+) -> None:
+    stamped, written = _NOW - timedelta(hours=1), _NOW - timedelta(hours=5)
+    session = await _session(
+        store,
+        created=_NOW - timedelta(days=1),
+        records=[UserMessage(content="Hi", timestamp=stamped)],
+    )
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO session_records (session_id, part, idx, kind, created, "
+            "payload, text) VALUES ($1, 0, 1, 'AssistantMessage', $2, $3::json, $4)",
+            session,
+            written,
+            '{"content": "Done."}',
+            "Done.",
+        )
+    await _bound(store, session, records=2)
+
+    listed = {each.id: each for each in (await _list(store)).sessions}[session]
+
+    assert await _last_turn(store, session) == written
+    assert listed.last_activity == written
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_stored_agent_to_agent_message_is_a_line_and_no_turn(
+    store: Store,
+) -> None:
+    """A row kept under the class's former name is read as an agent's message is."""
+    made = _NOW - timedelta(days=2)
+    session = await _session(store, created=made)
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO session_records (session_id, part, idx, kind, timestamp, "
+            "payload, text) VALUES ($1, 0, 0, 'AgentToAgentMessage', $2, $3::json, $4)",
+            session,
+            _NOW - timedelta(hours=1),
+            '{"content": "Review the plan", "sender": "lead"}',
+            "Review the plan",
+        )
+    await _bound(store, session, records=1)
+
+    listed = {each.id: each for each in (await _list(store)).sessions}[session]
+
+    assert (listed.first_line, listed.last_line) == (
+        "Review the plan",
+        LastLine(author="lead", text="Review the plan"),
+    )
+    assert await _last_turn(store, session) is None
+    assert listed.last_activity == made
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_sessions_tied_at_the_cutoff_are_kept_in_id_order_within_the_limit(
+    store: Store,
+) -> None:
+    cutoff = _NOW - timedelta(days=3)
+    tied = [await _session(store, created=cutoff, ended=True) for _ in range(3)]
+    _ = await _session(
+        store,
+        created=cutoff + timedelta(hours=1),
+        ended=True,
+        audience="staff",
+    )
+    before = await _session(
+        store,
+        created=cutoff - timedelta(microseconds=1),
+        ended=True,
+    )
+
+    async with store.engine.acquire() as conn:
+        found = await session_list._recent(
+            conn,
+            email=_EMAIL,
+            since=cutoff,
+            limit=10,
+            reader=_OPEN,
+        )
+    whole, cut = await _list(store, limit=4), await _list(store, limit=3)
+
+    assert [row["id"] for row in found] == sorted(tied, reverse=True)
+    assert ([each.id for each in whole.sessions], whole.more) == (
+        [*sorted(tied, reverse=True), before],
+        False,
+    )
+    assert ([each.id for each in cut.sessions], cut.more) == (
+        sorted(tied, reverse=True),
+        True,
+    )
+
+
+@pytest.mark.db_postgres
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_writer_that_waits_on_a_session_reads_what_the_one_before_wrote(
+    integ_store: Store,
+) -> None:
+    """Two writers that do not lock the session's row: the later reads the earlier.
+
+    A adds a newer part with a turn and holds its transaction; B makes an older
+    part's later turn live and waits on the row. Read before the wait, B's turn would
+    be the older part's, and its update would overwrite A's. Real Postgres: PGlite
+    holds one connection, so no writer ever waits there.
+    """
+    old, older_part, newer_part = (_NOW - timedelta(hours=h) for h in (3, 1, 2))
+    session = uuid.uuid4()
+    engine = integ_store.engine
+    async with engine.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO inquiries (id, kind, seq, status, account, title, "
+            "agentsession_audience) VALUES ($1, 'AgentSession', "
+            "nextval('seq_agentsession'), 'active', $2, 's', 'open')",
+            session,
+            _EMAIL,
+        )
+        await conn.execute(
+            "INSERT INTO session_records (session_id, part, idx, kind, timestamp, "
+            "payload) VALUES ($1, 0, 0, 'AssistantMessage', $2, '{}'), "
+            "($1, 0, 1, 'AssistantMessage', $3, '{}')",
+            session,
+            old,
+            older_part,
+        )
+        await conn.execute(
+            "INSERT INTO session_manifests (session_id, part, name, metadata, ir_id, "
+            "format, records) VALUES ($1, 0, 'a.jsonl', '{}', $2, 'claude', 1)",
+            session,
+            uuid.uuid4(),
+        )
+    async with engine.acquire() as first, tx(first):
+        await first.execute(
+            "INSERT INTO session_manifests (session_id, part, name, metadata, ir_id, "
+            "format, records) VALUES ($1, 1, 'b.jsonl', '{}', $2, 'claude', 1)",
+            session,
+            uuid.uuid4(),
+        )
+        await first.execute(
+            "INSERT INTO session_records (session_id, part, idx, kind, timestamp, "
+            "payload) VALUES ($1, 1, 0, 'AssistantMessage', $2, '{}')",
+            session,
+            newer_part,
+        )
+        second = asyncio.create_task(_make_live(engine, session, part=0, records=2))
+        await _until_waiting(engine, "UPDATE session_manifests SET records")
+
+    await second
+
+    assert await _last_turn(integ_store, session) == newer_part
+
+
+async def _make_live(
+    engine: DatabaseEngine,
+    session_id: uuid.UUID,
+    *,
+    part: int,
+    records: int,
+) -> None:
+    """Raise one part's live bound, as a writer that holds no lock on the session does."""
+    async with engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE session_manifests SET records = $3 "
+            "WHERE session_id = $1 AND part = $2",
+            session_id,
+            part,
+            records,
+        )
+
+
+async def _until_waiting(engine: DatabaseEngine, statement: str) -> None:
+    """Return once a backend running ``statement`` waits on a lock, asking each time."""
+    async with engine.acquire() as conn:
+        for _ in range(20_000):
+            if await conn.fetchval(
+                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                "AND starts_with(query, $1)",
+                statement,
+            ):
+                return
+    raise AssertionError(f"no backend waited on a lock running {statement!r}")
 
 
 @pytest.mark.db_pglite
@@ -294,6 +694,67 @@ async def test_the_goal_is_the_last_one_logged_and_the_first_line_a_persons(
         "Fix the CI hook",
     )
     assert (sessions[quiet].goal, sessions[quiet].first_line) == (None, None)
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_each_line_and_the_goal_come_from_the_part_that_holds_them(
+    store: Store,
+) -> None:
+    """The first line is the oldest part's that has one; the last line and goal the newest's."""
+    goal = {"attachment": {"condition": "Old goal"}}
+    session = await _session(store)
+    await _append(store, session, name="a.jsonl", at=0, records=[_tool()])
+    await _append(
+        store,
+        session,
+        name="b.jsonl",
+        at=0,
+        records=[
+            UserMessage(content="First ask"),
+            ContextState(kind="goal_status", extra=immutable(goal)),
+            AssistantMessage(content="Answer b"),
+        ],
+    )
+    await _append(
+        store,
+        session,
+        name="c.jsonl",
+        at=0,
+        records=[UserMessage(content="Later ask"), _tool()],
+    )
+
+    listed = {each.id: each for each in (await _list(store)).sessions}[session]
+
+    assert (listed.goal, listed.first_line, listed.last_line) == (
+        "Old goal",
+        "First ask",
+        LastLine(author=_EMAIL, text="Later ask"),
+    )
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_goal_is_the_newest_part_that_holds_one(store: Store) -> None:
+    session = await _session(store)
+    for name, condition in (("a.jsonl", "First goal"), ("b.jsonl", "Second goal")):
+        await _append(
+            store,
+            session,
+            name=name,
+            at=0,
+            records=[
+                ContextState(
+                    kind="goal_status",
+                    extra=immutable({"attachment": {"condition": condition}}),
+                ),
+            ],
+        )
+    await _append(store, session, name="c.jsonl", at=0, records=[_tool()])
+
+    listed = {each.id: each for each in (await _list(store)).sessions}[session]
+
+    assert listed.goal == "Second goal"
 
 
 @pytest.mark.db_pglite
@@ -493,7 +954,14 @@ async def test_own_session_listing_joins_places_issues_and_liveness_without_a_da
     assert isinstance(since, datetime)
     assert before - timedelta(days=2) <= since <= datetime.now(UTC) - timedelta(days=2)
     assert recent.args[3] == 4
-    assert "ORDER BY active DESC, s.id DESC LIMIT $3" in str(recent.args[0])
+    assert str(recent.args[0]).endswith(" ORDER BY active DESC, s.id DESC LIMIT $3")
+    # The audience test is the session row's, ``s``: no session the caller does not
+    # read is listed.
+    assert "s.agentsession_audience" in str(recent.args[0])
+    assert "lower(s.account)" in str(recent.args[0])
+    # The activity is the session row's own column: no session's records are read.
+    assert "coalesce(s.last_turn_at, s.created) AS active" in str(recent.args[0])
+    assert "session_records" not in str(recent.args[0])
     assert produced.args[1:] == ([chat, placed, foreign],)
     assert issues.args[1:] == ([issue],)
     for call in (produced, issues):
