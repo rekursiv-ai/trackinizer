@@ -20,6 +20,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   skin: "default",
   scanlines: true,
   terminal_colors: null,
+  theme_colors: null,
   chat_side: "left",
   app_bar: "top",
   app_bar_width: 220,

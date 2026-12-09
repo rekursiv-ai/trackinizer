@@ -66,6 +66,7 @@
         "terminal_font_size": "13px",
         "terminal_tab_chords": false,
         "theme": "dark",
+        "theme_colors": null,
         "unread_tabs": [],
         "viewed_tabs": [],
         "views": [],
