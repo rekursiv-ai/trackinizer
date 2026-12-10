@@ -5896,6 +5896,30 @@
     "title": "RankFilter",
     "type": "object"
    },
+   "ReadHistoryResponse": {
+    "description": "One page of a session's lines or tasks, newest first across its parts.\n\nPaged as a chat scrolls back: the first page holds the newest, and each page\nnames where the one before it ends.",
+    "properties": {
+     "before": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RecordAt"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/ReadRecordsResponse"
+      },
+      "title": "Parts",
+      "type": "array"
+     }
+    },
+    "title": "ReadHistoryResponse",
+    "type": "object"
+   },
    "ReadMetricsResponse": {
     "description": "One page of an experiment's metric points, in ``(key, step)`` order.\n\nPaginated (``limit`` / ``offset`` / ``key``) so a caller never pulls an\narbitrarily large run into memory at once. ``key`` narrows to one metric.",
     "properties": {
@@ -6023,6 +6047,26 @@
      "content"
     ],
     "title": "RecentTurnBody",
+    "type": "object"
+   },
+   "RecordAt": {
+    "description": "Where a record is in its session: its part, and its position in that part.",
+    "properties": {
+     "idx": {
+      "minimum": 0.0,
+      "title": "Idx",
+      "type": "integer"
+     },
+     "part": {
+      "title": "Part",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "part",
+     "idx"
+    ],
+    "title": "RecordAt",
     "type": "object"
    },
    "RecordBody-Input": {
@@ -18398,6 +18442,135 @@
      }
     },
     "summary": "Session End Route"
+   }
+  },
+  "/api/sessions/{session_id}/history": {
+   "get": {
+    "description": "Read one page of a session's lines or tasks, newest first across its parts.\n\nWhat a reader holding only a chat's newest records needs of its whole history:\nthe people's lines and answers before them, or its tasks, each with what ended\nit. Served as ``plaintext_only``.\n\nArgs:\n  session_id: AgentSession ID to read from.\n  request: FastAPI request (carries auth and store).\n  identity: Authenticated reader.\n  of: What the page holds (``HistoryOf``).\n  before_part: The part of the record the page ends before, as the newer\n    page's ``before`` names it; with ``before_idx``, or neither for the newest.\n  before_idx: That record's position in its part.\n  limit: How many lines or tasks the page holds, from 1 through 100.\n  asker: The account the configured assistant reads for.\n  chat: The conversation the configured assistant reads into.\n\nReturns:\n  result: The page's records by part, and where the page before it ends.",
+    "operationId": "read_session_history_route_api_sessions__session_id__history_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Session Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "of",
+      "required": true,
+      "schema": {
+       "enum": [
+        "lines",
+        "tasks"
+       ],
+       "title": "Of",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before_part",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Part"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before_idx",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Idx"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "asker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Asker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "chat",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "uuid",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Chat"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReadHistoryResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Read Session History Route"
    }
   },
   "/api/sessions/{session_id}/inputs": {

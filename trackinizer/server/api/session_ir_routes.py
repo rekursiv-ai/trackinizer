@@ -2,7 +2,8 @@
 
 A session is several FILES -- claude splits on compaction, codex forks -- so
 every route names a ``part``: the append resolves one from the file's
-basename, ``parts`` lists them, and ``records`` pages through one.
+basename, ``parts`` lists them, ``records`` pages through one, and ``history``
+pages back through the lines or the tasks of all of them.
 
 There is deliberately no ``search`` route. Matching records is a filter on the
 AgentSession list (``trax agentsession tool_call re bar``), not a second query
@@ -57,11 +58,14 @@ from trackinizer.wire.wire_session_ir import (
     CLIENT_OUTDATED,
     AppendRecordsRequest,
     AppendRecordsResponse,
+    HistoryOf,
     PartBody,
+    ReadHistoryResponse,
     ReadPartsResponse,
     ReadRecentTurnsResponse,
     ReadRecordsResponse,
     RecentTurnBody,
+    RecordAt,
     RecordBody,
 )
 from trackinizer.wire.wire_session_relay import STALE_PART
@@ -472,6 +476,80 @@ async def read_recent_session_turns_route(
             )
             for turn in turns
         ],
+    )
+
+
+@router.get("/api/sessions/{session_id}/history")
+async def read_session_history_route(
+    session_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(require_role("viewer"))],
+    *,
+    of: HistoryOf,
+    before_part: int | None = None,
+    before_idx: int | None = None,
+    limit: int = 30,
+    asker: str | None = None,
+    chat: UUID | None = None,
+) -> ReadHistoryResponse:
+    """Read one page of a session's lines or tasks, newest first across its parts.
+
+    What a reader holding only a chat's newest records needs of its whole history:
+    the people's lines and answers before them, or its tasks, each with what ended
+    it. Served as ``plaintext_only``.
+
+    Args:
+      session_id: AgentSession ID to read from.
+      request: FastAPI request (carries auth and store).
+      identity: Authenticated reader.
+      of: What the page holds (``HistoryOf``).
+      before_part: The part of the record the page ends before, as the newer
+        page's ``before`` names it; with ``before_idx``, or neither for the newest.
+      before_idx: That record's position in its part.
+      limit: How many lines or tasks the page holds, from 1 through 100.
+      asker: The account the configured assistant reads for.
+      chat: The conversation the configured assistant reads into.
+
+    Returns:
+      result: The page's records by part, and where the page before it ends.
+
+    """
+    if limit < 1 or limit > 100:
+        raise HTTPException(status_code=400, detail="limit must be in [1, 100]")
+    if (before_part is None) != (before_idx is None):
+        raise HTTPException(
+            status_code=400,
+            detail="before_part and before_idx are given together or not at all",
+        )
+    store = get_store(request)
+    await require_session_access(
+        request,
+        identity,
+        session=await require_session(store, session_id),
+        mode="read",
+        asker=await resolve_asker(request, identity, email=asker, chat=chat),
+    )
+    history = await store.read_session_history(
+        session_id,
+        of=of,
+        before=None
+        if before_part is None or before_idx is None
+        else (before_part, before_idx),
+        limit=limit,
+    )
+    served = await _served_records(request, session_id=session_id, rows=history.rows)
+    # The rows come in part order, so each part's list is made in that order.
+    parts: dict[int, list[RecordBody]] = {}
+    for row, record in zip(history.rows, served, strict=True):
+        parts.setdefault(row.part, []).append(record)
+    return ReadHistoryResponse(
+        parts=[
+            ReadRecordsResponse(part=part, records=records)
+            for part, records in parts.items()
+        ],
+        before=None
+        if history.before is None
+        else RecordAt(part=history.before[0], idx=history.before[1]),
     )
 
 

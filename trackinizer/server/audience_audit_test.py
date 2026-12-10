@@ -86,6 +86,7 @@ _CONTENT_METHODS: Final = frozenset(
         "append_session_part",
         "append_session_records",
         "read_recent_session_turns",
+        "read_session_history",
         "read_session_manifests",
         "read_session_records",
         "read_session_slash_commands",

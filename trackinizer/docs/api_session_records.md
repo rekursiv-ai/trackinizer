@@ -364,8 +364,12 @@ POST /api/sessions/start
 POST /api/sessions/<session_id>/records
 GET  /api/sessions/<session_id>/records
 GET  /api/sessions/<session_id>/parts
+GET  /api/sessions/<session_id>/history
 POST /api/sessions/<session_id>/end
 ```
+
+`GET .../history` pages back through a session's lines or tasks across its parts
+(`api.md` §1.21).
 
 There is deliberately **no `search` route**. Matching records is a filter on
 the AgentSession list (`trax agentsession tool_call re bar`, §8), not a second
@@ -379,6 +383,7 @@ POST /api/sessions/start            writer  SessionStart          SessionStartRe
 POST /api/sessions/<id>/records     writer  AppendRecordsRequest  AppendRecordsResponse  200 401 403 404 422
 GET  /api/sessions/<id>/records     viewer  (query params §5.5)   ReadRecordsResponse    200 400 401 403 404
 GET  /api/sessions/<id>/parts       viewer  -                     ReadPartsResponse      200 401 403 404
+GET  /api/sessions/<id>/history     viewer  of, before_*, limit   ReadHistoryResponse    200 400 401 403 404 422
 POST /api/sessions/<id>/end         writer  SessionEnd            SessionEndResponse     200 401 403 404 422
 ```
 

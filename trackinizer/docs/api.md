@@ -608,6 +608,7 @@ POST   /api/sessions/<uuid>/records
 GET    /api/sessions/<uuid>/records?part=N&after_idx=N&limit=N&plaintext_only=B&asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/parts?asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/turns?limit=N&asker=EMAIL&chat=UUID
+GET    /api/sessions/<uuid>/history?of=lines|tasks&before_part=N&before_idx=N&limit=N&asker=EMAIL&chat=UUID
 POST   /api/sessions/<uuid>/end
 POST   /api/sessions/<uuid>/audience
 POST   /api/messages
@@ -625,6 +626,15 @@ was placed in, and that canvas's workspace, null for a canvas in none, which is 
 default workspace's) and `produced_by`, the
 Issues it was produced by, workspaces left out. `issues` lists those Issues once
 each, with the Issues they narrow or were produced by, each with its `parent_ids`.
+
+`GET .../history` pages back through a session's lines (`of=lines`: each
+`UserMessage`, `AgentMessage` and `AssistantMessage`) or its tasks (`of=tasks`: each
+call a `pending` stub answered, once however often it woke, with its call, its waits
+and what ended it; a spawn answered by a stub, whose result tells a kill, among
+them), newest first across its parts, `limit` (1 to 100, default 30) to a page. Each
+page answers its records by part and `before`, the `before_part` and `before_idx` of
+the page before it, null on the oldest. Part -1, turns backfilled from the retired
+event log, is never served.
 
 `POST /api/messages` sends a line to the agent process of each session it names, as
 an input. The server writes its author: the sender's email, or `label#<number>` for
@@ -672,7 +682,8 @@ members instead, no role excepted. The caller must hold the audience too, and th
 that opened a session always reads it, so a key whose owner no longer holds `staff`
 can still run the `staff` session it opened. Otherwise the session answers 403 with
 `{"detail": {"code": "session_audience", "audience": "<value>"}}` on
-`GET .../records`, `.../parts` and `.../turns`. Reading a session controls nothing:
+`GET .../records`, `.../parts`, `.../turns` and `.../history`. Reading a session
+controls nothing:
 `POST .../records`, `POST .../end`, a run's reports and an
 attach take its opening key, or its account where that account reads it, and answer
 the same 403 otherwise, an admin's included; `DELETE /api/inquiries/<uuid>` and a field
@@ -704,7 +715,8 @@ account alone, an admin's move included being 403: its account is an owner, who 
 show it again.
 
 The assistant also reads a transcript for a user, into the chat it answers them in:
-`GET .../records`, `.../parts` and `.../turns` take `asker`, the user's account email,
+`GET .../records`, `.../parts`, `.../turns` and `.../history` take `asker`, the
+user's account email,
 and `chat`, the conversation. The read is the user's alone, never the assistant's: an
 `asker` the server does not hold active, or a blank one, reads nothing (403
 `session_audience`), and so does one who could not read the session themselves, less

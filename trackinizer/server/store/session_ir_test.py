@@ -16,17 +16,23 @@ import asyncio
 import re
 
 from asyncpg import CheckViolationError, ForeignKeyViolationError
-from treekle import immutable, json_loads
+from treekle import from_plain, immutable, json_loads
 
 import pytest
 
 from trackinizer.conftest import executed_sql, make_store, set_field_row
 from trackinizer.lib import zstd_compat
 from trackinizer.sagent.journal.types import (
+    AgentMessage,
+    AssistantMessage,
+    BackgroundTaskResult,
+    BashResult,
     SessionContext,
     SessionRecord,
+    SystemMessage,
     Thinking,
     ToolCall,
+    ToolMessage,
     UserMessage,
 )
 from trackinizer.server.store import session_ir
@@ -48,6 +54,7 @@ if TYPE_CHECKING:
 
     from trackinizer.lib.postgres import Conn
     from trackinizer.server.store.core import Store
+    from trackinizer.wire.wire_session_ir import HistoryOf
 
 
 _CIPHERTEXT = "gAAAAABqPBiCY9-vjMraAiiOTNS8xKmaodTJ4D2l6XR2pMszVFyz"
@@ -170,6 +177,234 @@ async def test_recent_turns_cross_parts_and_ignore_tool_bursts(store: Store) -> 
     )
     live = await store.read_recent_session_turns(session_id, limit=20)
     assert [turn.content for turn in live] == ["earlier direction", "latest question"]
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_history_of_lines_pages_back_across_parts(store: Store) -> None:
+    """Each page holds the newest lines before its cursor, the newest part's first."""
+    session_id = await _session(store)
+    first: list[SessionRecord] = [
+        UserMessage(content="a"),
+        ToolCall(call_id="c0", name="Read", arguments={"path": "x"}),
+        AssistantMessage(content="b"),
+    ]
+    second: list[SessionRecord] = [
+        AgentMessage(sender="ada@example.com", content="c"),
+        *[
+            ToolCall(call_id=f"c{index}", name="Read", arguments={"path": "x"})
+            for index in range(1, 4)
+        ],
+        UserMessage(content="d"),
+        # Past the part's bound below: a rewrite left it, and no read serves it.
+        UserMessage(content="stale"),
+    ]
+    await store.append_session_records(
+        session_id,
+        await _bounded(store, session_id, first, name="first.jsonl"),
+    )
+    rows = await _bounded(store, session_id, second, part=1, name="second.jsonl")
+    await store.append_session_records(session_id, rows)
+    _ = await store.upsert_session_manifest(
+        session_id,
+        name="second.jsonl",
+        metadata=immutable({}),
+        ir_id=uuid4(),
+        format="sagent",
+        records=len(second) - 1,
+    )
+
+    newest = await store.read_session_history(session_id, of="lines", limit=2)
+    older = await store.read_session_history(
+        session_id,
+        of="lines",
+        before=newest.before,
+        limit=2,
+    )
+    oldest = await store.read_session_history(
+        session_id,
+        of="lines",
+        before=older.before,
+        limit=2,
+    )
+
+    assert [(row.part, row.idx) for row in newest.rows] == [(1, 0), (1, 4)]
+    assert newest.before == (1, 0)
+    assert [(row.part, row.idx) for row in older.rows] == [(0, 0), (0, 2)]
+    assert [row.record() for row in older.rows] == [first[0], first[2]]
+    assert older.before == (0, 0)
+    assert (oldest.rows, oldest.before) == ((), None)
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_history_of_tasks_holds_each_task_with_its_call_and_end(
+    store: Store,
+) -> None:
+    """A page holds each task's call, its stub, its waits and what ended it, in order.
+
+    The tasks are the calls a stub answered, newest first; a wait's own stub is no
+    task. A task ends at its result, under its own id, under ``<id>:detached`` or
+    under a wait for it; the walk stops there, so a record of its id after that is
+    not read.
+    """
+    session_id = await _session(store)
+    records: list[SessionRecord] = [
+        ToolCall(call_id="t1", name="Bash", arguments={"background": True}),
+        ToolMessage(call_id="t1", state="pending"),
+        ToolCall(
+            call_id="f1",
+            name="BackgroundTask",
+            arguments={"operation": "foreground", "id": "t1"},
+        ),
+        ToolMessage(call_id="f1", state="pending"),
+        UserMessage(content="meanwhile"),
+        ToolCall(
+            call_id="t1:detached",
+            name="BackgroundTask",
+            arguments={"operation": "foreground", "id": "t1"},
+        ),
+        ToolMessage(
+            call_id="t1:detached",
+            state="done",
+            result=BashResult(exit_code=0),
+        ),
+        ToolCall(call_id="t2", name="Bash", arguments={"background": True}),
+        ToolMessage(call_id="t2", state="pending"),
+        ToolCall(call_id="x", name="Bash", arguments={"command": "ls"}),
+        ToolMessage(call_id="x", state="done", result=BashResult(exit_code=0)),
+        ToolMessage(call_id="t2", state="done", result=BashResult(exit_code=0)),
+        ToolMessage(call_id="t2", state="done", result=BashResult(exit_code=1)),
+        ToolCall(call_id="t3", name="Read", arguments={"file_path": "/a"}),
+        ToolMessage(call_id="t3", state="pending"),
+    ]
+    await store.append_session_records(
+        session_id,
+        await _bounded(store, session_id, records),
+    )
+
+    whole = await store.read_session_history(session_id, of="tasks", limit=30)
+    newest = await store.read_session_history(session_id, of="tasks", limit=2)
+    older = await store.read_session_history(
+        session_id,
+        of="tasks",
+        before=newest.before,
+        limit=2,
+    )
+
+    assert [row.idx for row in whole.rows] == [0, 1, 2, 3, 5, 6, 7, 8, 11, 13, 14]
+    assert whole.before is None
+    assert [row.idx for row in newest.rows] == [7, 8, 11, 13, 14]
+    assert newest.before == (0, 8)
+    assert [row.idx for row in older.rows] == [0, 1, 2, 3, 5, 6]
+    assert [row.record() for row in older.rows] == [
+        records[idx] for idx in (0, 1, 2, 3, 5, 6)
+    ]
+    assert older.before is None
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_history_of_tasks_follows_each_task_by_its_own_records(
+    store: Store,
+) -> None:
+    """Each task is its own call's, once, and its walk takes only its own records.
+
+    Two calls in one reply: each stub's call is the one of its id. A stub stored
+    under the former kind ``ToolResult`` is a task. A call that woke is one task,
+    at its first stub. An old journal's wake note, which says no state, ends
+    nothing. A ``BackgroundTask`` call is a wait only as a ``foreground`` of this
+    job, and a wait's answer from ``BackgroundTask`` itself ends nothing. The walk
+    stops at the part's bound.
+    """
+    session_id = await _session(store)
+    bash = {"background": True}
+    records: list[SessionRecord] = [
+        ToolCall(call_id="a", name="Bash", arguments=bash),
+        ToolCall(call_id="b", name="Bash", arguments=bash),
+        ToolMessage(call_id="a", state="pending"),
+        ToolMessage(call_id="b", state="pending"),
+        ToolMessage(call_id="a", state="pending", stdout=("still going",)),
+        SystemMessage(subtype="wake", call_id="b", content="b woke"),
+        ToolCall(
+            call_id="w1",
+            name="BackgroundTask",
+            arguments={"operation": "list", "id": "b"},
+        ),
+        ToolMessage(call_id="w1", state="done", result=BackgroundTaskResult()),
+        ToolCall(
+            call_id="w2",
+            name="BackgroundTask",
+            arguments={"operation": "foreground", "id": "other"},
+        ),
+        ToolMessage(call_id="w2", state="done", result=BashResult(exit_code=0)),
+        ToolCall(
+            call_id="f",
+            name="BackgroundTask",
+            arguments={"operation": "foreground", "id": "b"},
+        ),
+        ToolMessage(call_id="f", state="done", result=BackgroundTaskResult()),
+        ToolMessage(call_id="b", state="done", result=BashResult(exit_code=0)),
+        ToolMessage(call_id="a", state="done", result=BashResult(exit_code=0)),
+        ToolMessage(call_id="a", state="done", result=BashResult(exit_code=1)),
+        ToolCall(call_id="c", name="Bash", arguments=bash),
+        ToolMessage(call_id="c", state="pending"),
+        # Past the part's bound below: no read serves it.
+        ToolMessage(call_id="c", state="done", result=BashResult(exit_code=0)),
+    ]
+    rows = await _bounded(store, session_id, records)
+    rows[3] = replace(rows[3], kind="ToolResult")
+    await store.append_session_records(session_id, rows)
+    _ = await store.upsert_session_manifest(
+        session_id,
+        name="s.jsonl",
+        metadata=immutable({}),
+        ir_id=uuid4(),
+        format="sagent",
+        records=len(records) - 1,
+    )
+
+    whole = await store.read_session_history(session_id, of="tasks", limit=30)
+    newest = await store.read_session_history(session_id, of="tasks", limit=2)
+    older = await store.read_session_history(
+        session_id,
+        of="tasks",
+        before=newest.before,
+        limit=2,
+    )
+
+    assert [row.idx for row in whole.rows] == [0, 1, 2, 3, 4, 5, 10, 11, 12, 13, 15, 16]
+    assert whole.rows[3].kind == "ToolResult"
+    assert newest.before == (0, 3)
+    assert [row.idx for row in older.rows] == [0, 2, 4, 13]
+    assert older.before is None
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_history_holds_no_turn_backfilled_from_the_event_log(
+    store: Store,
+) -> None:
+    """Part -1, turns backfilled from the retired event log, is no part a chat holds."""
+    session_id = await _session(store)
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO session_manifests "
+            "(session_id, part, name, metadata, ir_id, format, records) "
+            "VALUES ($1, -1, 'legacy', '{}'::json, $1, '', 1)",
+            session_id,
+        )
+    await store.append_session_records(
+        session_id,
+        [
+            *_rows(session_id, [UserMessage(content="backfilled")], part=-1),
+            *await _bounded(store, session_id, [UserMessage(content="said")]),
+        ],
+    )
+
+    history = await store.read_session_history(session_id, of="lines", limit=5)
+
+    assert [(row.part, row.idx) for row in history.rows] == [(0, 0)]
 
 
 @pytest.mark.db_pglite
@@ -1091,6 +1326,96 @@ async def test_a_stored_row_of_the_wrong_type_is_refused(
 
     with pytest.raises(ValueError, match=f"Expected {column}"):
         _ = await store.read_session_records(uuid4(), part=0)
+
+
+@pytest.mark.asyncio
+async def test_a_stored_row_reads_back_every_column() -> None:
+    store, engine = make_store()
+    session_id = uuid4()
+    at = datetime(2026, 12, 9, tzinfo=UTC)
+    engine.conn.fetch.return_value = [
+        _stored(
+            session_id=session_id,
+            part=2,
+            idx=7,
+            kind="Thinking",
+            context_id=3,
+            timestamp=at,
+            model="m",
+            payload='{"content": "why"}',
+            text="why",
+            bytes=_CIPHERTEXT.encode(),
+        ),
+    ]
+
+    assert await store.read_session_records(session_id, part=2) == [
+        SessionRecordRow(
+            session_id=session_id,
+            part=2,
+            idx=7,
+            kind="Thinking",
+            context_id=3,
+            timestamp=at,
+            model="m",
+            payload=immutable({"content": "why"}),
+            text="why",
+            ciphertext=_CIPHERTEXT,
+        ),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("of", "before", "anchors", "older"),
+    [
+        ("lines", None, (True, True), (0, 4)),
+        ("tasks", (1, 9), (True, False, True), (0, 4)),
+        ("lines", (1, 9), (True, False, False), None),
+    ],
+)
+async def test_a_history_page_names_where_the_page_before_it_ends(
+    of: HistoryOf,
+    before: tuple[int, int] | None,
+    anchors: tuple[bool, ...],
+    older: tuple[int, int] | None,
+) -> None:
+    """A full page's oldest anchor is where the next page ends; a short page is the last."""
+    store, engine = make_store()
+    session_id = uuid4()
+    keys = [(0, 4), (0, 6), (1, 2)][: len(anchors)]
+    engine.conn.fetch.return_value = [
+        _stored(session_id=session_id, part=part, idx=idx) | {"anchor": anchor}
+        for (part, idx), anchor in zip(keys, anchors, strict=True)
+    ]
+
+    history = await store.read_session_history(
+        session_id,
+        of=of,
+        before=before,
+        limit=2,
+    )
+
+    assert [(row.part, row.idx) for row in history.rows] == keys
+    assert history.before == older
+    assert engine.conn.fetch.await_args is not None
+    sql, *args = engine.conn.fetch.await_args.args
+    assert args == [session_id, *(before or (None, None)), 2]
+    assert ("WITH RECURSIVE" in from_plain(sql, str)) == (of == "tasks")
+
+
+@pytest.mark.asyncio
+async def test_a_history_page_serves_an_offloaded_record_as_its_head() -> None:
+    """A history read is a plaintext one: an offloaded body is not looked for."""
+    store, engine = make_store()
+    engine.conn.fetch.return_value = [
+        _stored(payload=STUB_PAYLOAD, text="the who") | {"anchor": True},
+    ]
+
+    history = await store.read_session_history(uuid4(), of="lines", limit=30)
+
+    assert [(row.payload, row.text) for row in history.rows] == [
+        (json_loads(STUB_PAYLOAD), "the who"),
+    ]
 
 
 @pytest.mark.asyncio
