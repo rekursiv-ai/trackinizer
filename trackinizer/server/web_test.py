@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +28,8 @@ from starlette.datastructures import State
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     import asyncpg
 
     from trackinizer.mock_test_support import MockCall
@@ -45,7 +48,7 @@ from trackinizer.conftest import FakeEngine, make_conn, make_store, new_uuid
 from trackinizer.lib.postgres import Conn
 from trackinizer.mock_test_support import AsyncMockProtocol
 from trackinizer.sagent.journal.types import AgentMessage, stored_names
-from trackinizer.server import web
+from trackinizer.server import auth, web
 from trackinizer.server.access_policy import DefaultPolicy, Principal
 from trackinizer.server.api import auth_routes
 from trackinizer.server.api._deps import get_store
@@ -995,6 +998,33 @@ class TestRoutes:
             )
             assert graph == {"nodes": [], "edges": []}
             assert engine.conn.fetch.call_args_list[-2].args[1] == limit
+
+    @pytest.mark.asyncio
+    async def test_subscribe_ends_once_its_caller_signs_out(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        engine = FakeEngine()
+        engine.conn.fetchval = AsyncMock(return_value=True)
+        streamed: dict[str, object] = {}
+        monkeypatch.setattr(web, "iter_sse_events", partial(_streamed, streamed))
+        request = _request(_store(engine), engine)
+        _ = await web.web_subscribe(cast(Request, request), identity=_TEST_IDENTITY)
+        is_active = cast("Callable[[], Awaitable[bool]]", streamed["is_active"])
+
+        monkeypatch.setattr(
+            auth,
+            "request_user",
+            AsyncMock(return_value=_TEST_IDENTITY),
+        )
+        before = await is_active()
+        monkeypatch.setattr(
+            auth,
+            "request_user",
+            AsyncMock(side_effect=HTTPException(status_code=401)),
+        )
+
+        assert (before, await is_active()) == (True, False)
 
     @pytest.mark.asyncio
     async def test_subscribe_streams_sse(self) -> None:
@@ -3467,6 +3497,17 @@ def _neighbourhood_call(mock: AsyncMockProtocol[dict[uuid.UUID, int]]) -> MockCa
     mock.assert_awaited_once()
     assert mock.await_args is not None
     return mock.await_args
+
+
+def _streamed(
+    streamed: dict[str, object],
+    engine: object,
+    **kwargs: object,
+) -> list[bytes]:
+    """Stand in for a stream: note what it was handed, and send nothing."""
+    del engine
+    streamed.update(kwargs)
+    return []
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import uuid
 
 from fastapi import HTTPException
 
+from trackinizer.server import auth
 from trackinizer.server.access_policy import ChangePings, Principal
 from trackinizer.server.api._deps import get_assistant, get_chat_orgs, get_store
 from trackinizer.server.audience import SessionReader, TranscriptPings, caller_reader
@@ -20,6 +21,7 @@ from trackinizer.wire.audience import AUDIENCES
 
 if TYPE_CHECKING:
     from fastapi import FastAPI, Request
+    from starlette.requests import HTTPConnection
 
     from trackinizer.server.auth import AuthIdentity
     from trackinizer.server.config import Assistant
@@ -238,4 +240,33 @@ def asker_reader(request: Request, asker: Asker) -> SessionReader:
         orgs=get_chat_orgs(request),
         assistant="" if assistant is None else assistant.email,
         hosted_domain=asker.hosted_domain,
+    )
+
+
+# Asked again of a socket or a stream that outlives the request that opened it: a key
+# since revoked, a cookie expired or signed out (``auth.end_session``), or a disabled
+# account no longer opens it, so it ends. Its handshake is the one it opened with.
+async def still_signed_in(
+    connection: HTTPConnection,
+    *,
+    identity: AuthIdentity,
+) -> bool:
+    """Whether ``connection``, authenticated again, is still ``identity``.
+
+    Args:
+      connection: The request or socket handshake, whose cookie or key is read again.
+      identity: Who it was opened as.
+
+    Returns:
+      signed_in: Whether it is still the same account, by the same key, or by a
+        browser when it was opened by one.
+
+    """
+    try:
+        now = await auth.request_user(connection)
+    except HTTPException:
+        return False
+    return (
+        now.api_key_id == identity.api_key_id
+        and now.email.lower() == identity.email.lower()
     )

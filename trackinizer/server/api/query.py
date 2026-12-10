@@ -9,7 +9,7 @@ web-facing SSE (``/api/web/subscribe``) and the search routes live in
 from __future__ import annotations
 
 from dataclasses import fields
-from functools import cache
+from functools import cache, partial
 from typing import TYPE_CHECKING, Annotated, Literal, cast, get_args, get_type_hints
 
 import asyncio
@@ -37,6 +37,7 @@ from trackinizer.server.api.session_identity import (
     change_pings,
     hidden_session,
     request_principal,
+    still_signed_in,
     transcript_reader,
 )
 from trackinizer.server.auth import AuthIdentity, require_role
@@ -600,7 +601,11 @@ async def change_log_stream_route(
     )
     engine = cast(DatabaseEngine, state_data["engine"])
     return StreamingResponse(
-        iter_sse_events(engine, hears=(await change_pings(request, identity)).hears),
+        iter_sse_events(
+            engine,
+            hears=(await change_pings(request, identity)).hears,
+            is_active=partial(still_signed_in, request, identity=identity),
+        ),
         media_type="text/event-stream",
     )
 

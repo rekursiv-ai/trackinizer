@@ -35,6 +35,7 @@ from trackinizer.server.api._deps import (
 )
 from trackinizer.server.api._origin import is_strictly_same_origin
 from trackinizer.server.api._routes_shared import request_engine, require_instance
+from trackinizer.server.api.session_identity import still_signed_in
 from trackinizer.server.api.terminal_routes import StarletteSocket
 from trackinizer.server.api.tool_access import tool_access
 from trackinizer.server.host_auth import request_host
@@ -171,7 +172,7 @@ async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
         return
     if api_key_id is None:
         # Before the first await: the sweep may ask it from then on.
-        connection.signed_in = partial(_still_signed_in, websocket, asker=owner)
+        connection.signed_in = partial(still_signed_in, websocket, identity=identity)
     _logger.info(
         "tool connection opened: connection=%s host=%s host_id=%s asker=%s key=%s",
         connection.id,
@@ -380,19 +381,4 @@ def _own_browser(websocket: WebSocket, *, email: str) -> bool:
         not auth_is_disabled(websocket)
         and is_strictly_same_origin(websocket)
         and not is_service_address(email)
-    )
-
-
-# Asked by each sweep of a browser's tool connection, as a key's is asked whether the key
-# still lives: its cookie, read again, may have expired or be another person's now.
-async def _still_signed_in(websocket: WebSocket, *, asker: str) -> bool:
-    """Whether the socket's browser, authenticated again, is still the asker's own."""
-    try:
-        identity = await auth.request_user(websocket)
-    except HTTPException:
-        return False
-    return (
-        identity.api_key_id is None
-        and identity.email.lower() == asker
-        and _own_browser(websocket, email=identity.email)
     )

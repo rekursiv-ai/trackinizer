@@ -38,6 +38,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, cast
 from urllib.parse import quote
@@ -70,6 +71,7 @@ from trackinizer.server.api._routes_shared import parse_fields
 from trackinizer.server.api.session_identity import (
     change_pings,
     request_principal,
+    still_signed_in,
     transcript_reader,
 )
 from trackinizer.server.auth import AuthIdentity, current_user, require_role
@@ -837,6 +839,7 @@ async def web_subscribe(
         iter_sse_events(
             _state(request).engine,
             hears=(await change_pings(request, identity)).hears,
+            is_active=partial(still_signed_in, request, identity=identity),
         ),
         media_type="text/event-stream",
     )

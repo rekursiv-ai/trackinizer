@@ -758,6 +758,23 @@ def _gated(*, browser: bool = False) -> tuple[Inbound, ToolRelay]:
     return inbound, relay
 
 
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (HTTPException(status_code=403, detail={"message": "not yours"}), "not yours"),
+        (HTTPException(status_code=403, detail={"code": "x"}), ""),
+        (HTTPException(status_code=403, detail="plain"), "plain"),
+        (NotFoundError("host is not registered"), "host is not registered"),
+    ],
+    ids=["a message", "no message", "a string", "not found"],
+)
+def test_a_refused_socket_is_told_the_refusals_own_message(
+    error: HTTPException | NotFoundError,
+    reason: str,
+) -> None:
+    assert tool_routes._close_reason(error) == reason
+
+
 if __name__ == "__main__":
     from trackinizer.lib.testing.runner import test_main
 

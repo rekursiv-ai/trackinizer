@@ -6,7 +6,7 @@ Houses inquiry delete too: ``DELETE /api/inquiries/{id}`` is defined in
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
@@ -19,7 +19,7 @@ import logging
 import time
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient as FastAPITestClient
 from hypothesis import (
     given,
@@ -40,7 +40,7 @@ from trackinizer.conftest import (
     queue_field_rows,
     set_field_row,
 )
-from trackinizer.server import web
+from trackinizer.server import auth, web
 from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import conftest, edit, query
 from trackinizer.server.api.app import app
@@ -808,6 +808,33 @@ class TestRoutes:
 
         assert (str(hidden) in opened, str(shown) in opened) == (False, True)
         assert (str(hidden) in staffed, str(shown) in staffed) == (True, True)
+
+    @pytest.mark.asyncio
+    async def test_the_change_stream_ends_once_its_caller_signs_out(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        identity = conftest.make_test_identity()
+        engine = FakeEngine()
+        engine.conn.fetchval = AsyncMock(return_value=True)
+        served = FastAPI()
+        served.state.engine = engine
+        served.state.store, _ = make_store(engine.conn)
+        streamed: dict[str, object] = {}
+        monkeypatch.setattr(query, "iter_sse_events", partial(_streamed, streamed))
+        request = Request({"type": "http", "app": served, "headers": []})
+        _ = await query.change_log_stream_route(request, identity)
+        is_active = cast("Callable[[], Awaitable[bool]]", streamed["is_active"])
+
+        monkeypatch.setattr(auth, "request_user", AsyncMock(return_value=identity))
+        before = await is_active()
+        monkeypatch.setattr(
+            auth,
+            "request_user",
+            AsyncMock(side_effect=HTTPException(status_code=401)),
+        )
+
+        assert (before, await is_active()) == (True, False)
 
     def test_subscribe_routes_share_wire_shape(self) -> None:
         """``/api/change_log/stream`` and ``/api/web/subscribe`` emit identical bytes.
@@ -1809,6 +1836,17 @@ async def _purged(
     async with engine.acquire() as conn, tx(conn):
         await conn.execute("DELETE purged")
     return target_id
+
+
+def _streamed(
+    streamed: dict[str, object],
+    engine: object,
+    **kwargs: object,
+) -> list[bytes]:
+    """Stand in for a stream: note what it was handed, and send nothing."""
+    del engine
+    streamed.update(kwargs)
+    return []
 
 
 if __name__ == "__main__":
