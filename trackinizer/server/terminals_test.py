@@ -484,6 +484,7 @@ async def test_the_sweep_closes_a_browser_no_longer_signed_in_and_keeps_its_shel
     )
     term.signed_in = asked
     term.direct_until = 5.0
+    await world.relay.from_daemon(term, Frame.OUTPUT, b"$ ")
 
     await world.relay.sweep()
 
@@ -494,7 +495,7 @@ async def test_the_sweep_closes_a_browser_no_longer_signed_in_and_keeps_its_shel
         (None, None, [wire_terminals.CLOSE_REFUSED]) if out else (browser, asked, [])
     )
     # Its direct channel, if any, is taken back: the daemon drops it on ROUTE relay.
-    route = wire_terminals.encode_route(wire_terminals.ROUTE_RELAY, term.ring.end)
+    route = wire_terminals.encode_route(wire_terminals.ROUTE_RELAY, 2)
     assert (world.relay.terminal(term.id), host.sent, host.closed) == (
         term,
         [(Frame.ROUTE, route)] if out else [],
@@ -502,6 +503,44 @@ async def test_the_sweep_closes_a_browser_no_longer_signed_in_and_keeps_its_shel
     )
     assert (f"terminal {term.id}: sign-in unknown" in caplog.text) is (
         answer == "unknown"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_takeover_during_the_sweeps_question_keeps_the_new_browser() -> None:
+    """The sweep's answer is about the browser it asked, not one attached since.
+
+    The old browser is signed out. While its question is out, a signed-in browser
+    takes the terminal over, as ``terminal_web_socket`` does: its own question, then
+    the attach. The old one's no closes neither the new one nor its link.
+    """
+    world = _World()
+    term, host, first = await world.live()
+    second = _Socket()
+    asked, answered = asyncio.Event(), asyncio.Event()
+
+    async def first_signed_out() -> bool:
+        asked.set()
+        _ = await answered.wait()
+        return False
+
+    term.signed_in = first_signed_out
+    still = AsyncMock(return_value=True)
+    sweeping = asyncio.create_task(world.relay.sweep())
+    _ = await asked.wait()
+    term.signed_in = still
+    await world.relay.attach_browser(term, second, offset=0)
+    del host.sent[:]
+
+    answered.set()
+    await sweeping
+
+    assert first.closed == [wire_terminals.CLOSE_TAKEN_OVER]
+    assert (term.browser, term.signed_in, second.closed, host.sent) == (
+        second,
+        still,
+        [],
+        [],
     )
 
 

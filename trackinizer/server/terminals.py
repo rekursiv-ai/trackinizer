@@ -718,8 +718,13 @@ class TerminalRelay:
                 if code is not None:
                     await self._to_daemon(term, Frame.STOP, b"")
                     await self.end(term, code=code)
-                elif term.browser is not None and not await self._signed_in(term):
-                    browser = term.browser
+                elif (
+                    (browser := term.browser) is not None
+                    and not await self._signed_in(term)
+                    # A browser that took the terminal over while it was asked is
+                    # signed in by its own question, not this one's answer.
+                    and term.browser is browser
+                ):
                     await self.detach_browser(term, browser)
                     await self._close(browser, wire_terminals.CLOSE_REFUSED)
             except Exception:
