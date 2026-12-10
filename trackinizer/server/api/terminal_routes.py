@@ -42,7 +42,7 @@ from trackinizer.server.api._routes_shared import (
 )
 from trackinizer.server.api.host_runs_routes import live_sessions, named_runs
 from trackinizer.server.api.hosts_routes import HostName, fetch_hosts
-from trackinizer.server.api.session_identity import request_principal
+from trackinizer.server.api.session_identity import request_principal, still_signed_in
 from trackinizer.server.api.tool_access import serves_tools
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.host_auth import current_host, request_host
@@ -445,6 +445,8 @@ async def terminal_web_socket(websocket: WebSocket, terminal_id: UUID) -> None:
     ):
         await socket.close(wire_terminals.CLOSE_REFUSED)
         return
+    # Before the first await: the sweep may ask it from then on.
+    term.signed_in = partial(still_signed_in, websocket, identity=identity)
     await relay.attach_browser(term, socket, offset=attach[1])
     try:
         while (frame := await _read_frame(socket)) is not None:
@@ -453,7 +455,7 @@ async def terminal_web_socket(websocket: WebSocket, terminal_id: UUID) -> None:
             if not await relay.from_browser(term, *frame):
                 break
     finally:
-        relay.detach_browser(term, socket)
+        await relay.detach_browser(term, socket)
         await socket.close(wire_terminals.CLOSE_REFUSED)
 
 
@@ -489,10 +491,10 @@ async def terminal_daemon_socket(
     try:
         await request_host(websocket, host_id)
         await require_instance(websocket, host_id, instance=instance)
-    except HTTPException as error:
+    except (HTTPException, NotFoundError) as error:
         await socket.close(
             wire_terminals.CLOSE_HOST_REVOKED
-            if error.status_code == 410
+            if isinstance(error, HTTPException) and error.status_code == 410
             else wire_terminals.CLOSE_REFUSED,
         )
         return

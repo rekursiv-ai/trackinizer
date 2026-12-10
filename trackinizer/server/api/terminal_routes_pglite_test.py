@@ -99,6 +99,17 @@ class _Peer:
                 return decode_frame(message["bytes"])
             assert message["type"] == "websocket.accept", message
 
+    async def sent(self) -> list[tuple[Frame, bytes]]:
+        """Return each frame sent to this peer so far, without waiting for more."""
+        await asyncio.sleep(0.05)  # house-ignore[sleep] -- The relay signals no send.
+        frames: list[tuple[Frame, bytes]] = []
+        while not self._outbox.empty():
+            message = self._outbox.get_nowait()
+            if message["type"] == "websocket.send":
+                assert isinstance(message["bytes"], bytes)
+                frames.append(decode_frame(message["bytes"]))
+        return frames
+
     async def close_code(self) -> int:
         """Return the code this peer was closed with."""
         while True:
@@ -804,6 +815,148 @@ async def test_the_sweep_ends_a_terminal_whose_owner_is_no_longer_a_writer(
     await relay.sweep()
 
     assert relay.terminal(terminal_id) is None
+
+
+async def test_a_browser_signed_out_types_no_more_into_its_shell(
+    world: TerminalWorld,
+) -> None:
+    """A sign-out ends the browser's socket at the next sweep; the shell waits for her.
+
+    ``auth.end_session`` refuses every cookie signed before it on each route and
+    socket, and a tool connection's sweep asks its browser again; so does this one.
+    """
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    await world.wait()
+    terminal_id, ticket = _opened(await world.open(cookie))
+    browser, daemon, tasks = await _connected(world, cookie, terminal_id, ticket)
+    browser.push(Frame.INPUT, b"before\n")
+    assert await daemon.frame() == (Frame.INPUT, b"before\n")
+    relay = terminal_relay(app)
+    await relay.sweep()
+    async with world.store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET session_generation = session_generation + 1 "
+            "WHERE id = $1",
+            ada,
+        )
+
+    await relay.sweep()
+    browser.push(Frame.INPUT, b"id\n")
+    typed = [payload for kind, payload in await daemon.sent() if kind is Frame.INPUT]
+    daemon.leave()
+    browser.leave()
+    await asyncio.gather(*tasks)
+
+    assert typed == []
+    assert await browser.close_code() == wire_terminals.CLOSE_REFUSED
+    term = relay.terminal(terminal_id)
+    assert term is not None
+    assert term.browser is None
+
+
+async def test_a_signed_out_browsers_direct_link_is_taken_back_from_the_daemon(
+    world: TerminalWorld,
+) -> None:
+    """The sweep that closes a signed-out browser sends the daemon ``ROUTE`` relay.
+
+    Input also comes on a direct (WebRTC) channel the browser negotiated over this
+    socket; the daemon drops it on ``ROUTE`` relay, as a new attach sends
+    (``terminal_direct.DirectRouter._return_to_relay``).
+    """
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    await world.wait()
+    terminal_id, ticket = _opened(await world.open(cookie))
+    browser, daemon, tasks = await _connected(world, cookie, terminal_id, ticket)
+    browser.push(Frame.INPUT, b"before\n")
+    assert await daemon.frame() == (Frame.INPUT, b"before\n")
+    async with world.store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET session_generation = session_generation + 1 "
+            "WHERE id = $1",
+            ada,
+        )
+
+    await terminal_relay(app).sweep()
+    told = await daemon.sent()
+    daemon.leave()
+    browser.leave()
+    await asyncio.gather(*tasks)
+
+    assert await browser.close_code() == wire_terminals.CLOSE_REFUSED
+    assert [
+        wire_terminals.decode_route(payload)[0]
+        for kind, payload in told
+        if kind is Frame.ROUTE
+    ] == [wire_terminals.ROUTE_RELAY]
+
+
+async def test_a_browser_whose_socket_left_has_its_direct_link_taken_back(
+    world: TerminalWorld,
+) -> None:
+    """A client that drops its socket and keeps its direct channel types no more.
+
+    Attached to nothing, it is asked no sign-in; its socket's leaving itself sends the
+    daemon ``ROUTE`` relay, on which the daemon drops the channel.
+    """
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    await world.wait()
+    terminal_id, ticket = _opened(await world.open(cookie))
+    browser, daemon, tasks = await _connected(world, cookie, terminal_id, ticket)
+    browser.push(Frame.INPUT, b"before\n")
+    assert await daemon.frame() == (Frame.INPUT, b"before\n")
+
+    browser.leave()
+    await tasks[0]
+    told = await daemon.sent()
+    term = terminal_relay(app).terminal(terminal_id)
+    daemon.leave()
+    await tasks[1]
+
+    assert term is not None
+    assert term.browser is None
+    assert [
+        wire_terminals.decode_route(payload)[0]
+        for kind, payload in told
+        if kind is Frame.ROUTE
+    ] == [wire_terminals.ROUTE_RELAY]
+
+
+async def test_the_host_socket_refuses_another_hosts_credential(
+    world: TerminalWorld,
+) -> None:
+    """Bob's live host credential on ada's host closes refused and claims nothing."""
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    await world.wait()
+    hers = world.host_id
+    terminal_id, _ = _opened(await world.open(cookie))
+    await world.join(world.cookie(await world.person("bob@x.y")), name="bobs")
+    peer = _Peer(
+        wire_terminals.HOST_TERMINAL_WS_PATH.format(
+            host_id=hers,
+            terminal_id=terminal_id,
+        ),
+        {"Authorization": f"Bearer {world.credential}"},
+    )
+
+    await terminal_routes.terminal_daemon_socket(
+        peer.websocket,
+        hers,
+        terminal_id,
+        TERMINAL_INSTANCE,
+    )
+
+    assert await peer.close_code() == wire_terminals.CLOSE_REFUSED
+    term = terminal_relay(app).terminal(terminal_id)
+    assert term is not None
+    assert term.daemon is None
 
 
 async def test_a_wait_is_clamped_to_its_ceiling_and_needs_the_current_instance(

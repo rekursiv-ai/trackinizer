@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from functools import partial
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, cast, override
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import asyncio
@@ -14,6 +16,7 @@ import pytest
 
 from trackinizer.conftest import FakeEngine, executed_sql, make_conn, new_uuid
 from trackinizer.lib.postgres import Conn, DatabaseEngine
+from trackinizer.server import notify
 from trackinizer.server.notify import (
     NOTIFICATION_BUFFER,
     NOTIFY_CHANNEL,
@@ -262,6 +265,7 @@ class TestPingAudience:
             async for frame in iter_sse_events(
                 cast(DatabaseEngine, engine),
                 hears=hearing.hears,
+                is_active=_still_heard,
             )
         ]
 
@@ -313,6 +317,7 @@ class TestPingAudience:
                 async for frame in iter_sse_events(
                     cast(DatabaseEngine, engine),
                     hears=hearing.hears,
+                    is_active=_still_heard,
                 )
             ]
         assert frames == [b": open\n\n"]
@@ -339,6 +344,7 @@ class TestSseEvents:
                 async for frame in iter_sse_events(
                     cast(DatabaseEngine, engine),
                     hears=_HEARS_ROW.hears,
+                    is_active=_still_heard,
                 )
             ]
         # Only the well-formed payload yields a frame.
@@ -360,10 +366,123 @@ class TestSseEvents:
         # A proxy in front of production holds response headers until the first
         # body byte; a stream with no change never opened and got a 524 at 125 s.
         engine = _QueueEngine()
-        stream = iter_sse_events(cast(DatabaseEngine, engine), hears=_HEARS_ROW.hears)
+        stream = iter_sse_events(
+            cast(DatabaseEngine, engine),
+            hears=_HEARS_ROW.hears,
+            is_active=_still_heard,
+        )
         async with asyncio.timeout(1):
             assert await anext(stream) == b": open\n\n"
         await stream.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_stream_ends_at_a_keepalive_once_its_viewer_may_not_hear_it(
+        self,
+    ) -> None:
+        """Asked at each keepalive, even while changes arrive: a sign-out ends it."""
+        engine = _QueueEngine()
+        hears = AsyncMock(side_effect=[True, False])
+        stream = iter_sse_events(
+            cast(DatabaseEngine, engine),
+            hears=_HEARS_ROW.hears,
+            is_active=hears,
+            keepalive_sec=0.01,
+        )
+        async with asyncio.timeout(1):
+            frames = [frame async for frame in stream]
+
+        assert frames == [b": open\n\n", SSE_PING, SSE_PING]
+        assert hears.await_count == 2
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("keepalive_sec", "asked"),
+        [(10.0, 0), (0.0, 1)],
+        ids=["within a keepalive", "a keepalive on"],
+    )
+    async def test_a_busy_stream_is_asked_once_a_keepalive_has_passed(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        keepalive_sec: float,
+        asked: int,
+    ) -> None:
+        """A change within a keepalive is relayed unasked; a keepalive on, asked first.
+
+        The stream's clock stands still, so a change is a keepalive on only when the
+        keepalive is none.
+        """
+        monkeypatch.setattr(
+            notify,
+            "time",
+            SimpleNamespace(monotonic=partial(float, 1000)),
+        )
+        engine = _QueueEngine()
+        engine.queue.put_nowait(_payload(_ROW))
+        question = AsyncMock(return_value=True)
+        stream = iter_sse_events(
+            cast(DatabaseEngine, engine),
+            hears=_HEARS_ROW.hears,
+            is_active=question,
+            keepalive_sec=keepalive_sec,
+        )
+        async with asyncio.timeout(1):
+            frames = [await anext(stream), await anext(stream)]
+        await stream.aclose()
+
+        assert frames == [b": open\n\n", _frame(_ROW)]
+        assert question.call_count == asked
+
+    @pytest.mark.asyncio
+    async def test_a_slow_sign_in_question_holds_no_ping(self) -> None:
+        """Asked in a task of its own, as the canvas stream asks it; closing cancels it."""
+        cancelled = asyncio.Event()
+
+        async def slow() -> bool:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.set()
+            return True
+
+        stream = iter_sse_events(
+            cast(DatabaseEngine, _QueueEngine()),
+            hears=_HEARS_ROW.hears,
+            is_active=slow,
+            keepalive_sec=0.01,
+        )
+        async with asyncio.timeout(1):
+            frames = [await anext(stream), await anext(stream), await anext(stream)]
+        await stream.aclose()
+
+        assert frames == [b": open\n\n", SSE_PING, SSE_PING]
+        assert cancelled.is_set()
+
+    @pytest.mark.asyncio
+    async def test_a_sign_in_question_that_fails_ends_no_stream(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A database blip counts as a yes, as the relays count it."""
+        stream = iter_sse_events(
+            cast(DatabaseEngine, _QueueEngine()),
+            hears=_HEARS_ROW.hears,
+            is_active=AsyncMock(side_effect=OSError("database blip")),
+            keepalive_sec=0.01,
+        )
+        async with asyncio.timeout(1):
+            frames = [await anext(stream) for _ in range(4)]
+        await stream.aclose()
+
+        assert frames == [b": open\n\n", SSE_PING, SSE_PING, SSE_PING]
+        unknown = [
+            r for r in caplog.records if r.getMessage() == "stream: liveness unknown"
+        ]
+        assert unknown
+        assert {r.name for r in unknown} == {"trackinizer.server.notify"}
+        assert all(
+            isinstance(r.exc_info, tuple) and isinstance(r.exc_info[1], OSError)
+            for r in unknown
+        )
 
     @pytest.mark.asyncio
     async def test_quiet_stream_sends_keepalives_and_still_relays(self) -> None:
@@ -373,6 +492,7 @@ class TestSseEvents:
         stream = iter_sse_events(
             cast(DatabaseEngine, engine),
             hears=_HEARS_ROW.hears,
+            is_active=_still_heard,
             keepalive_sec=0.01,
         )
         async with asyncio.timeout(1):
@@ -397,6 +517,7 @@ class TestSseEvents:
         stream = iter_sse_events(
             cast(DatabaseEngine, engine),
             hears=_HEARS_ROW.hears,
+            is_active=_still_heard,
             keepalive_sec=0.01,
         )
         async with asyncio.timeout(1):
@@ -441,6 +562,7 @@ class TestSseEvents:
         stream = iter_sse_events(
             cast(DatabaseEngine, _QueueEngine()),
             hears=_HEARS_ROW.hears,
+            is_active=_still_heard,
         )
         assert await anext(stream) == b": open\n\n"
         assert await anext(stream) == SSE_PING
@@ -454,6 +576,7 @@ class TestSseEvents:
         stream = iter_sse_events(
             cast(DatabaseEngine, engine),
             hears=_HEARS_ROW.hears,
+            is_active=_still_heard,
             keepalive_sec=0.01,
         )
         async with asyncio.timeout(1):
@@ -481,6 +604,11 @@ _ROW: Final = UUID(int=1)
 
 _HEARS_ROW: Final = _Hearing(heard=frozenset({_ROW}))
 """A viewer who hears of the changes to ``_ROW`` alone."""
+
+
+async def _still_heard() -> bool:
+    """Answer that the viewer may still hear the stream."""
+    return True
 
 
 def _frame(subject: object) -> bytes:

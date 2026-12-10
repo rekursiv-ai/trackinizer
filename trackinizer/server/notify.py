@@ -11,6 +11,7 @@ from uuid import UUID
 import asyncio
 import json
 import logging
+import time
 
 from treekle import json_loads
 
@@ -201,6 +202,7 @@ async def iter_sse_events(
     engine: DatabaseEngine,
     *,
     hears: Hears,
+    is_active: Callable[[], Awaitable[bool]],
     keepalive_sec: float = 25.0,
 ) -> AsyncGenerator[bytes]:
     r"""Relay each ``NOTIFY_CHANNEL`` payload as one SSE ``data:`` frame.
@@ -216,7 +218,11 @@ async def iter_sse_events(
     The stream opens with an SSE comment and sends a ``ping`` event after every
     ``keepalive_sec`` without a frame. ``EventSource`` never shows a comment to
     the page, so the page hears the event and treats a stream silent for 2.5
-    times ``keepalive_sec`` as dead; an older page ignores it.
+    times ``keepalive_sec`` as dead; an older page ignores it. At each keepalive,
+    while changes arrive too, ``is_active`` is asked, and the stream ends on a no:
+    a viewer signed out hears no more. It is asked in a task of its own, as the
+    canvas stream asks it, so a slow answer holds no ping; one that fails counts
+    as a yes, as a relay's sweep counts it.
     A proxy in front of production holds the response headers until the first
     body byte, and the Cloudflare edge answers 524 after 125 s without one and
     cuts a stream idle for 125 s, so a quiet stream never opened in the browser.
@@ -228,6 +234,7 @@ async def iter_sse_events(
     Args:
       engine: Database connection to listen on.
       hears: Whether the viewer hears of a change.
+      is_active: Whether the viewer may still hear the stream at all.
       keepalive_sec: Longest silence before a ping; must stay
         well under the edge's 125 s idle cutoff.
 
@@ -240,6 +247,7 @@ async def iter_sse_events(
     # would cancel it, which throws into the listen generator and ends the
     # subscription.
     pending = asyncio.ensure_future(anext(payloads))
+    check: asyncio.Future[bool] | None = None
     try:
         # The bus registers a listener when its generator first runs, which is this
         # ``anext``'s first step; one pass of the loop takes it there. Saying
@@ -247,10 +255,26 @@ async def iter_sse_events(
         # everything again on every open.
         await asyncio.sleep(0)
         yield b": open\n\n"
+        asked = time.monotonic()
         while True:
-            done, _ = await asyncio.wait({pending}, timeout=keepalive_sec)
+            done, _ = await asyncio.wait(
+                {pending} if check is None else {pending, check},
+                timeout=keepalive_sec,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if check is not None and check in done:
+                if _answered_no(check):
+                    return
+                check = None
+            if check is None and (
+                not done or time.monotonic() - asked >= keepalive_sec
+            ):
+                check = asyncio.ensure_future(is_active())
+                asked = time.monotonic()
             if not done:
                 yield SSE_PING
+                continue
+            if pending not in done:
                 continue
             try:
                 payload = pending.result()
@@ -261,8 +285,10 @@ async def iter_sse_events(
             if frame:
                 yield frame
     finally:
-        pending.cancel()
-        await asyncio.wait({pending})
+        asking = {pending} if check is None else {pending, check}
+        for each in asking:
+            _ = each.cancel()
+        await asyncio.wait(asking)
         await payloads.aclose()
 
 
@@ -317,6 +343,15 @@ async def changed_id(payload: str, *, hears: Hears) -> str | None:
         return None
     heard = await hears(subject_id, ping.get("audience"), ping.get("filed", True))
     return str(subject_id) if heard else None
+
+
+def _answered_no(check: asyncio.Future[bool]) -> bool:
+    """Say whether ``check`` answered no; one that failed answered yes."""
+    error = check.exception()
+    if error is not None:
+        logging.getLogger(__name__).warning("stream: liveness unknown", exc_info=error)
+        return False
+    return not check.result()
 
 
 async def _sse_frame(payload: str, *, hears: Hears) -> bytes:
