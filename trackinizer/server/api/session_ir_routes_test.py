@@ -10,6 +10,7 @@ records route reads.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, TypedDict, cast
 from unittest.mock import AsyncMock, Mock, call
@@ -47,6 +48,7 @@ from trackinizer.server.store.session_ir import (
     AppendedPart,
     PartFile,
     RecentSessionTurn,
+    SessionHistory,
     SessionManifest,
     StalePartError,
 )
@@ -98,6 +100,16 @@ class _Part(TypedDict):
 
 class _Parts(TypedDict):
     parts: list[_Part]
+
+
+class _At(TypedDict):
+    part: int
+    idx: int
+
+
+class _History(TypedDict):
+    parts: list[_Page]
+    before: _At | None
 
 
 _CIPHERTEXT = "gAAAAABqPBiCY9-vjMraAiiOTNS8xKmaodTJ4D2l6XR2pMszVFyz"
@@ -671,6 +683,125 @@ class TestRecentTurns:
         response = client.get(f"/api/sessions/{uuid.uuid4()}/turns?limit={limit}")
 
         assert response.status_code == 400
+        read.assert_not_awaited()
+
+
+class TestHistory:
+    def test_returns_each_parts_records_and_where_the_page_before_ends(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        client, store, _engine = route_client
+        session_id = uuid.uuid4()
+        monkeypatch.setattr(
+            store,
+            "get_inquiry",
+            AsyncMock(
+                return_value=AgentSession(
+                    cli="sagent",
+                    audience="open",
+                    opened_by_api_key_id=TEST_API_KEY_ID,
+                ),
+            ),
+        )
+        read = AsyncMock(
+            return_value=SessionHistory(
+                rows=(_row(3), replace(_row(0), part=1), replace(_row(2), part=1)),
+                before=(0, 3),
+            ),
+        )
+        monkeypatch.setattr(store, "read_session_history", read)
+
+        response = client.get(
+            f"/api/sessions/{session_id}/history?of=tasks&before_part=1&before_idx=9"
+            "&limit=2",
+        )
+
+        assert response.status_code == 200, response.text
+        body = from_plain(response.json(), _History)
+        assert [
+            (part["part"], [record["idx"] for record in part["records"]])
+            for part in body["parts"]
+        ] == [(0, [3]), (1, [0, 2])]
+        assert body["before"] == {"part": 0, "idx": 3}
+        read.assert_awaited_once_with(session_id, of="tasks", before=(1, 9), limit=2)
+
+    def test_the_oldest_page_names_no_page_before_it(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        client, store, _engine = route_client
+        session_id = uuid.uuid4()
+        monkeypatch.setattr(
+            store,
+            "get_inquiry",
+            AsyncMock(
+                return_value=AgentSession(
+                    cli="sagent",
+                    audience="open",
+                    opened_by_api_key_id=TEST_API_KEY_ID,
+                ),
+            ),
+        )
+        read = AsyncMock(return_value=SessionHistory(rows=(), before=None))
+        monkeypatch.setattr(store, "read_session_history", read)
+
+        response = client.get(f"/api/sessions/{session_id}/history?of=lines")
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {"parts": [], "before": None}
+        read.assert_awaited_once_with(session_id, of="lines", before=None, limit=30)
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "of=lines&limit=0",
+            "of=lines&limit=101",
+            "of=lines&before_part=0",
+            "of=lines&before_idx=4",
+        ],
+    )
+    def test_rejects_a_bad_window(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+        query: str,
+    ) -> None:
+        """A limit out of range, or half a cursor, fails before any query runs."""
+        client, store, _engine = route_client
+        monkeypatch.setattr(
+            store,
+            "get_inquiry",
+            AsyncMock(
+                return_value=AgentSession(
+                    cli="sagent",
+                    audience="open",
+                    opened_by_api_key_id=TEST_API_KEY_ID,
+                ),
+            ),
+        )
+        read = AsyncMock(return_value=SessionHistory(rows=(), before=None))
+        monkeypatch.setattr(store, "read_session_history", read)
+
+        response = client.get(f"/api/sessions/{uuid.uuid4()}/history?{query}")
+
+        assert response.status_code == 400
+        read.assert_not_awaited()
+
+    def test_names_only_what_it_reads(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        client, store, _engine = route_client
+        read = AsyncMock(return_value=SessionHistory(rows=(), before=None))
+        monkeypatch.setattr(store, "read_session_history", read)
+
+        response = client.get(f"/api/sessions/{uuid.uuid4()}/history?of=everything")
+
+        assert response.status_code == 422
         read.assert_not_awaited()
 
 

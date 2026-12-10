@@ -68,6 +68,8 @@ SESSION_CONTENT_ROUTES: Final[frozenset[tuple[str, str]]] = frozenset(
         ("GET", "/api/sessions/{session_id}/records"),
         ("POST", "/api/sessions/{session_id}/records"),
         ("GET", "/api/sessions/{session_id}/turns"),
+        # A page of a session's lines or tasks across its parts: the records' read test.
+        ("GET", "/api/sessions/{session_id}/history"),
         # Every part's records as one file, bodies whole: the records' read test.
         ("GET", "/api/sessions/{session_id}/download"),
         # What a session's model calls used and cost, totalled from its records: it
