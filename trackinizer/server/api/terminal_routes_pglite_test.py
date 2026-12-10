@@ -7,7 +7,7 @@ test client cannot share the session event loop that owns the database.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import asyncio
 import uuid
@@ -117,6 +117,24 @@ class _Peer:
             if message["type"] == "websocket.close":
                 assert isinstance(message["code"], int)
                 return message["code"]
+
+
+class _HeldPeer(_Peer):
+    """A peer that, once told to, holds each message of one type until released."""
+
+    def __init__(self, path: str, headers: Mapping[str, str], *, hold: str) -> None:
+        self.hold = hold
+        self.holding = False
+        self.held = asyncio.Event()
+        self.release = asyncio.Event()
+        super().__init__(path, headers)
+
+    @override
+    async def _send(self, message: Message) -> None:
+        if self.holding and message["type"] == self.hold:
+            self.held.set()
+            _ = await self.release.wait()
+        await super()._send(message)
 
 
 def _browser_peer(world: TerminalWorld, cookie: str, terminal_id: uuid.UUID) -> _Peer:
@@ -887,6 +905,52 @@ async def test_a_signed_out_browsers_direct_link_is_taken_back_from_the_daemon(
     await asyncio.gather(*tasks)
 
     assert await browser.close_code() == wire_terminals.CLOSE_REFUSED
+    assert [
+        wire_terminals.decode_route(payload)[0]
+        for kind, payload in told
+        if kind is Frame.ROUTE
+    ] == [wire_terminals.ROUTE_RELAY]
+
+
+async def test_a_stalled_daemon_delays_no_browser_close(world: TerminalWorld) -> None:
+    """The leaving browser is closed while its ROUTE still waits on the daemon's socket."""
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    await world.wait()
+    terminal_id, ticket = _opened(await world.open(cookie))
+    browser = _browser_peer(world, cookie, terminal_id)
+    daemon = _HeldPeer(
+        wire_terminals.HOST_TERMINAL_WS_PATH.format(
+            host_id=world.host_id,
+            terminal_id=terminal_id,
+        ),
+        {"Authorization": f"Bearer {world.credential}"},
+        hold="websocket.send",
+    )
+    tasks = [
+        asyncio.create_task(_run_browser(browser, terminal_id)),
+        asyncio.create_task(_run_host(daemon, world, terminal_id)),
+    ]
+    browser.push(Frame.ATTACH, _attach(ticket))
+    assert (await browser.frame())[0] is Frame.ACK
+    browser.push(Frame.INPUT, b"before\n")
+    assert await daemon.frame() == (Frame.INPUT, b"before\n")
+    daemon.holding = True
+
+    # A second ATTACH breaks the protocol, so the route leaves its loop.
+    browser.push(Frame.ATTACH, _attach(ticket))
+    try:
+        code = await asyncio.wait_for(browser.close_code(), 0.5)
+    except TimeoutError:
+        code = None
+    daemon.release.set()
+    await tasks[0]
+    told = await daemon.sent()
+    daemon.leave()
+    await tasks[1]
+
+    assert code == wire_terminals.CLOSE_REFUSED
     assert [
         wire_terminals.decode_route(payload)[0]
         for kind, payload in told

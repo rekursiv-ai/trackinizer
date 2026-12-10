@@ -455,8 +455,8 @@ async def terminal_web_socket(websocket: WebSocket, terminal_id: UUID) -> None:
             if not await relay.from_browser(term, *frame):
                 break
     finally:
-        await relay.detach_browser(term, socket)
         await socket.close(wire_terminals.CLOSE_REFUSED)
+        await relay.detach_browser(term, socket)
 
 
 @router.websocket(HOST_TERMINAL_WS_PATH)
