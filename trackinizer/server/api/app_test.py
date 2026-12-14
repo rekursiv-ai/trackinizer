@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Final, Protocol, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
@@ -57,7 +58,7 @@ from trackinizer.wire.wire_daemon import JOIN_PATH
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
     from pathlib import Path
 
     from starlette.types import Receive, Scope, Send
@@ -291,7 +292,6 @@ def test_a_bare_app_has_the_servers_handling_and_state_but_no_route() -> None:
         None,
         None,
     )
-    assert built.router.lifespan_context is lifespan
     assert built.routes == []
     # Starlette's ``State`` answers any attribute as ``Any``.
     deployment = cast(object, built.state.deployment)
@@ -300,6 +300,28 @@ def test_a_bare_app_has_the_servers_handling_and_state_but_no_route() -> None:
     assert deployment.manifests == {}
     assert isinstance(canvas, Canvas)
     assert canvas.catalog() == default_canvas().catalog()
+
+
+@pytest.mark.asyncio
+async def test_a_bare_app_runs_the_servers_lifespan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # FastAPI wraps the lifespan it is given in one of its own (0.168), so the bare app's
+    # is told by what it runs, not by identity.
+    ran: list[FastAPI] = []
+
+    @asynccontextmanager
+    async def recorded(served: FastAPI) -> AsyncGenerator[None]:
+        ran.append(served)
+        yield
+
+    monkeypatch.setattr(app, "lifespan", recorded)
+    built = app.bare_app()
+
+    async with built.router.lifespan_context(built):
+        pass
+
+    assert ran == [built]
 
 
 def _raising(error: Exception) -> Callable[[], Awaitable[None]]:
