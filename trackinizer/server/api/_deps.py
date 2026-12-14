@@ -535,10 +535,10 @@ def _jsonable(value: object) -> object:
     """Convert one value -- and everything under it -- to JSON-shaped data."""
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         result: dict[str, object] = {}
-        for field in dataclasses.fields(value):
+        for member in dataclasses.fields(value):
             # Dataclass reflection returns Any; this cast establishes the recursive boundary.
-            field_value = cast(object, getattr(value, field.name))
-            result[field.name] = _jsonable(field_value)
+            field_value = cast(object, getattr(value, member.name))
+            result[member.name] = _jsonable(field_value)
         return result
     if isinstance(value, (tuple, list)):
         # Tuples become lists: the projection fields (edges, ``labels``,
