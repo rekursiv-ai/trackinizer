@@ -25,6 +25,7 @@ from trackinizer.conftest import FakeEngine, make_store
 from trackinizer.lib.postgres import PoolAcquireTimeoutError
 from trackinizer.server.access_policy import AccessDeniedError
 from trackinizer.server.api import app, daemon_routes, meta_routes, query
+from trackinizer.server.api._deps import host_changes
 from trackinizer.server.api.app import (
     RequestLoggingMiddleware,
     _RequestLogSpan,
@@ -40,6 +41,7 @@ from trackinizer.server.api.app import (
     unique_violation_handler,
     validation_handler,
 )
+from trackinizer.server.api.daemon_routes import HostPresence
 from trackinizer.server.api.session_relay_routes import ProcessKeySweep
 from trackinizer.server.config import Config, ConfigError, ServiceKeys
 from trackinizer.server.route_iter import iter_routes
@@ -715,16 +717,24 @@ async def test_lifespan_sweeps_the_terminals_tool_connections_and_live_sessions(
     relays: list[object] = [call.args[0] for call in sweeping.call_args_list]
     assert [type(relay) for relay in relays] == [
         TerminalRelay,
+        HostPresence,
         ToolRelay,
         ProcessKeySweep,
     ]
+    # Presence writes the silent hosts offline, from the rows, with the terminals' relay.
+    presence = relays[1]
+    assert isinstance(presence, HostPresence)
+    assert (presence.engine, presence.terminals) == (engine, relays[0])
+    assert presence.changes is host_changes(fastapi_app)
     # The live sessions' relay is swept, then the process keys it holds none of.
-    swept = relays[2]
+    swept = relays[3]
     assert isinstance(swept, ProcessKeySweep)
     assert (type(swept.relay), swept.store) == (SessionRelay, store)
-    # Tool connections are swept as the configuration says; the rest as terminals are.
+    # Tool connections are swept as the configuration says, presence every 5 s; the rest
+    # as terminals are.
     assert [call.kwargs for call in sweeping.call_args_list] == [
         {},
+        {"interval_sec": 5.0},
         {"interval_sec": 7.0},
         {},
     ]

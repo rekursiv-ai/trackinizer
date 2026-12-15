@@ -977,6 +977,17 @@ def test_the_first_wait_says_the_host_became_ready() -> None:
     assert world.relay.arrive(uuid.UUID(int=9))
 
 
+def test_a_lapsed_wait_is_told_once_and_the_next_wait_is_ready_again() -> None:
+    world = _World()
+    assert world.relay.arrive(_HOST)
+    assert world.relay.lapsed() == []
+    world.clock.now += wire_terminals.WAIT_LEASE_SEC + 1
+
+    assert world.relay.lapsed() == [_HOST]
+    assert world.relay.lapsed() == []
+    assert world.relay.arrive(_HOST)
+
+
 @pytest.mark.asyncio
 async def test_a_wait_with_nothing_queued_returns_none_and_an_open_is_offered_once() -> (
     None

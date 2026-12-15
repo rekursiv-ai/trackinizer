@@ -169,6 +169,11 @@ async def _nothing() -> None:
     """Do nothing while a socket is attached."""
 
 
+def _no_host(host_id: UUID) -> None:
+    """Tell no one of a host's runs changing."""
+    del host_id
+
+
 _PROCESS_FRAMES: Final = pydantic.TypeAdapter[ProcessFrame](ProcessFrame)
 """Reads one frame a process sends."""
 
@@ -236,6 +241,8 @@ class SessionRelay:
         yet, held while it starts or waiting on its socket, each at most one frame:
         8 MiB, four frames, room for a few lines with a file each, sent while an agent
         starts or works. Counted by inputs alone, 256 frames (512 MiB) could wait.
+      runs_changed: Told the host whose runs (:meth:`processes`) a process moved in or
+        out of, or whose state moved: its owner's host list reads differently.
 
     """
 
@@ -247,7 +254,9 @@ class SessionRelay:
         viewer_bytes: int = 4 * MAX_FRAME_BYTES,
         held_inputs: int = 256,
         input_bytes: int = 4 * MAX_FRAME_BYTES,
+        runs_changed: Callable[[UUID], None] = _no_host,
     ) -> None:
+        self._runs_changed = runs_changed
         self._kept_bytes = kept_bytes
         self._viewer_lag = viewer_lag
         self._viewer_bytes = viewer_bytes
@@ -971,6 +980,12 @@ class SessionRelay:
                 )
             ):
                 del self._sessions[session_id]
+                if (
+                    live.host_id is not None
+                    and process is not None
+                    and _stoppable(process)
+                ):
+                    self._runs_changed(live.host_id)
 
     def _attach(
         self,
@@ -1235,6 +1250,8 @@ class SessionRelay:
         ):
             line = ProcessLine(process=process)
             self._fan_out(live, line, size=len(line.model_dump_json().encode()))
+            if live.host_id is not None:
+                self._runs_changed(live.host_id)
 
     def _take_back_offer(self, live: _Session) -> None:
         """Forget a start no daemon has taken yet."""

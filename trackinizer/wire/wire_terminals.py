@@ -59,6 +59,7 @@ not import ``server`` / ``trax`` / fastapi (see ``import_purity_test``).
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Final, Literal
 
 import uuid
@@ -340,6 +341,9 @@ class TerminalHost(BaseModel):
     tools: bool = False
     """Its facts say its daemon serves tools: to an agent's ``RemoteTool``, and to its
     owner's browser, which reads the host's files with them."""
+
+    last_seen: datetime | None = None
+    """Its daemon's last heartbeat or join; ``None`` for one never joined."""
 
 
 class LiveTerminal(BaseModel):

@@ -54,6 +54,7 @@ from trackinizer.server.api._deps import (
     host_idle_sec,
     hosts_changed,
     hosts_follower,
+    session_relay,
     tag_kind,
     tag_row,
     terminal_relay,
@@ -81,6 +82,7 @@ from trackinizer.types.inquiries import (
     WebResult,
     WebSearch,
 )
+from trackinizer.wire.wire_session_relay import ProcessSpec
 from trackinizer.wire.wire_tools import ToolMux
 
 
@@ -427,6 +429,41 @@ async def test_a_stream_follows_its_openers_hosts_and_none_with_authentication_o
 
     app.state.config = Config(auth_disabled=True)
     assert hosts_follower(_request(app), owner="ada@example.com") is None
+
+
+@pytest.mark.asyncio
+async def test_a_run_change_bumps_its_hosts_owner() -> None:
+    """The relay tells the host; the app reads its owner after the request, and bumps."""
+    app = FastAPI()
+    store, engine = make_store()
+    app.state.store = store
+    app.state.later = Later(sleep=_no_wait)
+    engine.conn.fetchval.return_value = "ada@example.com"
+    host = uuid4()
+    since = host_changes(app).version("ada@example.com")
+
+    _ = session_relay(app).start(
+        uuid4(),
+        ProcessSpec(login_host="laptop"),
+        process_id=uuid4(),
+        host_id=host,
+        host="lab-box",
+        token=f"key-{host.hex}",
+        remote=False,
+        watcher=False,
+    )
+
+    async with asyncio.timeout(5):
+        moved = await host_changes(app).wait("ada@example.com", since=since, wait_sec=5)
+    assert moved == since + 1
+    read = engine.conn.fetchval.call_args
+    assert read is not None
+    assert read.args == ("SELECT owner FROM hosts WHERE id = $1", host)
+
+
+async def _no_wait(delay_sec: float) -> None:
+    """Wait for nothing."""
+    del delay_sec
 
 
 class TestTheTerminalHub:

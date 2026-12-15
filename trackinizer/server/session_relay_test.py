@@ -2999,6 +2999,58 @@ async def test_a_viewer_of_nothing_leaves_nothing_behind() -> None:
     assert relay._sessions == {}
 
 
+async def test_each_process_move_tells_its_host() -> None:
+    """A run starting, attaching or ending changes its host's listing; a line does not."""
+    told: list[UUID] = []
+    relay = SessionRelay(runs_changed=told.append)
+    viewer = _Viewer(relay)
+    _ = await viewer.next()
+    _ = _start(relay)
+    _ = await viewer.process()
+    assert told == [_HOST]
+    socket = _Socket()
+    served = await _attached(relay, viewer, socket)
+    await _ready(viewer, socket)
+    assert told == [_HOST] * 2
+
+    socket.push(1000)
+    await served
+
+    assert (await viewer.process()).state == "detached"
+    assert told == [_HOST] * 3
+
+
+async def test_forgetting_a_dropped_process_tells_its_host() -> None:
+    """A run detached by a drop is still listed until the relay forgets it."""
+    told: list[UUID] = []
+    relay = SessionRelay(runs_changed=told.append)
+    lines = relay.lines(_SESSION, allowed=_always)
+    _ = await anext(lines)
+    _ = _start(relay)
+    _ = await anext(lines)
+    socket = _Socket()
+    served = _serve(relay, socket)
+    _ = await anext(lines)
+    # Up once its agent says what it does; a socket closing before that is a start's.
+    socket.push(_STATE)
+    assert await anext(lines) == _STATE
+    socket.push(1006)
+    await served
+    await lines.aclose()
+    dropped = relay.process(_SESSION)
+    assert dropped is not None
+    assert dropped.reason == "disconnected"
+    assert relay.processes(_HOST) == [dropped]
+    told.clear()
+
+    relay.forget_idle(keyed=frozenset())
+
+    assert relay.processes(_HOST) == []
+    assert told == [_HOST]
+    relay.forget_idle(keyed=frozenset())
+    assert told == [_HOST]
+
+
 if __name__ == "__main__":
     from trackinizer.lib.testing.runner import test_main
 

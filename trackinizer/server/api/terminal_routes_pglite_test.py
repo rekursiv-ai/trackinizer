@@ -7,6 +7,7 @@ test client cannot share the session event loop that owns the database.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING, override
 
 import asyncio
@@ -29,9 +30,16 @@ from trackinizer.server.api.conftest import (
     TerminalWorld,
     refusal_detail_code,
 )
+from trackinizer.server.api.daemon_routes import HostPresence, daemon_left
 from trackinizer.server.config import Assistant, Config
 from trackinizer.wire import wire_terminals
-from trackinizer.wire.wire_daemon import ENROLL_PATH, JOIN_PATH, REVOKE_PATH
+from trackinizer.wire.wire_daemon import (
+    ENROLL_PATH,
+    HEARTBEAT_PATH,
+    JOIN_PATH,
+    OFFLINE_AFTER_SEC,
+    REVOKE_PATH,
+)
 from trackinizer.wire.wire_hosts import HOSTS_PATH
 from trackinizer.wire.wire_terminals import HostsVersion, TerminalHosts
 
@@ -436,7 +444,11 @@ async def test_the_listing_names_every_live_terminal_of_the_canvas_with_its_surf
         (await world.call("GET", path, headers=world.browser(cookie))).json(),
         dict[str, object],
     )
-    assert before["hosts"] == [
+    # When it was last seen is the join's time, which its own test reads.
+    assert [
+        {name: value for name, value in host.items() if name != "last_seen"}
+        for host in from_plain(before["hosts"], list[dict[str, object]])
+    ] == [
         {
             "name": "gx10",
             "status": "online",
@@ -792,6 +804,148 @@ async def test_a_hosts_first_terminal_wait_wakes_its_owners_wait(
     assert [host["terminal_ready"] for host in hosts] == [True]
     await world.wait()
     assert host_changes(app).version("ada@x.y") == since + 1
+
+
+async def test_the_presence_sweep_lets_a_silent_host_go_and_a_heartbeat_brings_it_back(
+    world: TerminalWorld,
+) -> None:
+    """The sweep writes it offline once and tells its owner; its next beat re-claims it."""
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    async with world.store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE hosts SET last_heartbeat = now() - make_interval(secs => $2) "
+            "WHERE id = $1",
+            world.host_id,
+            OFFLINE_AFTER_SEC + 1,
+        )
+    since = host_changes(app).version("ada@x.y")
+    sweep = HostPresence(
+        engine=world.store.engine,
+        changes=host_changes(app),
+        terminals=terminal_relay(app),
+    )
+
+    await sweep.sweep()
+    await sweep.sweep()
+
+    assert await _instance_and_status(world, cookie) == (None, "offline")
+    assert host_changes(app).version("ada@x.y") == since + 1
+    beat = await world.call(
+        "POST",
+        HEARTBEAT_PATH.format(host_id=world.host_id),
+        headers=world.host_headers(),
+        body={"instance": str(TERMINAL_INSTANCE), "daemon_version": "t"},
+    )
+    assert beat.status_code == 200, beat.text
+    assert await _instance_and_status(world, cookie) == (TERMINAL_INSTANCE, "online")
+    assert host_changes(app).version("ada@x.y") == since + 2
+
+
+async def test_the_presence_sweep_tells_the_owner_a_terminal_lease_ran_out(
+    world: TerminalWorld,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    relay = terminal_relay(app)
+    monkeypatch.setattr(relay, "lapsed", lambda: [world.host_id])
+    since = host_changes(app).version("ada@x.y")
+
+    await HostPresence(
+        engine=world.store.engine,
+        changes=host_changes(app),
+        terminals=relay,
+    ).sweep()
+
+    assert host_changes(app).version("ada@x.y") == since + 1
+    assert await _instance_and_status(world, cookie) == (TERMINAL_INSTANCE, "online")
+
+
+async def test_a_daemon_that_left_lets_its_host_go_unless_another_instance_holds_it(
+    world: TerminalWorld,
+) -> None:
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    since = host_changes(app).version("ada@x.y")
+    newer = uuid.uuid4()
+    async with world.store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE hosts SET daemon_instance = $2 WHERE id = $1",
+            world.host_id,
+            newer,
+        )
+
+    await daemon_left(
+        world.store.engine,
+        host_changes(app),
+        world.host_id,
+        instance=TERMINAL_INSTANCE,
+    )
+
+    assert await _instance_and_status(world, cookie) == (newer, "online")
+    assert host_changes(app).version("ada@x.y") == since
+    await daemon_left(
+        world.store.engine,
+        host_changes(app),
+        world.host_id,
+        instance=newer,
+    )
+    assert await _instance_and_status(world, cookie) == (None, "offline")
+    assert host_changes(app).version("ada@x.y") == since + 1
+
+
+async def test_the_listing_says_when_each_host_was_last_seen(
+    world: TerminalWorld,
+) -> None:
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    async with world.store.engine.acquire() as conn:
+        seen = await conn.fetchval(
+            "SELECT last_heartbeat FROM hosts WHERE id = $1",
+            world.host_id,
+        )
+
+    (host,) = from_plain(
+        from_plain(
+            (
+                await world.call(
+                    "GET",
+                    wire_terminals.TERMINAL_HOSTS_PATH,
+                    headers=world.browser(cookie),
+                )
+            ).json(),
+            dict[str, object],
+        )["hosts"],
+        list[dict[str, object]],
+    )
+    assert datetime.fromisoformat(from_plain(host["last_seen"], str)) == seen
+
+
+async def _instance_and_status(
+    world: TerminalWorld,
+    cookie: str,
+) -> tuple[uuid.UUID | None, object]:
+    """Return the host's stored daemon instance and the status its listing says."""
+    async with world.store.engine.acquire() as conn:
+        instance = await conn.fetchval(
+            "SELECT daemon_instance FROM hosts WHERE id = $1",
+            world.host_id,
+        )
+    listed = await world.call(
+        "GET",
+        wire_terminals.TERMINAL_HOSTS_PATH,
+        headers=world.browser(cookie),
+    )
+    (host,) = from_plain(
+        from_plain(listed.json(), dict[str, object])["hosts"],
+        list[dict[str, object]],
+    )
+    return from_plain(instance, uuid.UUID, default=None), host["status"]
 
 
 async def test_every_terminal_route_and_both_sockets_refuse_a_server_without_auth(
