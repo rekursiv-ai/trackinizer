@@ -392,6 +392,7 @@ async def test_host_listing_filters_owner_sorts_and_includes_canvas_terminals(
         "name": "gx10",
         "owner": _IDENTITY.email,
         "status": "online",
+        "last_heartbeat": created,
         "confirmed_at": created,
         "facts": {"clis": ["claude"], "tools": True},
         "last_run_cwd": "~/work",

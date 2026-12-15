@@ -27,6 +27,7 @@ import pytest
 from trackinizer.conftest import make_store
 from trackinizer.server import auth
 from trackinizer.server.api import tool_routes
+from trackinizer.server.api._deps import host_changes
 from trackinizer.server.api.app import ROUTERS
 from trackinizer.server.api.idempotency import ChangeIdMiddleware
 from trackinizer.server.api.terminal_routes import StarletteSocket
@@ -83,6 +84,7 @@ def _app(monkeypatch: pytest.MonkeyPatch, relay: ToolRelay) -> FastAPI:
     app.state.tool_relay = relay
     monkeypatch.setattr(tool_routes, "request_host", AsyncMock())
     monkeypatch.setattr(tool_routes, "require_instance", AsyncMock())
+    monkeypatch.setattr(tool_routes, "daemon_left", AsyncMock())
     monkeypatch.setattr(
         auth,
         "request_user",
@@ -465,6 +467,29 @@ def test_binary_frames_cross_the_mux_and_daemon_disconnect_ends_the_agent(
         daemon.close()
         assert _close_code(agent) == wire_terminals.CLOSE_DAEMON_LOST
     assert relay._connections == {}
+
+
+def test_a_daemon_mux_that_ends_says_its_instance_left_and_a_refused_one_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its socket closing is the fast sign the daemon is gone; a second socket's is not."""
+    app = _app(monkeypatch, _relay())
+    left = AsyncMock()
+    monkeypatch.setattr(tool_routes, "daemon_left", left)
+    with TestClient(app) as client:
+        with (
+            client.websocket_connect(_DAEMON),
+            client.websocket_connect(_DAEMON) as extra,
+        ):
+            assert _close_code(extra) == wire_terminals.CLOSE_REFUSED
+            left.assert_not_awaited()
+        _ = client.get("/")
+
+    left.assert_awaited_once()
+    assert left.await_args is not None
+    assert left.await_args.args[2:] == (_HOST,)
+    assert left.await_args.kwargs == {"instance": _INSTANCE}
+    assert left.await_args.args[1] is host_changes(app)
 
 
 def test_daemon_mux_checks_host_credentials_and_rejects_an_extra_socket(

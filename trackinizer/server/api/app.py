@@ -67,6 +67,7 @@ from trackinizer.server.api._deps import (
     tool_relay,
 )
 from trackinizer.server.api.addons_routes import app_deployment
+from trackinizer.server.api.daemon_routes import HostPresence
 from trackinizer.server.api.idempotency import ChangeIdMiddleware
 from trackinizer.server.api.session_relay_routes import ProcessKeySweep
 from trackinizer.server.auth import seed_no_auth_user
@@ -214,6 +215,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             # crashed), so a dead agent stops showing as live.
             tasks.append(asyncio.create_task(session_reaper_loop(app.state.store)))
             tasks.append(asyncio.create_task(sweep_loop(terminal_relay(app))))
+            tasks.append(
+                asyncio.create_task(
+                    sweep_loop(
+                        HostPresence(
+                            engine=engine,
+                            changes=host_changes(app),
+                            terminals=terminal_relay(app),
+                        ),
+                        interval_sec=5.0,
+                    ),
+                ),
+            )
             tasks.append(
                 asyncio.create_task(
                     sweep_loop(tool_relay(app), interval_sec=config.tool_sweep_sec),

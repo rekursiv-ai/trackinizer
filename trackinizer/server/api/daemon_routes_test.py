@@ -9,6 +9,7 @@ refusal sends nothing further.
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import asyncio
@@ -19,7 +20,13 @@ from treekle import from_plain
 
 import pytest
 
-from trackinizer.conftest import executed_sql, make_conn, set_field_row
+from trackinizer.conftest import (
+    executed_sql,
+    make_conn,
+    make_store,
+    queue_field_rows,
+    set_field_row,
+)
 from trackinizer.server.api import daemon_routes
 from trackinizer.server.api._deps import host_changes
 from trackinizer.server.api.app import app
@@ -30,7 +37,9 @@ from trackinizer.server.api.conftest import (
 )
 from trackinizer.server.api.daemon_routes import (
     HostOwnedError,
+    HostPresence,
     claim_host,
+    daemon_left,
     issue_enrollment,
     unregister_host,
 )
@@ -42,6 +51,7 @@ from trackinizer.server.host_auth import (
     parse_credential,
     parse_enrollment,
 )
+from trackinizer.server.host_changes import HostChanges
 from trackinizer.server.session_relay import SessionRelay
 from trackinizer.server.terminals import TerminalRelay
 from trackinizer.server.tool_relay import ToolRelay
@@ -512,8 +522,7 @@ def test_heartbeat_locks_the_host_then_checks_the_credential_then_updates_the_ro
 ) -> None:
     client, _, engine = route_client
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(engine.conn, _credential_row(credential))
-    engine.conn.fetchval.side_effect = [TEST_USER_EMAIL, True, _BEAT]
+    _beats(engine, credential)
 
     response = _heartbeat(client, credential.token, facts={"cpus": 4})
 
@@ -521,21 +530,25 @@ def test_heartbeat_locks_the_host_then_checks_the_credential_then_updates_the_ro
     assert from_plain(response.json(), dict[str, str]) == {
         "server_time": "2026-10-07T12:00:00Z",
     }
-    lookup = engine.conn.fetchrow.call_args
-    assert lookup is not None
+    lookup, lock = engine.conn.fetchrow.call_args_list
     sql = lookup.args[0]
     assert isinstance(sql, str)
     assert "FROM host_credentials c JOIN hosts m ON m.id = c.host_id" in sql
     assert "WHERE c.id = $1" in sql
     assert "revoked_at IS NULL" not in sql
     assert lookup.args[1:] == (credential.id,)
-    lock, live, beat = engine.conn.fetchval.call_args_list
+    live, beat = engine.conn.fetchval.call_args_list
     # The lock comes first, so a revoke in flight has committed before the check
-    # reads the credential, and the update cannot land after it.
+    # reads the credential, and the update cannot land after it. It reads whether the
+    # host was online, by the listing's rule.
     sql = lock.args[0]
     assert isinstance(sql, str)
     assert "FROM hosts WHERE id = $1 FOR UPDATE" in sql
-    assert lock.args[1:] == (_HOST_ID,)
+    assert (
+        "daemon_instance IS NOT NULL "
+        "AND last_heartbeat > now() - make_interval(secs => $2) AS online"
+    ) in sql
+    assert lock.args[1:] == (_HOST_ID, OFFLINE_AFTER_SEC)
     sql = live.args[0]
     assert isinstance(sql, str)
     assert "FROM host_credentials WHERE id = $1 AND revoked_at IS NULL" in sql
@@ -570,8 +583,7 @@ def test_a_heartbeat_tells_an_outdated_daemon_only_when_it_can_read_that(
     client, _, engine = route_client
     monkeypatch.setattr(daemon_routes, "MIN_DAEMON_VERSION", "0.2")
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(engine.conn, _credential_row(credential))
-    engine.conn.fetchval.side_effect = [TEST_USER_EMAIL, True, _BEAT]
+    _beats(engine, credential)
 
     response = _heartbeat(client, credential.token, daemon_version=daemon_version)
 
@@ -587,8 +599,7 @@ def test_a_heartbeat_the_instance_rule_refuses_is_409(
 ) -> None:
     client, _, engine = route_client
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(engine.conn, _credential_row(credential))
-    engine.conn.fetchval.side_effect = [TEST_USER_EMAIL, True, None]
+    _beats(engine, credential, beat=None)
 
     response = _heartbeat(client, credential.token)
 
@@ -599,19 +610,116 @@ def test_a_heartbeat_the_instance_rule_refuses_is_409(
     )
 
 
+# A laptop that woke beat as `keep` with no facts, so nothing told its owner's listing
+# it was back.
+def test_a_heartbeat_that_brings_a_lapsed_host_back_bumps_its_owner(
+    route_client: tuple[TestClient, Store, FakeEngine],
+) -> None:
+    client, _, engine = route_client
+    credential = mint_secret(CREDENTIAL_PREFIX)
+    _beats(engine, credential, online=False)
+    before = host_changes(app).version(TEST_USER_EMAIL)
+
+    response = _heartbeat(client, credential.token)
+
+    assert response.status_code == 200
+    assert host_changes(app).version(TEST_USER_EMAIL) == before + 1
+
+
+def test_a_steady_heartbeat_bumps_nothing(
+    route_client: tuple[TestClient, Store, FakeEngine],
+) -> None:
+    client, _, engine = route_client
+    credential = mint_secret(CREDENTIAL_PREFIX)
+    _beats(engine, credential, count=2)
+    before = host_changes(app).version(TEST_USER_EMAIL)
+
+    beats = [_heartbeat(client, credential.token) for _ in range(2)]
+
+    assert [beat.status_code for beat in beats] == [200, 200]
+    assert host_changes(app).version(TEST_USER_EMAIL) == before
+
+
+@pytest.mark.asyncio
+async def test_a_daemon_that_left_lets_go_only_its_own_instance_and_tells_the_owner() -> (
+    None
+):
+    store, engine = make_store()
+    engine.conn.fetchval.side_effect = ["ada@x.y", None]
+    changes = HostChanges()
+    since = changes.version("ada@x.y")
+
+    for _ in range(2):
+        await daemon_left(
+            store.engine,
+            changes,
+            _HOST_ID,
+            instance=uuid.UUID(_INSTANCE),
+        )
+
+    assert changes.version("ada@x.y") == since + 1
+    let_go = engine.conn.fetchval.call_args
+    assert let_go is not None
+    assert let_go.args == (
+        (
+            "UPDATE hosts SET daemon_instance = NULL "
+            "WHERE id = $1 AND daemon_instance = $2 RETURNING owner"
+        ),
+        _HOST_ID,
+        uuid.UUID(_INSTANCE),
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_presence_sweep_writes_silent_hosts_offline_and_tells_each_owner_once() -> (
+    None
+):
+    """Over the rule's own edge, plus each host whose terminal lease ran out."""
+    store, engine = make_store()
+    engine.conn.fetch.side_effect = [
+        [{"owner": "ada@x.y"}, {"owner": None}],
+        [{"owner": "ada@x.y"}, {"owner": "bob@x.y"}],
+    ]
+    changes = HostChanges()
+    since = {who: changes.version(who) for who in ("ada@x.y", "bob@x.y")}
+    # The relay's one part the sweep asks of.
+    terminals = cast(TerminalRelay, SimpleNamespace(lapsed=lambda: [_HOST_ID]))
+
+    await HostPresence(
+        engine=store.engine,
+        changes=changes,
+        terminals=terminals,
+    ).sweep()
+
+    assert {who: changes.version(who) - at for who, at in since.items()} == {
+        "ada@x.y": 1,
+        "bob@x.y": 1,
+    }
+    silent, unready = engine.conn.fetch.call_args_list
+    assert silent.args == (
+        (
+            "UPDATE hosts SET daemon_instance = NULL "
+            "WHERE daemon_instance IS NOT NULL "
+            "AND last_heartbeat < now() - make_interval(secs => $1) "
+            "RETURNING owner"
+        ),
+        OFFLINE_AFTER_SEC,
+    )
+    assert unready.args == ("SELECT owner FROM hosts WHERE id = ANY($1)", [_HOST_ID])
+
+
 def test_a_take_passes_the_instance_rule_by_and_a_release_only_lets_go(
     route_client: tuple[TestClient, Store, FakeEngine],
 ) -> None:
     client, _, engine = route_client
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(engine.conn, _credential_row(credential))
-    engine.conn.fetchval.side_effect = [TEST_USER_EMAIL, True, _BEAT] * 2
+    _beats(engine, credential, count=2)
 
     take = _heartbeat(client, credential.token, claim="take")
     release = _heartbeat(client, credential.token, claim="release")
 
     assert (take.status_code, release.status_code) == (200, 200)
-    took, let_go = engine.conn.fetchval.call_args_list[2::3]
+    took, let_go = engine.conn.fetchval.call_args_list[1::2]
     assert took.args[-1] is True
     sql = let_go.args[0]
     assert isinstance(sql, str)
@@ -625,14 +733,13 @@ def test_a_heartbeat_whose_credential_was_revoked_meanwhile_is_410_and_writes_no
 ) -> None:
     client, _, engine = route_client
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(engine.conn, _credential_row(credential))
-    engine.conn.fetchval.side_effect = [TEST_USER_EMAIL, False]
+    _beats(engine, credential, live=False)
 
     response = _heartbeat(client, credential.token)
 
     assert response.status_code == 410
     assert from_plain(response.json(), dict[str, str])["detail"] == "host_revoked"
-    assert engine.conn.fetchval.call_count == 2
+    assert engine.conn.fetchval.call_count == 1
     assert executed_sql(engine.conn)[-1] == "ROLLBACK"
 
 
@@ -641,8 +748,7 @@ def test_last_used_is_written_by_the_first_authenticated_request_only(
 ) -> None:
     client, _, engine = route_client
     credential = mint_secret(CREDENTIAL_PREFIX)
-    set_field_row(engine.conn, _credential_row(credential))
-    engine.conn.fetchval.side_effect = [TEST_USER_EMAIL, True, _BEAT] * 2
+    _beats(engine, credential, count=2)
 
     _heartbeat(client, credential.token)
     _heartbeat(client, credential.token)
@@ -999,6 +1105,24 @@ def _join(
             "facts": facts or {},
         },
     )
+
+
+def _beats(
+    engine: FakeEngine,
+    credential: MintedSecret,
+    *,
+    online: bool = True,
+    count: int = 1,
+    live: bool = True,
+    beat: datetime | None = _BEAT,
+) -> None:
+    """Answer ``count`` heartbeats: the credential, the host locked, live, and beat."""
+    queue_field_rows(
+        engine.conn,
+        *[_credential_row(credential), {"owner": TEST_USER_EMAIL, "online": online}]
+        * count,
+    )
+    engine.conn.fetchval.side_effect = [live, beat] * count if live else [live]
 
 
 def _heartbeat(

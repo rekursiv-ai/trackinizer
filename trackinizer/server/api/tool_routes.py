@@ -30,11 +30,13 @@ from fastapi import APIRouter, HTTPException, WebSocket
 from trackinizer.server import auth
 from trackinizer.server.api._deps import (
     auth_is_disabled,
+    get_host_changes,
     get_tool_line_bytes,
     get_tool_relay,
 )
 from trackinizer.server.api._origin import is_strictly_same_origin
 from trackinizer.server.api._routes_shared import request_engine, require_instance
+from trackinizer.server.api.daemon_routes import daemon_left
 from trackinizer.server.api.session_identity import still_signed_in
 from trackinizer.server.api.terminal_routes import StarletteSocket
 from trackinizer.server.api.tool_access import tool_access
@@ -188,6 +190,8 @@ async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
 async def tools_daemon_mux(websocket: WebSocket, host_id: UUID, instance: UUID) -> None:
     """Serve the current daemon's shared tools socket.
 
+    Its closing lets the host go, as a release does, unless another instance holds it.
+
     Args:
       websocket: The outbound link, authenticated by its host bearer.
       host_id: Which host the bearer authenticates.
@@ -224,6 +228,13 @@ async def tools_daemon_mux(websocket: WebSocket, host_id: UUID, instance: UUID) 
         await refuse(wire_terminals.CLOSE_REFUSED, "invalid daemon tool frame")
     else:
         if served:
+            # Not when the server stops: that cancels the serve, which returns nothing.
+            await daemon_left(
+                request_engine(websocket),
+                get_host_changes(websocket),
+                host_id,
+                instance=instance,
+            )
             await socket.close(wire_terminals.CLOSE_ENDED)
         else:
             await refuse(

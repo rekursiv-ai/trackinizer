@@ -264,6 +264,18 @@ class TerminalRelay:
         self._waited[host_id] = self._clock()
         return became_ready
 
+    def lapsed(self) -> list[UUID]:
+        """Forget each host whose daemon stopped waiting past the lease; return them.
+
+        Returns:
+          hosts: The hosts no longer ready since the last call, each named once.
+
+        """
+        gone = [host for host in self._waited if not self.ready(host)]
+        for host in gone:
+            del self._waited[host]
+        return gone
+
     # Held in memory only, as every terminal is: after a restart a host's clock starts
     # at the restart, so an idle rule built on it acts at most that much late.
     def idle_sec(self, host_id: UUID) -> float:

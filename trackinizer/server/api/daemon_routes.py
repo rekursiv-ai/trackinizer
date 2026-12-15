@@ -5,13 +5,15 @@ A writer may enroll a host of their own the same way: it is theirs (``owner``) a
 personal, so only they and admins see it. A remote agent service the configuration
 names enrolls so under its service account, and its host is confirmed at once. The daemon joins with the token, once, and
 receives a host credential. It then heartbeats with that credential, and its
-host reads online until it has been silent for 180 seconds or has released it.
+host reads online until it has been silent for 180 seconds, has released it, or its
+tools socket closed (``daemon_left``); ``HostPresence`` writes the silent ones offline.
 An admin, or the owner, revokes the host; the credential's row is kept, so every
 daemon route then answers it 410 instead of 401.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated
 from uuid import UUID
@@ -21,6 +23,7 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from treekle import from_plain
 
+from trackinizer.lib.postgres import DatabaseEngine
 from trackinizer.server.api._deps import (
     get_remote_agent_services,
     get_session_relay,
@@ -46,7 +49,9 @@ from trackinizer.server.host_auth import (
     mint_secret,
     parse_enrollment,
 )
+from trackinizer.server.host_changes import HostChanges
 from trackinizer.server.notify import tx
+from trackinizer.server.terminals import TerminalRelay
 from trackinizer.types.errors import ConflictError
 from trackinizer.wire.wire_daemon import (
     CREDENTIAL_PREFIX,
@@ -77,7 +82,9 @@ if TYPE_CHECKING:
 __all__ = [
     "AnotherDaemonConnectedError",
     "HostOwnedError",
+    "HostPresence",
     "claim_host",
+    "daemon_left",
     "enroll_host_route",
     "heartbeat_host_route",
     "issue_enrollment",
@@ -294,14 +301,21 @@ async def heartbeat_host_route(
         # Lock first and check second, as separate statements: a revoke in flight
         # holds this row until it commits, and only a statement that starts after the
         # lock sees its commit. The write then cannot land after the revoke cleared
-        # the daemon.
-        owner = from_plain(
-            await conn.fetchval(
-                "SELECT owner FROM hosts WHERE id = $1 FOR UPDATE",
-                host.host_id,
-            ),
-            str,
-            default=None,
+        # the daemon. Whether it read online is the listing's rule (`fetch_hosts`).
+        locked = await conn.fetchrow(
+            "SELECT owner, daemon_instance IS NOT NULL "
+            "AND last_heartbeat > now() - make_interval(secs => $2) AS online "
+            "FROM hosts WHERE id = $1 FOR UPDATE",
+            host.host_id,
+            OFFLINE_AFTER_SEC,
+        )
+        owner = (
+            None if locked is None else from_plain(locked["owner"], str, default=None)
+        )
+        was_online = locked is not None and from_plain(
+            locked["online"],
+            bool,
+            default=False,
         )
         live = await conn.fetchval(
             "SELECT EXISTS (SELECT 1 FROM host_credentials "
@@ -339,15 +353,84 @@ async def heartbeat_host_route(
         return HeartbeatResponse(server_time=from_plain(beat, datetime))
     if beat is None:
         raise AnotherDaemonConnectedError("another daemon is connected")
-    # A heartbeat says its facts only when they changed; the rest of it moves only
-    # whether the host reads online, which is its link's to find, not the listing's.
-    if body.facts is not None:
+    # A heartbeat says its facts only when they changed; else it moves the listing only
+    # when it brings back a host that lapsed, or that the presence sweep let go.
+    if body.facts is not None or not was_online:
         hosts_changed(request, owner=owner)
     return HeartbeatResponse(
         server_time=from_plain(beat, datetime),
         daemon_outdated=older_than(body.daemon_version, oldest=MIN_DAEMON_VERSION)
         and not older_than(body.daemon_version, oldest=TOLERANT_DAEMON_VERSION),
     )
+
+
+# As a release does: a host no instance holds reads offline, and the next heartbeat of
+# any instance takes it again (the heartbeat route's `daemon_instance IS NULL`).
+async def daemon_left(
+    engine: DatabaseEngine,
+    changes: HostChanges,
+    host_id: UUID,
+    *,
+    instance: UUID,
+) -> None:
+    """Let the host go, if ``instance`` still holds it, and tell its owner.
+
+    Args:
+      engine: The database.
+      changes: The owners' host-list versions.
+      host_id: The host whose daemon's socket closed.
+      instance: The daemon instance that served it.
+
+    """
+    async with engine.acquire() as conn:
+        owner = await conn.fetchval(
+            "UPDATE hosts SET daemon_instance = NULL "
+            "WHERE id = $1 AND daemon_instance = $2 RETURNING owner",
+            host_id,
+            instance,
+        )
+    if isinstance(owner, str):
+        changes.bump(owner)
+
+
+@dataclass(slots=True, kw_only=True)
+class HostPresence:
+    """Writes offline each host whose heartbeat ran out, and tells each owner.
+
+    The fast signs, a release and a daemon's tools socket closing, miss a daemon that
+    serves no tools and dies unheard; this sweep catches it from the stored rows, so it
+    holds across a restart. It tells the owner, too, of a host whose terminal lease
+    (the relay's own memory) ran out.
+
+    Args:
+      engine: The database.
+      changes: The owners' host-list versions.
+      terminals: The terminal relay, whose ready hosts lapse.
+
+    """
+
+    engine: DatabaseEngine
+    changes: HostChanges
+    terminals: TerminalRelay
+
+    async def sweep(self) -> None:
+        """Let go every host silent past the rule, then bump each owner once."""
+        lapsed = self.terminals.lapsed()
+        async with self.engine.acquire() as conn:
+            gone = await conn.fetch(
+                "UPDATE hosts SET daemon_instance = NULL "
+                "WHERE daemon_instance IS NOT NULL "
+                "AND last_heartbeat < now() - make_interval(secs => $1) "
+                "RETURNING owner",
+                OFFLINE_AFTER_SEC,
+            )
+            unready = await conn.fetch(
+                "SELECT owner FROM hosts WHERE id = ANY($1)",
+                lapsed,
+            )
+        for owner in {row["owner"] for row in (*gone, *unready)}:
+            if isinstance(owner, str):
+                self.changes.bump(owner)
 
 
 @router.post(REVOKE_PATH, status_code=204)

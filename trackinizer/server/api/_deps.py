@@ -278,7 +278,9 @@ def session_relay(app: FastAPI) -> SessionRelay:
     """
     relay = cast(object, getattr(app.state, "session_relay", None))
     if not isinstance(relay, SessionRelay):
-        relay = app.state.session_relay = SessionRelay()
+        relay = app.state.session_relay = SessionRelay(
+            runs_changed=functools.partial(_runs_changed, app),
+        )
     return relay
 
 
@@ -349,6 +351,22 @@ class Later:
             _logger.exception("delayed work failed")
 
 
+def later(app: FastAPI) -> Later:
+    """Return the app's delayed work, made on first use.
+
+    Args:
+      app: The application.
+
+    Returns:
+      later: The one the app holds.
+
+    """
+    held = cast(object, getattr(app.state, "later", None))
+    if not isinstance(held, Later):
+        held = app.state.later = Later()
+    return held
+
+
 def get_later(request: HTTPConnection) -> Later:
     """Return the app's delayed work, made on first use.
 
@@ -359,11 +377,7 @@ def get_later(request: HTTPConnection) -> Later:
       later: The one the app holds.
 
     """
-    app = cast("FastAPI", request.app)
-    held = cast(object, getattr(app.state, "later", None))
-    if not isinstance(held, Later):
-        held = app.state.later = Later()
-    return held
+    return later(cast("FastAPI", request.app))
 
 
 def get_assistant(request: HTTPConnection) -> Assistant | None:
@@ -650,3 +664,18 @@ async def _connection_alive(connection: ToolConnection, *, app: FastAPI) -> bool
             access.failed,
         )
     return access.failed is None
+
+
+# The relay is told inside a request or its sweep, and holds no connection: the owner is
+# read after, and a host none owns has no listing to tell.
+def _runs_changed(app: FastAPI, host_id: uuid.UUID) -> None:
+    """Bump the owner of ``host_id`` once its owner is read."""
+    _ = later(app).run(0, functools.partial(_bump_runs_owner, app, host_id))
+
+
+async def _bump_runs_owner(app: FastAPI, host_id: uuid.UUID) -> None:
+    """Read the host's owner and bump their listing."""
+    async with cast("_State", app.state).store.engine.acquire() as conn:
+        owner = await conn.fetchval("SELECT owner FROM hosts WHERE id = $1", host_id)
+    if isinstance(owner, str):
+        host_changes(app).bump(owner)

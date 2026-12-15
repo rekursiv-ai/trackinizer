@@ -244,6 +244,7 @@ async def list_terminal_hosts_route(
                     oldest=MIN_DAEMON_VERSION,
                 ),
                 "tools": serves_tools(row["facts"]),
+                "last_seen": row["last_heartbeat"],
             },
         )
         for row in mine
