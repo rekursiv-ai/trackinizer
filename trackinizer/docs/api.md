@@ -1272,7 +1272,8 @@ on open, after every applied operation, and when the partner changes (a
 session starts or ends);
 `{type: "navigate", route}`; `{type: "highlight", ids}`; `{type: "chat", hidden}`; and
 `{type: "changed", id}` for each inquiry
-id `/api/web/subscribe` relays. A record appended to a science chat's session
+id `/api/web/subscribe` relays; and the named event `hosts` (4.5) when the
+owner's own host list changes. A record appended to a science chat's session
 changes that session, so every viewer who reads its audience gets a `changed`
 frame and reads what the session gained. A comment goes out on open and after 25 s without a
 frame, and on each the server checks the user is still active and ends
@@ -2375,7 +2376,14 @@ GET /cost?deep=true          Issue subtree rollup
 event                   change
 data                    {"id":"<change_uuid>"}
 lookup                  GET /api/change_log/<uuid>
+event: ping             keep-alive after 25 s idle; data {}
+event: hosts            the caller's own host list changed; data {"t": <epoch ms>}
 ```
+
+`event: hosts` goes to `/api/web/subscribe` and to the owner's
+`/api/canvases/<uuid>/events`, never to a viewer's `/view/events` nor to
+`/api/change_log/stream`. It names no host: the client lists
+`GET /api/terminals/hosts` again. A server with authentication off sends none.
 
 ### 4.6 Naming
 

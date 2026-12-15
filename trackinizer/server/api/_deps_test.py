@@ -53,6 +53,7 @@ from trackinizer.server.api._deps import (
     host_closed,
     host_idle_sec,
     hosts_changed,
+    hosts_follower,
     tag_kind,
     tag_row,
     terminal_relay,
@@ -410,6 +411,22 @@ def test_host_changes_are_made_once_and_a_write_bumps_its_owner() -> None:
     hosts_changed(_request(app), owner=None)
 
     assert changes.version("ada@example.com") == before + 1
+
+
+@pytest.mark.asyncio
+async def test_a_stream_follows_its_openers_hosts_and_none_with_authentication_off() -> (
+    None
+):
+    app = FastAPI()
+    follower = hosts_follower(_request(app), owner="ada@example.com")
+    assert follower is not None
+    hosts_changed(_request(app), owner="ada@example.com")
+    async with asyncio.timeout(5):
+        assert await anext(follower) == host_changes(app).version("ada@example.com")
+    await follower.aclose()
+
+    app.state.config = Config(auth_disabled=True)
+    assert hosts_follower(_request(app), owner="ada@example.com") is None
 
 
 class TestTheTerminalHub:

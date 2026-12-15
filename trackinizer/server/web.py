@@ -65,7 +65,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from treekle import from_plain, json_loads
 
 from trackinizer.server.access_policy import inquiry_read_filter
-from trackinizer.server.api._deps import get_assistant, get_store, tag_row
+from trackinizer.server.api._deps import (
+    get_assistant,
+    get_store,
+    hosts_follower,
+    tag_row,
+)
 from trackinizer.server.api._regex_guard import regex_failures_as_400
 from trackinizer.server.api._routes_shared import parse_fields
 from trackinizer.server.api.session_identity import (
@@ -825,7 +830,8 @@ async def web_subscribe(
     read route (see the Auth section of ``docs/design.md``). A subscriber sees
     the id of every mutated row it reads and the SPA decides what to fetch; a
     record written to a session's transcript is relayed only to a subscriber
-    who reads that session.
+    who reads that session. A named ``hosts`` event, its data ``t`` alone, says the
+    caller's own host list changed.
 
     Args:
       request: FastAPI request object for middleware access.
@@ -840,6 +846,7 @@ async def web_subscribe(
             _state(request).engine,
             hears=(await change_pings(request, identity)).hears,
             is_active=partial(still_signed_in, request, identity=identity),
+            hosts=hosts_follower(request, owner=identity.email),
         ),
         media_type="text/event-stream",
     )

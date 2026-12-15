@@ -14332,7 +14332,7 @@
   },
   "/api/hosts/{host_id}/terminals/wait": {
    "get": {
-    "description": "Hold until the host has a terminal to open, then return it; else ``null``.\n\nThe host's own credential authenticates, as for a heartbeat. The wait is held at\nmost 25 seconds, and its arrival tells the server that the daemon serves terminals.\n\nArgs:\n  host_id: The host.\n  request: Request carrying the database engine and the terminal relay.\n  instance: The daemon instance, which must be the host's current one.\n  wait_sec: How long to hold, clamped to 25 seconds.\n\nReturns:\n  terminal: The next terminal to open, or ``None`` when none came in time.",
+    "description": "Hold until the host has a terminal to open, then return it; else ``null``.\n\nThe host's own credential authenticates, as for a heartbeat. The wait is held at\nmost 25 seconds, and its arrival tells the server that the daemon serves terminals;\none that finds the host not ready moves its owner's host-list version.\n\nArgs:\n  host_id: The host.\n  request: Request carrying the database engine and the terminal relay.\n  instance: The daemon instance, which must be the host's current one.\n  wait_sec: How long to hold, clamped to 25 seconds.\n\nReturns:\n  terminal: The next terminal to open, or ``None`` when none came in time.",
     "operationId": "terminal_wait_route_api_hosts__host_id__terminals_wait_get",
     "parameters": [
      {
@@ -20748,7 +20748,7 @@
   },
   "/api/web/subscribe": {
    "get": {
-    "description": "SSE relay of mutated inquiry ids for the SPA.\n\nForwards every ``NOTIFY_CHANNEL`` payload as ``{\"id\": \"<uuid>\"}``\nvia :func:`iter_sse_events` -- shared with ``/api/change_log/stream``\nso both routes emit one wire shape. Gated at ``viewer`` like every\nread route (see the Auth section of ``docs/design.md``). A subscriber sees\nthe id of every mutated row it reads and the SPA decides what to fetch; a\nrecord written to a session's transcript is relayed only to a subscriber\nwho reads that session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n\nReturns:\n  stream: Server-sent events of mutated node ids.",
+    "description": "SSE relay of mutated inquiry ids for the SPA.\n\nForwards every ``NOTIFY_CHANNEL`` payload as ``{\"id\": \"<uuid>\"}``\nvia :func:`iter_sse_events` -- shared with ``/api/change_log/stream``\nso both routes emit one wire shape. Gated at ``viewer`` like every\nread route (see the Auth section of ``docs/design.md``). A subscriber sees\nthe id of every mutated row it reads and the SPA decides what to fetch; a\nrecord written to a session's transcript is relayed only to a subscriber\nwho reads that session. A named ``hosts`` event, its data ``t`` alone, says the\ncaller's own host list changed.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n\nReturns:\n  stream: Server-sent events of mutated node ids.",
     "operationId": "web_subscribe_api_web_subscribe_get",
     "responses": {
      "200": {

@@ -21,7 +21,7 @@ export class FakeEventSource implements EventSourceLike {
   onopen: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
-  readonly #pings = new Set<() => void>();
+  readonly #named = { ping: new Set<() => void>(), hosts: new Set<() => void>() };
 
   constructor(url: string) {
     this.url = url;
@@ -51,13 +51,18 @@ export class FakeEventSource implements EventSourceLike {
     this.onmessage?.(new MessageEvent("message", { data }));
   }
 
-  addEventListener(_type: "ping", listener: () => void): void {
-    this.#pings.add(listener);
+  addEventListener(type: "ping" | "hosts", listener: () => void): void {
+    this.#named[type].add(listener);
   }
 
   /** The server's keep-alive event, `event: ping`. */
   ping(): void {
-    for (const listener of this.#pings) listener();
+    for (const listener of this.#named.ping) listener();
+  }
+
+  /** The server's `event: hosts`: the person's own host list changed. */
+  hosts(): void {
+    for (const listener of this.#named.hosts) listener();
   }
 
   /** The connection dropped, and the browser will reconnect by itself. */

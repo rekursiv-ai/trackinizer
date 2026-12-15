@@ -58,6 +58,8 @@ class HostIdentity:
     host_id: UUID
     name: str
     credential_id: UUID
+    owner: str | None
+    """The host's owner, whose host list it is in; ``None`` for a host none owns."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -180,7 +182,7 @@ async def request_host(request: HTTPConnection, host_id: UUID) -> HostIdentity:
         raise _unknown()
     async with request_engine(request).acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT c.secret_sha256, c.revoked_at, m.id AS host_id, m.name "
+            "SELECT c.secret_sha256, c.revoked_at, m.id AS host_id, m.name, m.owner "
             "FROM host_credentials c JOIN hosts m ON m.id = c.host_id "
             "WHERE c.id = $1",
             parsed.id,
@@ -204,6 +206,7 @@ async def request_host(request: HTTPConnection, host_id: UUID) -> HostIdentity:
         host_id=host_id,
         name=from_plain(row["name"], str),
         credential_id=parsed.id,
+        owner=from_plain(row["owner"], str, default=None),
     )
 
 

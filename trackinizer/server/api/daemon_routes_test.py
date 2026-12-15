@@ -979,6 +979,7 @@ def _credential_row(
         "revoked_at": _BEAT if revoked else None,
         "host_id": _HOST_ID,
         "name": "dev-1",
+        "owner": None,
     }
 
 
