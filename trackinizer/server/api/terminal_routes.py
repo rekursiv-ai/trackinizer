@@ -384,7 +384,8 @@ async def terminal_wait_route(
     """Hold until the host has a terminal to open, then return it; else ``null``.
 
     The host's own credential authenticates, as for a heartbeat. The wait is held at
-    most 25 seconds, and its arrival tells the server that the daemon serves terminals.
+    most 25 seconds, and its arrival tells the server that the daemon serves terminals;
+    one that finds the host not ready moves its owner's host-list version.
 
     Args:
       host_id: The host.
@@ -398,9 +399,12 @@ async def terminal_wait_route(
     """
     if auth_is_disabled(request):
         raise _forbidden()
-    await current_host(request, host_id)
+    host = await current_host(request, host_id)
     await require_instance(request, host_id, instance=instance)
     relay = get_terminal_relay(request)
+    # Marked before the bump, so a follower it wakes lists the host ready.
+    if relay.arrive(host_id):
+        hosts_changed(request, owner=host.owner)
     key = idempotency_key(request)
     return await get_replays(request).terminal_waits.run(
         None if key is None else (host_id, instance, key),

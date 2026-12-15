@@ -147,6 +147,19 @@ test("the server's ping event keeps a quiet stream alive", () => {
   expect(heard).toEqual(["open"]);
 });
 
+test("a hosts event calls hosts, never change, and keeps the stream alive", () => {
+  const { heard, listener } = recorder();
+  openStream({ ...listener, hosts: () => heard.push("hosts") }, { connect });
+  const source = FakeEventSource.last;
+  source.open();
+  for (let beat = 0; beat < 3; beat++) {
+    vi.advanceTimersByTime(60_000);
+    source.hosts();
+  }
+  expect(FakeEventSource.made).toHaveLength(1);
+  expect(heard).toEqual(["open", "hosts", "hosts", "hosts"]);
+});
+
 test("a frame keeps the stream alive as a ping does", () => {
   const { listener } = recorder();
   openStream(listener, { connect });

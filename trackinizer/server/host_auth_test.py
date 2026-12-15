@@ -156,6 +156,7 @@ def _credential_row(
         "revoked_at": revoked_at,
         "host_id": host_id,
         "name": "gx10",
+        "owner": "ada@x.y",
     }
 
 
@@ -177,12 +178,18 @@ class TestCurrentHost:
         assert (
             first
             == again
-            == HostIdentity(host_id=_HOST, name="gx10", credential_id=minted.id)
+            == HostIdentity(
+                host_id=_HOST,
+                name="gx10",
+                credential_id=minted.id,
+                owner="ada@x.y",
+            )
         )
         assert conn.fetchrow.await_args is not None
         assert conn.fetchrow.await_args.args == (
             (
-                "SELECT c.secret_sha256, c.revoked_at, m.id AS host_id, m.name "
+                "SELECT c.secret_sha256, c.revoked_at, m.id AS host_id, m.name, "
+                "m.owner "
                 "FROM host_credentials c JOIN hosts m ON m.id = c.host_id "
                 "WHERE c.id = $1"
             ),
@@ -192,6 +199,22 @@ class TestCurrentHost:
             "UPDATE host_credentials SET last_used = now() WHERE id = $1",
             minted.id,
         )
+
+    @pytest.mark.parametrize("owner", ["ada@x.y", None], ids=["owned", "no owner"])
+    @pytest.mark.asyncio
+    async def test_a_host_credential_names_its_hosts_owner(
+        self,
+        owner: str | None,
+    ) -> None:
+        """Read in the one lookup, so a host route can tell its owner's followers."""
+        minted = mint_secret(CREDENTIAL_PREFIX)
+        conn = make_conn()
+        set_field_row(conn, {**_credential_row(minted), "owner": owner})
+
+        found = await current_host(_host(conn, bearer=minted.token), _HOST)
+
+        assert found.owner == owner
+        assert conn.fetchrow.await_count == 1
 
     @pytest.mark.asyncio
     async def test_a_malformed_bearer_is_401_before_any_lookup(self) -> None:
@@ -272,6 +295,7 @@ async def test_host_identity_is_looked_up_each_time_but_last_used_is_throttled(
             "revoked_at": None,
             "host_id": host_id,
             "name": "build-box",
+            "owner": "ada@x.y",
         },
     )
     app = FastAPI()
@@ -289,6 +313,7 @@ async def test_host_identity_is_looked_up_each_time_but_last_used_is_throttled(
             host_id=host_id,
             name="build-box",
             credential_id=minted.id,
+            owner="ada@x.y",
         )
     )
     assert engine.conn.fetchrow.await_count == 2

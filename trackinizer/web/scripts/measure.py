@@ -229,8 +229,14 @@ def sample_stream(http: httpx2.Client, *, seconds: float) -> Stream:
             status = response.status_code
             if response.is_error:
                 return Stream(seconds=0.0, frames=0, distinct_ids=0, status=status)
+            # A named event (``ping``, ``hosts``) carries data that is no id.
+            named = False  # pragma: no mutate[truthiness] -- Read only as `not named`.
             for line in response.iter_lines():
-                if line.startswith("data:"):
+                if not line:
+                    named = False  # pragma: no mutate[truthiness] -- Read only as `not named`.
+                elif line.startswith("event:"):
+                    named = True
+                elif line.startswith("data:") and not named:
                     frame = json_loads(line.removeprefix("data:"), dict[str, object])
                     ids.append(from_plain(frame.get("id"), str))
                 if time.perf_counter() - start >= seconds:

@@ -250,6 +250,20 @@ class TerminalRelay:
             and self._clock() - waited <= wire_terminals.WAIT_LEASE_SEC
         )
 
+    def arrive(self, host_id: UUID) -> bool:
+        """Note that the host's daemon waits for an open now; say if it was not ready.
+
+        Args:
+          host_id: The host whose daemon is asking.
+
+        Returns:
+          became_ready: True when the host was not ready before this wait.
+
+        """
+        became_ready = not self.ready(host_id)
+        self._waited[host_id] = self._clock()
+        return became_ready
+
     # Held in memory only, as every terminal is: after a restart a host's clock starts
     # at the restart, so an idle rule built on it acts at most that much late.
     def idle_sec(self, host_id: UUID) -> float:
@@ -413,7 +427,7 @@ class TerminalRelay:
         """
         loop = asyncio.get_running_loop()
         deadline = self._clock() + wait_sec
-        self._waited[host_id] = self._clock()
+        _ = self.arrive(host_id)
         waiting = self._instances.get(host_id)
         if waiting is None or waiting[0] != instance:
             self._instances[host_id] = (instance, self._clock())

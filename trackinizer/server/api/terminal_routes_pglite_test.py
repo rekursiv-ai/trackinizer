@@ -763,6 +763,37 @@ async def test_a_host_an_agent_enrolled_opens_no_terminal_until_its_owner_confir
     assert host_changes(app).version("ada@x.y") == before + 1
 
 
+async def test_a_hosts_first_terminal_wait_wakes_its_owners_wait(
+    world: TerminalWorld,
+) -> None:
+    """Ready is the relay's memory: the wait that makes it moves the owner's version."""
+    ada = await world.person("ada@x.y")
+    cookie = world.cookie(ada)
+    await world.join(cookie)
+    since = host_changes(app).version("ada@x.y")
+    changes = f"{wire_terminals.TERMINAL_HOSTS_CHANGES_PATH}?since={since}&wait_sec=20"
+    held = asyncio.ensure_future(
+        world.call("GET", changes, headers=world.browser(cookie)),
+    )
+
+    await world.wait()
+
+    answered = await asyncio.wait_for(held, 10)
+    assert from_plain(answered.json(), dict[str, int])["version"] == since + 1
+    listed = await world.call(
+        "GET",
+        wire_terminals.TERMINAL_HOSTS_PATH,
+        headers=world.browser(cookie),
+    )
+    hosts = from_plain(
+        from_plain(listed.json(), dict[str, object])["hosts"],
+        list[dict[str, object]],
+    )
+    assert [host["terminal_ready"] for host in hosts] == [True]
+    await world.wait()
+    assert host_changes(app).version("ada@x.y") == since + 1
+
+
 async def test_every_terminal_route_and_both_sockets_refuse_a_server_without_auth(
     world: TerminalWorld,
     monkeypatch: pytest.MonkeyPatch,

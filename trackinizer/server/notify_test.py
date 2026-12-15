@@ -12,11 +12,14 @@ from uuid import UUID
 import asyncio
 import json
 
+from treekle import json_loads
+
 import pytest
 
 from trackinizer.conftest import FakeEngine, executed_sql, make_conn, new_uuid
 from trackinizer.lib.postgres import Conn, DatabaseEngine
 from trackinizer.server import notify
+from trackinizer.server.host_changes import HostChanges
 from trackinizer.server.notify import (
     NOTIFICATION_BUFFER,
     NOTIFY_CHANNEL,
@@ -528,6 +531,32 @@ class TestSseEvents:
                 frame = await anext(stream)
         assert frame == _frame(_ROW)
         await stream.aclose()
+
+    @pytest.mark.asyncio
+    async def test_the_web_stream_relays_its_callers_host_changes_as_a_named_event(
+        self,
+    ) -> None:
+        """Only the follower's own owner's bumps, as ``event: hosts`` carrying ``t`` alone."""
+        changes = HostChanges()
+        hosts = changes.follow("ada@x.y")
+        stream = iter_sse_events(
+            cast(DatabaseEngine, _QueueEngine()),
+            hears=_HEARS_ROW.hears,
+            is_active=_still_heard,
+            hosts=hosts,
+        )
+        async with asyncio.timeout(1):
+            assert await anext(stream) == b": open\n\n"
+            changes.bump("bob@x.y")
+            changes.bump("ada@x.y")
+            event = await anext(stream)
+        await stream.aclose()
+
+        name, data, end = event.decode().split("\n", 2)
+        assert (name, end) == ("event: hosts", "\n")
+        assert json_loads(data.removeprefix("data: "), dict[str, int]).keys() == {"t"}
+        with pytest.raises(StopAsyncIteration):
+            await anext(hosts)
 
     @pytest.mark.asyncio
     async def test_the_changed_ids_listen_on_the_notify_channel(self) -> None:

@@ -50,6 +50,7 @@ __all__ = [
     "TxGuard",
     "changed_id",
     "guard_transactions",
+    "hosts_event",
     "iter_changed_ids",
     "iter_sse_events",
     "notify_after_commit",
@@ -62,6 +63,21 @@ NOTIFY_CHANNEL: Final = "trackinizer"
 
 SSE_PING: Final = b"event: ping\ndata: {}\n\n"
 """The keep-alive: a named event, because ``EventSource`` never shows the page a comment."""
+
+
+# A named event, so a page's ``onmessage`` never reads it as an inquiry id; and with a
+# data line, as ``EventSource`` dispatches no event without one.
+def hosts_event() -> bytes:
+    """Return the ``hosts`` event: the stream's own host list changed; list it again.
+
+    It carries ``t``, the server's epoch milliseconds, and nothing of the hosts.
+
+    Returns:
+      event: One SSE event, ``event: hosts`` with a ``data:`` line.
+
+    """
+    return f"event: hosts\ndata: {json.dumps({'t': time.time_ns() // 1_000_000})}\n\n".encode()
+
 
 type Hears = Callable[[UUID, str | None, bool], Awaitable[bool]]
 """Whether a live stream's viewer hears of a change to an inquiry, given its id; for a
@@ -204,6 +220,7 @@ async def iter_sse_events(
     hears: Hears,
     is_active: Callable[[], Awaitable[bool]],
     keepalive_sec: float = 25.0,
+    hosts: AsyncGenerator[int] | None = None,
 ) -> AsyncGenerator[bytes]:
     r"""Relay each ``NOTIFY_CHANNEL`` payload as one SSE ``data:`` frame.
 
@@ -231,12 +248,17 @@ async def iter_sse_events(
     it reaches the stream: a client may treat a read it starts after ``open`` as
     covered from then on.
 
+    Each move of ``hosts`` is sent as :func:`hosts_event`. It must be the stream's
+    own account's follower (``HostChanges.follow``), made before the stream opens, so
+    a host write after ``open`` reaches it too. The stream closes it.
+
     Args:
       engine: Database connection to listen on.
       hears: Whether the viewer hears of a change.
       is_active: Whether the viewer may still hear the stream at all.
       keepalive_sec: Longest silence before a ping; must stay
         well under the edge's 125 s idle cutoff.
+      hosts: The viewer's own host-list versions, or None to send no ``hosts``.
 
     Yields:
       item: SSE-formatted frames (bytes with id and newline), comments and pings.
@@ -248,6 +270,7 @@ async def iter_sse_events(
     # subscription.
     pending = asyncio.ensure_future(anext(payloads))
     check: asyncio.Future[bool] | None = None
+    moved = None if hosts is None else asyncio.ensure_future(anext(hosts))
     try:
         # The bus registers a listener when its generator first runs, which is this
         # ``anext``'s first step; one pass of the loop takes it there. Saying
@@ -258,7 +281,7 @@ async def iter_sse_events(
         asked = time.monotonic()
         while True:
             done, _ = await asyncio.wait(
-                {pending} if check is None else {pending, check},
+                {each for each in (pending, check, moved) if each is not None},
                 timeout=keepalive_sec,
                 return_when=asyncio.FIRST_COMPLETED,
             )
@@ -274,6 +297,9 @@ async def iter_sse_events(
             if not done:
                 yield SSE_PING
                 continue
+            if hosts is not None and moved in done:
+                moved = asyncio.ensure_future(anext(hosts))
+                yield hosts_event()
             if pending not in done:
                 continue
             try:
@@ -285,11 +311,13 @@ async def iter_sse_events(
             if frame:
                 yield frame
     finally:
-        asking = {pending} if check is None else {pending, check}
+        asking = {each for each in (pending, check, moved) if each is not None}
         for each in asking:
             _ = each.cancel()
         await asyncio.wait(asking)
         await payloads.aclose()
+        if hosts is not None:
+            await hosts.aclose()
 
 
 async def iter_changed_ids(

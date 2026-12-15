@@ -18,7 +18,7 @@ import json
 import re
 import sys
 
-from treekle import from_plain, json_dumps, json_loads
+from treekle import ReadError, from_plain, json_dumps, json_loads
 
 import httpx2
 import pytest
@@ -176,6 +176,52 @@ def test_stream_stops_at_the_window_and_counts_only_data_frames(
             stream = sample_stream(http, seconds=2.0)
         requests.assert_called_once_with("GET", "/api/web/subscribe", timeout=ANY)
     assert stream == Stream(seconds=3.0, frames=2, distinct_ids=1, status=200)
+
+
+def test_a_frame_that_is_no_object_is_refused_as_unreadable() -> None:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        del request
+        return httpx2.Response(200, content=iter([b"data: [1]\n\n"]))
+
+    with (
+        httpx2.Client(
+            base_url="https://server",
+            transport=httpx2.MockTransport(answer),
+        ) as http,
+        pytest.raises(ReadError),
+    ):
+        _ = sample_stream(http, seconds=2.0)
+
+
+def test_named_events_are_not_counted_as_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ``ping`` or ``hosts`` event's data is no inquiry id."""
+    monkeypatch.setattr(measurement, "time", SimpleNamespace(perf_counter=lambda: 10.0))
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        del request
+        return httpx2.Response(
+            200,
+            content=iter(
+                [
+                    (
+                        b": open\n\n"
+                        b'data: {"id":"a"}\n\n'
+                        b"event: ping\ndata: {}\n\n"
+                        b'event: hosts\ndata: {"t": 1}\n\n'
+                        b'data: {"id":"b"}\n\n'
+                    ),
+                ],
+            ),
+        )
+
+    with httpx2.Client(
+        base_url="https://server",
+        transport=httpx2.MockTransport(answer),
+    ) as http:
+        stream = sample_stream(http, seconds=2.0)
+    assert stream == Stream(seconds=0.0, frames=2, distinct_ids=2, status=200)
 
 
 def test_a_quiet_stream_read_timeout_preserves_frames_already_received(

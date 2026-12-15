@@ -28,7 +28,7 @@ from starlette.datastructures import State
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     import asyncpg
 
@@ -56,6 +56,7 @@ from trackinizer.server.api.query import get_inquiry_route
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.auth import AuthIdentity, current_user
 from trackinizer.server.config import Config
+from trackinizer.server.host_changes import HostChanges
 from trackinizer.server.route_iter import iter_routes, registered_paths
 from trackinizer.server.store.search import SessionSearchHit
 from trackinizer.server.store.session_feed import WHOLE_FEED, CanvasAgents, FeedScope
@@ -152,6 +153,7 @@ class _FeedStore:
 class _State:
     store: object
     engine: object
+    host_changes: HostChanges = field(default_factory=HostChanges)
 
 
 @dataclass(slots=True, kw_only=True)
@@ -1025,6 +1027,32 @@ class TestRoutes:
         )
 
         assert (before, await is_active()) == (True, False)
+
+    @pytest.mark.asyncio
+    async def test_subscribe_carries_the_callers_host_changes_alone(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The stream follows the caller's own host list, and no other account's."""
+        engine = FakeEngine()
+        streamed: dict[str, object] = {}
+        monkeypatch.setattr(web, "iter_sse_events", partial(_streamed, streamed))
+        request = _request(_store(engine), engine)
+        _ = await web.web_subscribe(cast(Request, request), identity=_TEST_IDENTITY)
+        hosts = cast("AsyncGenerator[int] | None", streamed.get("hosts"))
+        assert hosts is not None
+        changes = request.app.state.host_changes
+
+        changes.bump("someone-else@example.com")
+        changes.bump(_TEST_IDENTITY.email)
+        changes.bump(_TEST_IDENTITY.email)
+
+        async with asyncio.timeout(5):
+            assert await anext(hosts) == changes.version(_TEST_IDENTITY.email)
+        assert changes.version(_TEST_IDENTITY.email) != changes.version(
+            "someone-else@example.com",
+        )
+        await hosts.aclose()
 
     @pytest.mark.asyncio
     async def test_subscribe_streams_sse(self) -> None:

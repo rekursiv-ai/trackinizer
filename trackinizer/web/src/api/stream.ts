@@ -14,6 +14,11 @@ export type StreamListener = {
    * proxy's 502), so the browser gave up on it. The wrapper tries again later.
    */
   readonly refuse: () => void;
+  /**
+   * The person's own host list changed (`event: hosts`, whose data names no host): read it again. A stream that
+   * dropped may have missed one, so a listener reads the hosts again on every `open` too.
+   */
+  readonly hosts?: () => void;
 };
 
 /** The part of `EventSource` the wrapper uses, so tests can pass a fake. */
@@ -22,8 +27,8 @@ export type EventSourceLike = {
   onopen: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
-  /** The server's keep-alive, `event: ping`; `onmessage` never sees it. */
-  addEventListener(type: "ping", listener: () => void): void;
+  /** The server's named events, `ping` (its keep-alive) and `hosts`; `onmessage` never sees either. */
+  addEventListener(type: "ping" | "hosts", listener: () => void): void;
   close(): void;
 };
 
@@ -36,7 +41,10 @@ export type StreamOptions = {
 };
 
 /** What `openEvents` tells its listener, besides each frame's data. */
-export type EventsListener = Pick<StreamListener, "open" | "drop" | "refuse"> & {
+export type EventsListener = Pick<
+  StreamListener,
+  "open" | "drop" | "refuse" | "hosts"
+> & {
   /** One frame's `data`, as the server wrote it. */
   readonly data: (data: unknown) => void;
 };
@@ -44,7 +52,8 @@ export type EventsListener = Pick<StreamListener, "open" | "drop" | "refuse"> & 
 /**
  * Listen to `GET /api/web/subscribe`: one frame per `change_log` row, each
  * `data: {"id": "<subject uuid>"}` with no event name or resume, plus a
- * `ping` event every 25 s idle. Returns a function that closes the stream for good.
+ * `ping` event every 25 s idle and a `hosts` event when the person's own host
+ * list changes. Returns a function that closes the stream for good.
  */
 export function openStream(
   listener: StreamListener,
@@ -56,6 +65,7 @@ export function openStream(
       open: listener.open,
       drop: listener.drop,
       refuse: listener.refuse,
+      hosts: listener.hosts,
       data: (data) => {
         const id = subjectId(data);
         // Logged, not thrown: one bad frame must not stop the stream, but a silent
@@ -135,6 +145,10 @@ export function openEvents(
       listener.data(event.data);
     };
     opened.addEventListener("ping", heard);
+    opened.addEventListener("hosts", () => {
+      heard();
+      listener.hosts?.();
+    });
     opened.onerror = () => {
       if (closed) return;
       listener.drop();

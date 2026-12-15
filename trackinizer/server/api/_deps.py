@@ -25,7 +25,7 @@ from trackinizer.wire.json_types import MutableJSON, MutableJSONValue
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from fastapi import FastAPI, Request
     from starlette.requests import HTTPConnection
@@ -222,6 +222,31 @@ def hosts_changed(request: HTTPConnection, *, owner: str | None) -> None:
     """
     if owner is not None:
         get_host_changes(request).bump(owner)
+
+
+# The caller's own account, never a canvas's or another's: a stream carries only the
+# host changes of whoever opened it.
+def hosts_follower(
+    request: HTTPConnection,
+    *,
+    owner: str,
+) -> AsyncGenerator[int] | None:
+    """Return a follower of ``owner``'s host list, for a stream ``owner`` opened.
+
+    With authentication off there is none, as no one lists hosts there.
+
+    Args:
+      request: The stream's request.
+      owner: The account that opened it.
+
+    Returns:
+      follower: Its versions (``HostChanges.follow``), taken from now; ``None`` with
+        authentication off.
+
+    """
+    return (
+        None if auth_is_disabled(request) else get_host_changes(request).follow(owner)
+    )
 
 
 def get_relay(request: Request) -> CaptureRelay:

@@ -963,6 +963,20 @@ async def test_a_wait_returns_an_open_at_once_and_marks_the_host_ready() -> None
     assert not world.relay.ready(_HOST)
 
 
+def test_the_first_wait_says_the_host_became_ready() -> None:
+    """Only a wait that finds the host not ready says so: the route bumps on it alone."""
+    world = _World()
+
+    assert world.relay.arrive(_HOST)
+    assert world.relay.ready(_HOST)
+    world.clock.now += wire_terminals.WAIT_LEASE_SEC
+    assert not world.relay.arrive(_HOST)
+    world.clock.now += wire_terminals.WAIT_LEASE_SEC + 1
+    assert not world.relay.ready(_HOST)
+    assert world.relay.arrive(_HOST)
+    assert world.relay.arrive(uuid.UUID(int=9))
+
+
 @pytest.mark.asyncio
 async def test_a_wait_with_nothing_queued_returns_none_and_an_open_is_offered_once() -> (
     None
