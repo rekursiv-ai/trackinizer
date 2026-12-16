@@ -1105,6 +1105,17 @@ class FakeClient:
         self.calls.append(("chat_window", (canvas_id,), {"hidden": hidden}))
         return {"id": str(canvas_id), "revision": 0, "visuals": []}
 
+    def share_chat(
+        self,
+        conversation_id: uuid.UUID,
+        email: str,
+        *,
+        writes: bool,
+    ) -> list[str]:
+        """Share a chat with a person."""
+        self.calls.append(("share_chat", (conversation_id, email), {"writes": writes}))
+        return [email]
+
     def set_preferences(
         self,
         canvas_id: uuid.UUID,

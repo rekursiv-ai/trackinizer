@@ -95,6 +95,7 @@ if TYPE_CHECKING:
         wire_job,
         wire_metrics,
         wire_metrics_query,
+        wire_science_chat,
         wire_session_ir,
         wire_session_relay,
         wire_sessions,
@@ -193,6 +194,8 @@ else:
     wire_variables = lazy_import("trackinizer.wire.wire_variables")
     # Same lazy-bind for ``wire_capture``: only ``capture_canvas`` touches it.
     wire_capture = lazy_import("trackinizer.wire.wire_capture")
+    # Same lazy-bind for ``wire_science_chat``: only ``share_chat`` touches it.
+    wire_science_chat = lazy_import("trackinizer.wire.wire_science_chat")
     # Same lazy-bind for ``wire_code``: only the code-store methods touch it.
     wire_code = lazy_import("trackinizer.wire.wire_code")
     # Same lazy-bind for ``wire_job``: only the ``job_*`` methods touch it.
@@ -2197,6 +2200,33 @@ class Client:
             body={"revision": 0, "operation": {"kind": "chat", "hidden": hidden}},
         )
         return dict(_require_mapping(windowed, where))
+
+    def share_chat(
+        self,
+        conversation_id: uuid.UUID,
+        email: str,
+        *,
+        writes: bool,
+    ) -> list[str]:
+        """Share a chat this key's account began with ``email``, who writes if ``writes``.
+
+        Only a service account's own key shares by key; any other is refused 403.
+
+        Args:
+          conversation_id: The chat.
+          email: The person.
+          writes: Whether they post into the chat; False reads only.
+
+        Returns:
+          shared_with: The chat's shares after, oldest first.
+
+        """
+        where = wire_science_chat.CHAT_SHARE_PATH.format(
+            conversation_id=conversation_id,
+            email=email,
+        )
+        answer = self._request("PUT", where, params={"writes": writes})
+        return [str(each) for each in _require_list(answer, where)]
 
     def capture_canvas(self, canvas_id: uuid.UUID) -> CaptureImage:
         """Ask the canvas owner's open page for a picture of the canvas.

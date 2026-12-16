@@ -70,6 +70,7 @@ from trackinizer.wire.wire_job import (
 )
 from trackinizer.wire.wire_metrics import MetricPoint
 from trackinizer.wire.wire_metrics_query import MetricMaskClause
+from trackinizer.wire.wire_science_chat import CHAT_SHARE_PATH
 from trackinizer.wire.wire_session_ir import ManifestBody, RecordBody
 from trackinizer.wire.wire_session_relay import ProcessSpec
 from trackinizer.wire.wire_sessions import SessionAgent, SessionEnd, SessionStart
@@ -1893,6 +1894,34 @@ def test_a_chat_window_reads_no_revision_and_names_the_flag() -> None:
             {"revision": 0, "operation": {"kind": "chat", "hidden": True}},
         ),
     ]
+
+
+def test_a_chat_share_puts_the_person_and_whether_they_write() -> None:
+    """A client limited to the share route sends it; an answer not a list is refused."""
+    chat = uuid.uuid4()
+    where = f"/api/chats/{chat}/shares/josh@example.com"
+    answers: list[object] = [["josh@example.com"], {"shared_with": []}]
+    seen: list[tuple[str, str, str]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append((request.method, request.url.path, request.url.query.decode()))
+        return httpx2.Response(200, json=answers.pop(0))
+
+    with Client(
+        "https://server",
+        transport=httpx2.MockTransport(handler),
+        routes=[("PUT", CHAT_SHARE_PATH)],
+    ) as client:
+        shared = client.share_chat(chat, "josh@example.com", writes=True)
+        with pytest.raises(ClientError) as malformed:
+            _ = client.share_chat(chat, "josh@example.com", writes=False)
+
+    assert shared == ["josh@example.com"]
+    assert str(malformed.value) == (
+        f"{where} returned a malformed payload: {{'shared_with': []}}"
+    )
+    # As ``hidden`` goes (``canvases``): FastAPI reads ``True`` as true.
+    assert seen == [("PUT", where, "writes=True"), ("PUT", where, "writes=False")]
 
 
 def test_a_capture_posts_once_and_returns_the_picture() -> None:
