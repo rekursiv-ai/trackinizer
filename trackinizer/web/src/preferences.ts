@@ -22,6 +22,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   terminal_colors: null,
   theme_colors: null,
   chat_side: "left",
+  chat_align: "center",
+  chat_width: 52,
   app_bar: "top",
   app_bar_width: 220,
   app_bar_folded: false,

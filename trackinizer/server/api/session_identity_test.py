@@ -61,7 +61,7 @@ async def test_require_session_returns_only_the_requested_session(
             await require_session(store, session_id)
         assert (error.value.status_code, error.value.detail) == (
             404,
-            f"unknown session {session_id}",
+            f"Session {session_id} not found",
         )
     assert seen == [session_id]
 

@@ -326,7 +326,7 @@ async def confirm_terminal_host_route(
             identity.email,
         )
     if confirmed is None:
-        raise NotFoundError(f"no host {name} of yours")
+        raise NotFoundError(f"Host {name} not found.")
     hosts_changed(request, owner=identity.email)
 
 
@@ -633,7 +633,7 @@ def _forbidden() -> HTTPException:
     return refusal(
         403,
         code=wire_terminals.TERMINAL_FORBIDDEN,
-        message="terminals are not available here",
+        message="Terminals are unavailable.",
     )
 
 
@@ -648,7 +648,7 @@ def _own_terminal(
     _require_origin(request)
     term = get_terminal_relay(request).terminal(terminal_id)
     if term is None or term.user != identity.email:
-        raise NotFoundError("no such terminal")
+        raise NotFoundError("This terminal is no longer available.")
     return term
 
 
@@ -667,7 +667,7 @@ async def _owned_host(request: Request, identity: AuthIdentity, *, name: str) ->
             OFFLINE_AFTER_SEC,
         )
     if host is None:
-        raise NotFoundError(f"no terminal-capable host {name}")
+        raise NotFoundError(f"Cannot open a terminal on {name}.")
     if not host["confirmed"]:
         raise refusal(
             409,

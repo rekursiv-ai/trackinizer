@@ -41,6 +41,8 @@ _DEFAULTS: dict[str, JsonValue] = {
     "terminal_colors": None,
     "theme_colors": None,
     "chat_side": "left",
+    "chat_align": "center",
+    "chat_width": 52,
     "app_bar": "top",
     "app_bar_width": 220,
     "app_bar_folded": False,
@@ -623,6 +625,48 @@ def test_text_sizes_take_their_whole_px_bounds(change: dict[str, JsonValue]) -> 
     ],
 )
 def test_a_text_size_past_its_bounds_or_not_whole_px_is_refused(
+    change: dict[str, JsonValue],
+) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate(change)
+
+
+def test_chat_stands_centred_52_characters_wide_until_the_user_or_their_agent_moves_it() -> (
+    None
+):
+    read = stored_preferences(None)
+    assert (read.chat_align, read.chat_width) == ("center", 52)
+    assert {"chat_align", "chat_width"} <= AGENT_KEYS
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chat_align": "left"},
+        {"chat_align": "center"},
+        {"chat_width": 40},
+        {"chat_width": 96},
+    ],
+)
+def test_chat_aligns_centre_or_left_at_a_width_in_whole_characters(
+    change: dict[str, JsonValue],
+) -> None:
+    key = next(iter(change))
+    assert Preferences.model_validate(change).model_dump()[key] == change[key]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chat_align": "right"},
+        {"chat_align": None},
+        {"chat_width": 39},
+        {"chat_width": 97},
+        {"chat_width": 52.5},
+        {"chat_width": "52"},
+    ],
+)
+def test_any_other_chat_alignment_or_width_is_refused(
     change: dict[str, JsonValue],
 ) -> None:
     with pytest.raises(pydantic.ValidationError):

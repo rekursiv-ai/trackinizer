@@ -43,13 +43,13 @@ def require_grantable(
     """
     if not identity.read_audiences.issuperset(reads):
         raise AudienceCeilingError(
-            f"the grant reads {sorted(reads)}, beyond the caller's "
-            f"{sorted(identity.read_audiences)}",
+            "You cannot grant read access to "
+            f"{', '.join(sorted(reads - identity.read_audiences))}.",
         )
     if not identity.open_audiences.issuperset(opens):
         raise AudienceCeilingError(
-            f"the grant opens into {sorted(opens)}, beyond the caller's "
-            f"{sorted(identity.open_audiences)}",
+            "You cannot grant permission to start sessions for "
+            f"{', '.join(sorted(opens - identity.open_audiences))}.",
         )
 
 

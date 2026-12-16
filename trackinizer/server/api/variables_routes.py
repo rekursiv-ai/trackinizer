@@ -101,10 +101,10 @@ async def put_variable_route(
     """
     _require_exact_name(request, name=name)
     if len(body.value.encode()) > MAX_VALUE_BYTES:
-        raise ValidationError(f"value is longer than {MAX_VALUE_BYTES} bytes")
+        raise ValidationError(f"Use a value of {MAX_VALUE_BYTES} bytes or less.")
     # An environment variable cannot hold NUL, and ``text`` cannot store it.
     if "\x00" in body.value:
-        raise ValidationError("value contains a NUL character")
+        raise ValidationError("Remove the null character from the value.")
     backend = _backend(request) if body.secret else None
     ref = SecretRef(layer="org", owner="", name=name)
     async with request_engine(request).acquire() as conn, tx(conn):
@@ -131,7 +131,9 @@ async def put_variable_route(
         if backend is not None:
             await asyncio.to_thread(backend.put, ref, body.value)
     if stored is None:
-        raise ConflictError(f"{name} is a secret; delete it first")
+        raise ConflictError(
+            f"{name} is a secret. Delete it before saving it as plain text.",
+        )
     return Response(status_code=204)
 
 
@@ -201,7 +203,7 @@ def _backend(request: Request) -> SecretBackend:
     """Return the configured secret backend, or refuse with 503."""
     backend = get_secrets(request)
     if backend is None:
-        raise HTTPException(status_code=503, detail="no secret store is configured")
+        raise HTTPException(status_code=503, detail="Secret storage is not configured.")
     return backend
 
 

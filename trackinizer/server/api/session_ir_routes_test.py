@@ -239,7 +239,7 @@ class TestReadParts:
         response = client.get(f"/api/sessions/{asked}/parts")
 
         assert response.status_code == 404
-        assert response.json() == {"detail": f"unknown session {asked}"}
+        assert response.json() == {"detail": f"Session {asked} not found"}
         read.assert_awaited_once_with(asked)
 
 

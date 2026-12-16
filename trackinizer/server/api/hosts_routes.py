@@ -247,7 +247,7 @@ async def delete_host_route(
             host["id"],
         ):
             raise HostInServiceError(
-                f"host {name!r} has a live credential; revoke it first",
+                f"Revoke access for {name} before deleting the host.",
             )
         await conn.execute("DELETE FROM hosts WHERE name = $1", name)
     hosts_changed(request, owner=from_plain(host["owner"], str, default=None))
@@ -256,7 +256,7 @@ async def delete_host_route(
 
 def absent_host(name: str) -> NotFoundError:
     """Return the error for a host that is not registered."""
-    return NotFoundError(f"host {name!r} is not registered")
+    return NotFoundError(f"Host {name} not found.")
 
 
 # Each route calls this in its body, so the role check refuses a caller first and the
@@ -348,11 +348,9 @@ def _fields(row: Record, *, viewer: AuthIdentity) -> dict[str, object]:
 def _labels(raw: Sequence[str]) -> list[str]:
     """Canonicalise labels as an Issue's are, refusing a blank or NUL one."""
     if any(not label.strip() or "\x00" in label for label in raw):
-        raise ValidationError("a label is blank or contains a NUL character")
+        raise ValidationError("Labels cannot be blank or contain a null character.")
     labels = list(canonical_strs(raw))
     for label in labels:
         if label in RESERVED_LABELS:
-            raise ValidationError(
-                f"label {label} is the server's own, and is not edited",
-            )
+            raise ValidationError(f"The {label} label is read-only.")
     return labels

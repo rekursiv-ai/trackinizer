@@ -148,7 +148,7 @@ async def stop_host_run_route(
     host_id, _ = await _host(request, identity, name=name)
     running = get_session_relay(request).processes(host_id)
     if session_id not in {process.session_id for process in running}:
-        raise NotFoundError(f"no live session {session_id} on {name}")
+        raise NotFoundError(f"This session is not running on {name}.")
     _ = await stop_process(request, session_id)
     return Response(status_code=204)
 
@@ -315,7 +315,7 @@ async def _host(
     owner = None if row is None else from_plain(row["owner"], str, default=None)
     # Another person's host reads as no host, as the confirm route has it.
     if row is None or owner is None or owner.lower() != identity.email.lower():
-        raise NotFoundError(f"no host {name} of yours")
+        raise NotFoundError(f"Host {name} not found.")
     return from_plain(row["id"], UUID), owner
 
 

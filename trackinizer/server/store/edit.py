@@ -336,9 +336,7 @@ class _EditMixin(_CascadeAuditMixin):
             try:
                 await self._update_field(conn, target_id, column, storage_value)
             except asyncpg.CheckViolationError as exc:
-                raise ConflictError(
-                    f"check constraint violated: {exc.detail or exc!s}",
-                ) from exc
+                raise ConflictError("This value is not valid for this record.") from exc
             if column == "account":
                 await self.access_policy.validate(
                     conn,
@@ -1286,9 +1284,7 @@ class _EditMixin(_CascadeAuditMixin):
                 None if new_value is None else hooks.encode(new_value),
             )
         except asyncpg.CheckViolationError as exc:
-            raise ConflictError(
-                f"check constraint violated: {exc.detail or exc!s}",
-            ) from exc
+            raise ConflictError("This value is not valid for this record.") from exc
         extra_subs = (
             cast(tuple[Inquiry.Actor, ...], working)
             if hooks.notify_old_subscribers
@@ -1446,8 +1442,7 @@ class _EditMixin(_CascadeAuditMixin):
         """
         if value is not None and value.strip() and not is_valid_source(value):
             raise ConflictError(
-                "source must be a scheme-tagged identifier '<scheme>:<rest>' "
-                f"(e.g. arXiv:2405.16391, doi:10.1/x); got {value!r}",
+                "Enter a URL or an identifier with a prefix, such as arXiv:2405.16391.",
             )
         return await self._set_field(
             target_id,

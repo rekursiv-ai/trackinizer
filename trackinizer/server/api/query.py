@@ -804,7 +804,7 @@ def _snapshot_text_fields() -> frozenset[str]:
 def _require_found[T](value: T | None) -> T:
     """Return ``value`` or raise 404 when it is ``None``."""
     if value is None:
-        raise HTTPException(status_code=404, detail="not found")
+        raise HTTPException(status_code=404, detail="Record not found")
     return value
 
 

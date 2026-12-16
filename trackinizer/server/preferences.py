@@ -50,6 +50,8 @@ ASSISTANT_KEYS: Final = frozenset(
         "terminal_colors",
         "theme_colors",
         "chat_side",
+        "chat_align",
+        "chat_width",
         "app_bar",
         "app_bar_pinned",
         "font",
@@ -406,7 +408,7 @@ class Preferences(_Strict):
 
     theme: Literal["dark", "light", "system"] = Field(
         default="dark",
-        description="The app's colours: dark, light, or whichever the system uses.",
+        description="Choose dark, light or system to match your device.",
         json_schema_extra=SETTING,
     )
     skin: Literal[
@@ -422,52 +424,64 @@ class Preferences(_Strict):
     ] = Field(
         default="default",
         description=(
-            "The app's look: default, or one of the fixed skins, each drawn in the "
-            "theme's light or dark where an app draws both; Trackinizer's own web "
-            "UI draws a fixed skin in its one palette and ignores the theme."
+            "In Trackinizer, choose default to follow the theme or a fixed skin to "
+            "use its own colors."
         ),
         json_schema_extra=SETTING,
     )
     scanlines: bool = Field(
         default=True,
-        description=(
-            "The Hacker skin's scanlines and glow, as a CRT draws them; off, its "
-            "text is crisp."
-        ),
+        description="Show scanlines and glow in the Hacker skin where supported.",
         json_schema_extra=SETTING,
     )
     terminal_colors: TerminalColors | None = Field(
         default=None,
         description=(
-            "The colours of the browser terminal and Chat's Terminal view: text, "
-            "background and bold, the 16-colour palette (ANSI 0 to 15), and whether "
-            "bold text in colours 0 to 7 shows in 8 to 15, as GNOME Terminal's "
-            "profile names them. Null follows the app's theme, its text, ground and "
-            "ANSI colours. In light mode a set on a dark background gives way to "
-            "GNOME's light one."
+            "Set text, background, bold and 16 ANSI colors for the browser terminal "
+            "and Chat's Terminal view. Use null to follow the theme. Light mode "
+            "replaces dark backgrounds and text colors with GNOME light."
         ),
         json_schema_extra=SETTING,
     )
     theme_colors: ThemeColors | None = Field(
         default=None,
         description=(
-            "Your own colours over the theme, in light and dark mode alike: ground "
-            "tints the backgrounds, lines and grey text, accent recolours buttons, "
-            "links and selection. Each shade keeps the theme's lightness, so text "
-            "stays as readable as the theme's. Null draws the theme's own."
+            "Use ground to tint backgrounds, borders and gray text, and accent for "
+            "buttons, links and selections. Both modes keep the theme's lightness. "
+            "Use null for theme colors."
         ),
         json_schema_extra=SETTING,
     )
     chat_side: Literal["left", "right"] = Field(
         default="left",
-        description="The side of the workbench Chat stands on; the sidebar takes the other.",
+        description=(
+            "Place Chat on the left or right. The sidebar moves to the opposite side."
+        ),
+        json_schema_extra=SETTING,
+    )
+    chat_align: Literal["center", "left"] = Field(
+        default="center",
+        description=(
+            "Where Chat's messages and box stand in a Chat wider than they are: "
+            "centred, or at its left edge."
+        ),
+        json_schema_extra=SETTING,
+    )
+    chat_width: int = Field(
+        default=52,
+        ge=40,
+        le=96,
+        description=(
+            "How wide Chat's messages and box run at most, in characters of Chat's "
+            "text, 40 to 96."
+        ),
         json_schema_extra=SETTING,
     )
     app_bar: Literal["top", "left"] = Field(
         default="top",
         description=(
-            "Where the app bar stands: along the top, or down the left side, where it "
-            "resizes and folds to its icons. A phone keeps it along the top."
+            "Place the app bar at the top or on the left. On phones it stays at "
+            "the top."
         ),
         json_schema_extra=SETTING,
     )
@@ -484,40 +498,36 @@ class Preferences(_Strict):
     app_bar_pinned: bool = Field(
         default=True,
         description=(
-            "Keep the app bar along the top shown; off, it hides until the pointer "
-            "nears the top edge."
+            "Keep the top app bar visible. When this is off, move the pointer to "
+            "the top edge to show it."
         ),
         json_schema_extra=SETTING,
     )
     font: Font = Field(
         default="system",
         description=(
-            "The app's text face: system, inter, ibm_plex_sans, manrope, source_sans_3, "
-            "geist, dm_sans, work_sans, public_sans, lato or nunito_sans. Code and "
-            "terminals keep their monospace; a fixed skin keeps its own face."
+            "Choose system, inter, ibm_plex_sans, manrope, source_sans_3, geist, "
+            "dm_sans, work_sans, public_sans, lato or nunito_sans. Code, terminals "
+            "and fixed skins keep their own fonts."
         ),
         json_schema_extra=SETTING,
     )
     interface_text_size: _InterfaceSize = Field(
         default=14,
-        description=(
-            "The app's text size in px, 11 to 20, on every display without its own."
-        ),
+        description="App bar text size in pixels (11 to 20).",
         json_schema_extra=SETTING,
     )
     chat_text_size: _ChatSize = Field(
         default=13,
         description=(
-            "Chat's text size in px, its messages and its box, 10 to 24, on every "
-            "display without its own."
+            "Text size for Chat messages and the message box in pixels (10 to 24)."
         ),
         json_schema_extra=SETTING,
     )
     canvas_text_size: _InterfaceSize = Field(
         default=14,
         description=(
-            "The canvas area's text size in px, every pane beside Chat, 11 to 20, on "
-            "every display without its own; terminals keep terminal_font_size."
+            "Canvas text size in pixels (11 to 20). Terminals use terminal_font_size."
         ),
         json_schema_extra=SETTING,
     )
@@ -533,56 +543,50 @@ class Preferences(_Strict):
     )
     highlight_mentions: bool = Field(
         default=True,
-        description="Light up the rows the assistant's answers mention.",
+        description="Highlight rows the assistant mentions.",
         json_schema_extra=SETTING,
     )
     terminal_font_size: str = Field(
         default="13px",
         pattern=r"^[1-9][0-9]?(\.[0-9])?(px|pt)$",
-        description=("The browser terminal's font size, in px or pt: 13px, or 16pt."),
+        description="Terminal font size in px or pt, for example 13px or 16pt.",
         json_schema_extra=SETTING,
     )
     terminal_tab_chords: bool = Field(
         default=False,
         description=(
-            "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal tabs "
-            "instead of reaching the shell (Ctrl+Shift+T, Ctrl+Shift+W and "
-            "Ctrl+Shift+PageUp/PageDown always do)."
+            "Use Ctrl+T, Ctrl+W and Ctrl+Tab to open, close and switch terminal tabs "
+            "instead of sending them to the shell. The Shift shortcuts work either "
+            "way in the installed app."
         ),
         json_schema_extra=SETTING,
     )
     keys_ctrl_p: bool = Field(
         default=True,
         description=(
-            "⌘P on a Mac, Ctrl+P elsewhere, opens Go to file… in the file explorer; "
-            "off, the browser gets it and prints the page. Ctrl+P in the box's "
-            "search of sent messages (Ctrl+R) still moves to the next match."
+            "Use ⌘P on Mac or Ctrl+P elsewhere for Go to file… instead of Print. "
+            "In sent message search (Ctrl+R), Ctrl+P always moves to the next match."
         ),
         json_schema_extra=SETTING,
     )
     keys_ctrl_c_interrupts: bool = Field(
         default=False,
         description=(
-            "Ctrl+C, on every platform and never ⌘C, interrupts the agent's turn "
-            "as Esc and Stop do, while nothing is selected and the keyboard is not "
-            "on a link, button, menu, dialog or terminal; otherwise Ctrl+C copies "
-            "as usual."
+            "Press Ctrl+C to interrupt the agent, even on Mac. Ctrl+C still copies "
+            "selected text and keeps its usual behavior in menus, dialogs and "
+            "terminals and on links and buttons. ⌘C always copies."
         ),
         json_schema_extra=SETTING,
     )
     home: Literal["graph", "empty"] = Field(
         default="graph",
-        description=(
-            "What a new workspace's canvas opens on: the graph of what is "
-            "relevant, or an empty tab."
-        ),
+        description="Open new workspaces with the graph or an empty tab.",
         json_schema_extra=SETTING,
     )
     assistant_prompt: AssistantPrompt = Field(
         default="sagent",
         description=(
-            "The native sagent prompt and canvas environment for science chats. "
-            "Hosted assistant code ignores this legacy-compatible field."
+            "Prompt for science chats. Hosted assistants ignore this setting."
         ),
         json_schema_extra=SETTING,
     )
@@ -593,57 +597,53 @@ class Preferences(_Strict):
     ] = Field(
         default="",
         description=(
-            "The folder Chat's agent starts in on a host of yours, whose skills and "
-            "AGENTS.md it loads: ~/... under your home, or a full path. Empty for your "
-            "home directory. Our cloud starts in its own home directory."
+            "Your agent starts here on your host and loads the folder's skills and "
+            "AGENTS.md. Use a full path or ~/folder. Leave blank for your home "
+            "directory. Cloud agents use their own home directory."
         ),
         json_schema_extra=SETTING,
     )
     default_host: _HostName = Field(
         default="",
         description=(
-            "The host of yours the file explorer opens on, and where a path clicked "
-            "in Chat opens. Empty for the first of your hosts it can browse."
+            "Host for the file explorer and paths opened from Chat. Leave blank to "
+            "use the first host you can browse."
         ),
         json_schema_extra=SETTING,
     )
     chat_view: ChatView = Field(
         default=_CHAT_VIEW,
         description=(
-            "How Chat draws a chat: its own lines or the terminal's rows (view), how "
-            "much of the tool calls shows (density), whether reasoning shows "
-            "(thinking), how much of a tool's output shows (output_lines), when "
-            "each line was written (times), whether each group of tool calls starts "
-            "open or folded (tool_groups), and whether the work of the agents each "
-            "tab's agent spawned shows among its lines (nested)."
+            "Choose Chat or Terminal (view), tool call detail (density), output "
+            "length (output_lines) and whether groups start collapsed (tool_groups). "
+            "Show reasoning summaries (thinking), timestamps (times) and nested "
+            "chats (nested)."
         ),
         json_schema_extra=SETTING,
     )
     autofix: bool = Field(
         default=True,
         description=(
-            "Auto-fix the pull requests your agents open or push: when one's checks "
-            "fail, its run tells the agent to fix them and push. Chat switches it for "
-            "each pull request."
+            "Ask agents to fix failing checks and push updates on pull requests "
+            "they open or update. You can change Auto-fix for each pull request in "
+            "Chat."
         ),
         json_schema_extra=SETTING,
     )
     automerge: bool = Field(
         default=False,
         description=(
-            "Turn on GitHub's auto-merge for each pull request your agents open or "
-            "push: GitHub merges it once its required checks pass and its reviews "
-            "allow, a draft once it is marked ready. Chat switches it for each pull "
-            "request."
+            "Enable GitHub auto-merge for pull requests your agents open or update. "
+            "GitHub waits for required checks, approvals and drafts marked ready. "
+            "You can change Auto-merge for each pull request in Chat."
         ),
         json_schema_extra=SETTING,
     )
     watcher: bool = Field(
         default=True,
         description=(
-            "Give each new chat's cloud agent a watcher, on the agent's own model, "
-            "that keeps it to your instructions. A chat's next start follows a "
-            "change."
+            "Use a second agent on the same model to check that your cloud agent "
+            "follows your instructions. Changes apply the next time a chat starts."
         ),
         json_schema_extra=SETTING,
     )

@@ -607,7 +607,7 @@ async def web_get(
             *params,
         )
         if row is None:
-            raise HTTPException(status_code=404, detail="not found")
+            raise HTTPException(status_code=404, detail="Record not found")
         edges = await _grouped_edges(
             conn,
             target_id,
@@ -809,7 +809,7 @@ async def web_graph(
             node_rows: list[asyncpg.Record] = []
             edge_rows: list[asyncpg.Record] = []
     if wanted and not distances:
-        raise HTTPException(status_code=404, detail="focus not found")
+        raise HTTPException(status_code=404, detail="No matching records found.")
     nodes = [_graph_node(r) for r in node_rows]
     if distances:
         for node, row in zip(nodes, node_rows, strict=True):
@@ -1614,7 +1614,7 @@ def _parse_query(q: str) -> list[tuple[str | None, str]]:
             field, _, rest = tok.partition(":")
             if field in {"title", "description"}:
                 if not rest:
-                    raise ValueError(f"empty value for field {field!r}")
+                    raise ValueError(f"Enter a search term after '{field}:'.")
                 out.append((field, rest))
                 continue
         out.append((None, tok))
@@ -1650,7 +1650,9 @@ def _build_term_clause(
             try:
                 re.compile(pattern)
             except re.error as exc:
-                raise ValueError(f"invalid regex for {query_field}: {exc}") from exc
+                raise ValueError(
+                    f"Check the regular expression for {query_field}.",
+                ) from exc
             params.append(pattern)
             ph = f"${len(params)}"
             clauses.append(f"{query_field} ~* {ph}")
@@ -1977,7 +1979,7 @@ async def _heavy_read_slot(store: Store) -> AsyncGenerator[None]:
     except TimeoutError as exc:
         raise HTTPException(
             status_code=503,
-            detail="server busy with concurrent heavy reads; retry shortly",
+            detail="The server is busy. Try again in a moment.",
             headers={"Retry-After": "2"},
         ) from exc
     try:

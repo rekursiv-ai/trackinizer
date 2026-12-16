@@ -60,7 +60,10 @@ async def test_an_app_over_64_kib_is_refused_and_leaves_the_row_alone(
         SubmitExperiment(account="tester@example.com", title="run", app=kept),
     )
 
-    with pytest.raises(ConflictError, match="check constraint"):
+    with pytest.raises(
+        ConflictError,
+        match=r"^This value is not valid for this record\.$",
+    ):
         await store.set_app(experiment_id, {"b": "x" * 65_528}, actor="scientist")
 
     assert await _row_app(store, experiment_id) == kept

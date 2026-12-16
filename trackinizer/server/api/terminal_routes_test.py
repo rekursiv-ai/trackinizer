@@ -148,7 +148,7 @@ async def test_a_host_the_caller_does_not_own_or_that_is_offline_is_not_found(
             name="gx10",
         )
 
-    assert str(missing.value) == "no terminal-capable host gx10"
+    assert str(missing.value) == "Cannot open a terminal on gx10."
 
 
 async def test_facts_list_the_clis_and_none_without_a_list() -> None:
@@ -449,7 +449,7 @@ async def test_confirm_updates_only_the_browser_owners_host(
             is None
         )
     else:
-        with pytest.raises(NotFoundError, match="no host gx10 of yours"):
+        with pytest.raises(NotFoundError, match=r"Host gx10 not found\."):
             await terminal_routes.confirm_terminal_host_route("gx10", request, human)
     assert conn.fetchval.call_args is not None
     assert conn.fetchval.call_args.args[1:] == ("gx10", human.email)

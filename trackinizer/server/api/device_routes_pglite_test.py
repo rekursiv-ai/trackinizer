@@ -883,10 +883,9 @@ async def test_a_host_another_person_owns_is_refused_and_the_code_stays_open(
     assert from_plain(refused.json(), dict[str, dict[str, str]])["detail"] == {
         "code": "device_host_owned",
         "message": (
-            "Host other-box belongs to another person on this server, so it cannot "
-            "become yours. If it is yours under another account, sign in as that "
-            "account and approve again. Otherwise deny this login, then connect devbox "
-            "again under a name of your own, such as other-box-test-user."
+            "Another account owns other-box. If it is yours, sign in with that "
+            "account and approve the request. Otherwise, reconnect devbox with a "
+            "different name, such as other-box-test-user."
         ),
     }
     async with store.engine.acquire() as conn:

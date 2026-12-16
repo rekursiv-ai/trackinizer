@@ -69,7 +69,7 @@ async def require_session(store: Store, session_id: uuid.UUID) -> AgentSession:
     """
     row = await store.get_inquiry(session_id)
     if not isinstance(row, AgentSession):
-        raise HTTPException(status_code=404, detail=f"unknown session {session_id}")
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
     return row
 
 

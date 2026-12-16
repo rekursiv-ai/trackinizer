@@ -183,7 +183,7 @@ class TestAgainstPostgres:
                 source="arXiv:2405.16391",
             ),
         )
-        with pytest.raises(ConflictError, match="scheme-tagged"):
+        with pytest.raises(ConflictError, match="an identifier with a prefix"):
             await integ_store.set_source(paper_id, "2405.16391", actor="user")
         # The pre-edit source survives the rejected write.
         paper = await integ_store.get_inquiry(paper_id)
@@ -329,7 +329,10 @@ class TestAgainstPostgres:
         issue_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="i", issue_kind=["bug"]),
         )
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             await integ_store.remove_issue_kind(issue_id, "bug", actor="alice")
         # The pre-removal state is preserved.
         issue = await integ_store.get_inquiry(issue_id)
@@ -504,7 +507,10 @@ class TestAgainstPostgres:
         rid = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="s", issue_kind=["bug"]),
         )
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             # Deliberately blank-only input: it canonicalizes to (), exercising
             # the normalize-to-empty path against the min_items CHECK.
             await integ_store.set_issue_kind(
@@ -600,7 +606,10 @@ class TestAgainstPostgres:
         rid = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="s", issue_kind=["bug"]),
         )
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             await integ_store.remove_issue_kind(rid, "bug", actor="u")
         kept = await integ_store.get_inquiry(rid)
         assert isinstance(kept, Issue)

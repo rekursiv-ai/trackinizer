@@ -136,7 +136,7 @@ async def test_an_unknown_code_is_a_404_and_stays_counted() -> None:
     assert refused.status_code == 404
     assert refused.detail == {
         "code": "device_code_unknown",
-        "message": "that code is not open; check it, or start the login again",
+        "message": "This code is invalid or expired. Check it or request a new one.",
     }
     assert _entries(request) == 1
 
@@ -152,7 +152,7 @@ async def test_a_decided_login_is_a_409_and_forgives_the_entry(status: str) -> N
     assert refused.status_code == 409
     assert refused.detail == {
         "code": "device_already_decided",
-        "message": "this login was already decided",
+        "message": "This request was already approved or denied.",
     }
     assert _entries(request) == 0
 

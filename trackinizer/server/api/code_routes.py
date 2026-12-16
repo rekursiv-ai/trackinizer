@@ -218,7 +218,7 @@ async def code_file_route(
         principal=await request_principal(request, identity),
     )
     if found is None:
-        raise HTTPException(status_code=404, detail="No such file in a code snapshot.")
+        raise HTTPException(status_code=404, detail="File not found in this snapshot.")
     return found
 
 

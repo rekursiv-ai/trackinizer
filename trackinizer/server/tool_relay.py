@@ -273,7 +273,7 @@ class ToolRelay:
             self._end(
                 connection,
                 code=wire_terminals.CLOSE_ENDED,
-                reason="the server is stopping",
+                reason="The server is shutting down.",
                 by="server",
             )
             try:
@@ -333,11 +333,7 @@ class ToolRelay:
             self._close_connections(
                 host_id,
                 entry,
-                (
-                    wire_terminals.CLOSE_HOST_REVOKED,
-                    "the host was revoked, or joined again",
-                    "revoke",
-                ),
+                (wire_terminals.CLOSE_HOST_REVOKED, "The host disconnected.", "revoke"),
             )
 
     def _close_connections(
@@ -361,7 +357,7 @@ class ToolRelay:
                 self._end(
                     connection,
                     code=wire_terminals.CLOSE_REFUSED,
-                    reason="no longer allowed: what opened this tool connection no longer holds",
+                    reason="Access to this tool connection has ended.",
                     by="sweep",
                 )
 
@@ -403,7 +399,7 @@ class ToolRelay:
             self._end(
                 connection,
                 code=wire_terminals.CLOSE_REFUSED,
-                reason="the server could not go on relaying this tool connection",
+                reason="The tool connection failed.",
                 by="server",
                 cause=type(error).__name__,
             )
@@ -435,7 +431,9 @@ class ToolRelay:
             )
             >= self._streams
         ):
-            raise ToolConnectionEndError("the host has reached its tool stream limit")
+            raise ToolConnectionEndError(
+                "All tool connections are in use. Try again later.",
+            )
         connection.reserved = True
         try:
             async with asyncio.timeout(10.0):
@@ -530,7 +528,11 @@ _REASON_BYTES: Final = 123
 """The most a websocket close frame's reason holds."""
 
 _AGENT_LEFT: Final = (wire_terminals.CLOSE_ENDED, "the agent left", "agent")
-_DAEMON_LEFT: Final = (wire_terminals.CLOSE_DAEMON_LOST, "the daemon left", "daemon")
+_DAEMON_LEFT: Final = (
+    wire_terminals.CLOSE_DAEMON_LOST,
+    "The host disconnected.",
+    "daemon",
+)
 """How a socket's leaving ends the tool connection: the code, the reason, and the socket."""
 
 

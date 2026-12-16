@@ -651,7 +651,7 @@ async def test_p5_an_admin_minted_assistant_key_reaches_no_other_persons_host(
 
     assert (_json(listed, 200)["hosts"], tools) == (
         [],
-        (wire_terminals.CLOSE_REFUSED, "no host vicbox of yours"),
+        (wire_terminals.CLOSE_REFUSED, "Host vicbox not found."),
     )
 
 

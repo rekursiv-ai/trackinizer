@@ -300,7 +300,7 @@ async def device_approve_route(
                 raise _refused(
                     403,
                     code="device_host_needs_writer",
-                    message="enrolling a host needs the writer role",
+                    message="You need the writer role to connect a host.",
                 )
             try:
                 await claim_host(
@@ -363,13 +363,13 @@ def _require_person(request: Request, identity: AuthIdentity) -> None:
         raise _refused(
             403,
             code="device_forbidden",
-            message="a login is approved by a signed-in person in their own browser",
+            message="Sign in from your browser to approve this request.",
         )
     if not device_wrong_entries(request).reserve(identity.user_id):
         raise _refused(
             429,
             code="device_locked",
-            message="too many wrong codes; try again in ten minutes",
+            message="Too many attempts. Try again in 10 minutes.",
         )
 
 
@@ -391,7 +391,7 @@ async def _open_login(
         raise _refused(
             404,
             code="device_code_unknown",
-            message="that code is not open; check it, or start the login again",
+            message="This code is invalid or expired. Check it or request a new one.",
         )
     device_wrong_entries(request).forgive(identity.user_id)
     login = from_plain(dict(row), _Login)
@@ -399,7 +399,7 @@ async def _open_login(
         raise _refused(
             409,
             code="device_already_decided",
-            message="this login was already decided",
+            message="This request was already approved or denied.",
         )
     return login
 
@@ -520,11 +520,9 @@ def _host_taken(host: str, *, hostname: str, email: str) -> HTTPException:
         403,
         code="device_host_owned",
         message=(
-            f"Host {host} belongs to another person on this server, so it cannot "
-            "become yours. If it is yours under another account, sign in as that "
-            "account and approve again. Otherwise deny this login, then connect "
-            f"{hostname or 'that computer'} again under a name of your own, such as "
-            f"{suggested}."
+            f"Another account owns {host}. If it is yours, sign in with that "
+            "account and approve the request. Otherwise, reconnect "
+            f"{hostname or 'that computer'} with a different name, such as {suggested}."
         ),
     )
 

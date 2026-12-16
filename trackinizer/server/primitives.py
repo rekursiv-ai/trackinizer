@@ -540,9 +540,7 @@ async def _reject_edge_cycle(
         edge_kind,
     )
     if cycle:
-        raise ConflictError(
-            f"{edge_kind} edge {from_id} -> {to_id} would create a cycle",
-        )
+        raise ConflictError("This link would create a cycle.")
 
 
 # The single "unset is NULL" contract the edit path (``Store._set_field``) already

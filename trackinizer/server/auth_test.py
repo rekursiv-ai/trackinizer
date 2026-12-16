@@ -1286,9 +1286,8 @@ class TestPageAccount:
         assert refused.value.status_code == 409
         assert refused.value.detail == {
             "code": "other_account",
-            "message": "Nothing was sent: this page was read as ada@example.com, "
-            "and you are signed in as sam@example.com now. Reload it to see "
-            "sam@example.com's.",
+            "message": "Nothing was sent. This page was open for ada@example.com. "
+            "Reload to continue as sam@example.com.",
         }
 
     @pytest.mark.asyncio
@@ -1337,9 +1336,8 @@ class TestPageAccount:
         assert refused.value.status_code == 409
         assert refused.value.detail == {
             "code": "other_account",
-            "message": "Nothing was sent: this page was read as another account, "
-            "and you are signed in as sam@example.com now. Reload it to see "
-            "sam@example.com's.",
+            "message": "Nothing was sent. This page was open for another account. "
+            "Reload to continue as sam@example.com.",
         }
 
 
