@@ -947,7 +947,7 @@ def test_revoke_of_an_absent_host_is_404_and_changes_nothing(
     response = client.post(REVOKE_PATH.format(name="nope"))
 
     assert response.status_code == 404
-    assert "'nope' is not registered" in response.text
+    assert "Host nope not found." in response.text
     assert executed_sql(engine.conn) == ["BEGIN", "ROLLBACK"]
 
 

@@ -571,7 +571,7 @@ class _EdgeMixin(_CascadeAuditMixin):
         )
         if row is None:
             if require_existing:
-                raise NotFoundError("edge not found")
+                raise NotFoundError("Link not found.")
             return None
         old_priority = cast(Issue.Priority | None, row["priority"])
         new_priority: Issue.Priority | None

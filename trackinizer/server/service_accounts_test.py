@@ -62,12 +62,15 @@ class TestServiceTokenPin:
         """An admin who does not open into ``staff`` cannot hand that to a token."""
         reads_both = _caller(reads=_BOTH, opens=_OPEN)
         # Unpinned, the token could open sessions into staff.
-        with pytest.raises(AudienceCeilingError, match="opens"):
+        with pytest.raises(
+            AudienceCeilingError,
+            match="grant permission to start sessions for",
+        ):
             _ = service_token_pin(_BOTH, minter=reads_both, open_into=None)
         # Pinned to what the caller opens into, it opens no further.
         assert service_token_pin(_BOTH, minter=reads_both, open_into="open") == "open"
         # A pin does not narrow what a key reads, so a caller reading less is refused.
-        with pytest.raises(AudienceCeilingError, match="reads"):
+        with pytest.raises(AudienceCeilingError, match="grant read access to"):
             _ = service_token_pin(_BOTH, minter=_caller(reads=_OPEN), open_into="open")
 
     def test_a_caller_naming_staff_beyond_its_audiences_is_refused(self) -> None:
@@ -90,7 +93,7 @@ class TestRequireAssistantGrant:
             email="scout@example.com",
             assistant=self._ASSISTANT,
         )
-        with pytest.raises(AudienceCeilingError, match="reads"):
+        with pytest.raises(AudienceCeilingError, match="grant read access to"):
             require_assistant_grant(
                 _caller(reads=_BOTH),
                 email="scout@example.com",
@@ -117,12 +120,15 @@ class TestRequireGrantable:
     def test_a_caller_may_not_grant_a_read_it_lacks(self) -> None:
         caller = _caller(reads=_OPEN, opens=_BOTH)
         require_grantable(caller, reads=_OPEN, opens=_BOTH)
-        with pytest.raises(AudienceCeilingError, match="reads"):
+        with pytest.raises(AudienceCeilingError, match="grant read access to"):
             require_grantable(caller, reads=_BOTH, opens=_OPEN)
 
     def test_a_caller_may_not_grant_an_open_it_lacks(self) -> None:
         caller = _caller(reads=_BOTH, opens=_OPEN)
-        with pytest.raises(AudienceCeilingError, match="opens"):
+        with pytest.raises(
+            AudienceCeilingError,
+            match="grant permission to start sessions for",
+        ):
             require_grantable(caller, reads=_OPEN, opens=_BOTH)
 
 
@@ -135,8 +141,11 @@ def test_assistant_grant_requires_every_read_and_open_audience() -> None:
         assistant=assistant,
     )
     for caller, message in (
-        (_caller(reads=_OPEN, opens=all_audiences), "reads"),
-        (_caller(reads=all_audiences, opens=_OPEN), "opens"),
+        (_caller(reads=_OPEN, opens=all_audiences), "grant read access to"),
+        (
+            _caller(reads=all_audiences, opens=_OPEN),
+            "grant permission to start sessions for",
+        ),
     ):
         with pytest.raises(AudienceCeilingError, match=message):
             require_assistant_grant(caller, email=assistant.email, assistant=assistant)

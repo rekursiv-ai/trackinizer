@@ -1157,7 +1157,7 @@ async def test_a_service_serves_none_beyond_its_patterns_the_policy_does_not_ser
 
     assert refused.value.detail == {
         "code": "no_place",
-        "message": "no host remote-agents runs agents for you",
+        "message": "remote-agents can't run agents for you",
     }
 
 
@@ -1210,33 +1210,27 @@ async def test_a_service_that_admits_a_domain_admits_one_google_says_is_of_it(
 @pytest.mark.parametrize(
     ("spec", "steps", "admits", "default", "says"),
     [
-        (
-            ProcessSpec(),
-            (),
-            ("ada@x.y",),
-            "",
-            "this server names no host to run agents on; name one",
-        ),
+        (ProcessSpec(), (), ("ada@x.y",), "", "No default host is set"),
         (
             ProcessSpec(host="bobs"),
             (_found("bobs", "ada@x.y", _RUNS, None),),
             ("ada@x.y",),
             "remote-agents",
-            "no host bobs runs agents for you",
+            "bobs can't run agents for you",
         ),
         (
             ProcessSpec(),
             (),
             (),
             "remote-agents",
-            "no host remote-agents runs agents for you",
+            "remote-agents can't run agents for you",
         ),
         (
             ProcessSpec(),
             (_found("remote-agents", _AGENTS, _REMOTE, None),),
             ("ada@x.y",),
             "remote-agents",
-            "no host remote-agents runs agents for you",
+            "remote-agents can't run agents for you",
         ),
         (
             ProcessSpec(args=("--model", "opus", "--tools", "Bash")),

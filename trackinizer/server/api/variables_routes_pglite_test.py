@@ -211,7 +211,9 @@ async def test_a_plain_put_cannot_turn_a_secret_into_a_plain_value(
     response = await client.put(_path("TOKEN"), json={"value": "exposed"})
 
     assert response.status_code == 409
-    assert _detail(response) == "TOKEN is a secret; delete it first"
+    assert _detail(response) == (
+        "TOKEN is a secret. Delete it before saving it as plain text."
+    )
     (listed,) = (await _listed(client)).variables
     assert (listed.secret, listed.value) == (True, None)
     assert vault.get(SecretRef(layer=_ORG, owner="", name="TOKEN")) == _HIDDEN
@@ -227,7 +229,7 @@ async def test_a_secret_without_a_backend_is_refused(
     response = await client.put(_path("TOKEN"), json={"value": _HIDDEN, "secret": True})
 
     assert response.status_code == 503
-    assert _detail(response) == "no secret store is configured"
+    assert _detail(response) == "Secret storage is not configured."
     assert (await _listed(client)).variables == []
 
 

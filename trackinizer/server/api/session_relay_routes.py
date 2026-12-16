@@ -396,7 +396,7 @@ async def start_process_route(
         if latest is None or latest.process_id != current.process_id:
             raise HTTPException(
                 status_code=409,
-                detail="The previous process changed; retry the start.",
+                detail="The agent changed. Try starting it again.",
             )
         stopped = latest.state != "detached" or latest.reason == "disconnected"
         if not scoped and stopped:
@@ -961,7 +961,7 @@ async def _start_place(
     """Find the host a start runs on, and check its login's host; refuse what cannot."""
     name = spec.host or get_default_remote_agent_service(request)
     if not name:
-        raise _no_place("this server names no host to run agents on; name one")
+        raise _no_place("No default host is set")
     services = get_remote_agent_services(request)
     policy = get_agent_policy(request)
     served = policy is not None and policy.serves(identity.email)
@@ -989,7 +989,7 @@ async def _start_place(
             served=served,
         )
     if runs is None:
-        raise _no_place(f"no host {name} runs agents for you")
+        raise _no_place(f"{name} can't run agents for you")
     if runs.remote and (refused := remote_flags_refused(spec.args)):
         raise _no_place(f"{name} runs agents for others: {refused}")
     if not signs_in:
@@ -1337,5 +1337,5 @@ def _forbidden() -> HTTPException:
     return refusal(
         403,
         code="sessions_forbidden",
-        message="live sessions are not available here",
+        message="Live sessions aren't available here.",
     )

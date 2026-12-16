@@ -419,7 +419,7 @@ class TestMint:
         response = client.post(_TOKENS, json={"name": "host"})
         assert response.status_code == 404, response.text
         assert from_plain(response.json(), dict[str, object]) == {
-            "detail": "service account not found",
+            "detail": "Service account not found.",
         }
         assert not any("INSERT INTO api_keys" in s for s in executed_sql(engine.conn))
 
@@ -432,7 +432,7 @@ class TestMint:
         _script_mint(engine, account=_account_row(status="disabled"))
         response = client.post(_TOKENS, json={"name": "host"})
         assert response.status_code == 409, response.text
-        assert "disabled" in response.text
+        assert "Enable the service account before creating a token." in response.text
         assert not any("INSERT INTO api_keys" in s for s in executed_sql(engine.conn))
 
     @pytest.mark.parametrize(

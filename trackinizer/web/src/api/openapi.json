@@ -5301,7 +5301,7 @@
      },
      "app_bar": {
       "default": "top",
-      "description": "Where the app bar stands: along the top, or down the left side, where it resizes and folds to its icons. A phone keeps it along the top.",
+      "description": "Place the app bar at the top or on the left. On phones it stays at the top.",
       "enum": [
        "top",
        "left"
@@ -5318,7 +5318,7 @@
      },
      "app_bar_pinned": {
       "default": true,
-      "description": "Keep the app bar along the top shown; off, it hides until the pointer nears the top edge.",
+      "description": "Keep the top app bar visible. When this is off, move the pointer to the top edge to show it.",
       "title": "App Bar Pinned",
       "type": "boolean",
       "x-setting": true
@@ -5334,35 +5334,46 @@
      "assistant_prompt": {
       "$ref": "#/components/schemas/AssistantPrompt",
       "default": "sagent",
-      "description": "The native sagent prompt and canvas environment for science chats. Hosted assistant code ignores this legacy-compatible field.",
+      "description": "Prompt for science chats. Hosted assistants ignore this setting.",
       "x-setting": true
      },
      "autofix": {
       "default": true,
-      "description": "Auto-fix the pull requests your agents open or push: when one's checks fail, its run tells the agent to fix them and push. Chat switches it for each pull request.",
+      "description": "Ask agents to fix failing checks and push updates on pull requests they open or update. You can change Auto-fix for each pull request in Chat.",
       "title": "Autofix",
       "type": "boolean",
       "x-setting": true
      },
      "automerge": {
       "default": false,
-      "description": "Turn on GitHub's auto-merge for each pull request your agents open or push: GitHub merges it once its required checks pass and its reviews allow, a draft once it is marked ready. Chat switches it for each pull request.",
+      "description": "Enable GitHub auto-merge for pull requests your agents open or update. GitHub waits for required checks, approvals and drafts marked ready. You can change Auto-merge for each pull request in Chat.",
       "title": "Automerge",
       "type": "boolean",
       "x-setting": true
      },
      "canvas_text_size": {
       "default": 14,
-      "description": "The canvas area's text size in px, every pane beside Chat, 11 to 20, on every display without its own; terminals keep terminal_font_size.",
+      "description": "Canvas text size in pixels (11 to 20). Terminals use terminal_font_size.",
       "maximum": 20.0,
       "minimum": 11.0,
       "title": "Canvas Text Size",
       "type": "integer",
       "x-setting": true
      },
+     "chat_align": {
+      "default": "center",
+      "description": "Where Chat's messages and box stand in a Chat wider than they are: centred, or at its left edge.",
+      "enum": [
+       "center",
+       "left"
+      ],
+      "title": "Chat Align",
+      "type": "string",
+      "x-setting": true
+     },
      "chat_side": {
       "default": "left",
-      "description": "The side of the workbench Chat stands on; the sidebar takes the other.",
+      "description": "Place Chat on the left or right. The sidebar moves to the opposite side.",
       "enum": [
        "left",
        "right"
@@ -5373,7 +5384,7 @@
      },
      "chat_text_size": {
       "default": 13,
-      "description": "Chat's text size in px, its messages and its box, 10 to 24, on every display without its own.",
+      "description": "Text size for Chat messages and the message box in pixels (10 to 24).",
       "maximum": 24.0,
       "minimum": 10.0,
       "title": "Chat Text Size",
@@ -5391,12 +5402,21 @@
        "tool_groups": "folded",
        "view": "chat"
       },
-      "description": "How Chat draws a chat: its own lines or the terminal's rows (view), how much of the tool calls shows (density), whether reasoning shows (thinking), how much of a tool's output shows (output_lines), when each line was written (times), whether each group of tool calls starts open or folded (tool_groups), and whether the work of the agents each tab's agent spawned shows among its lines (nested).",
+      "description": "Choose Chat or Terminal (view), tool call detail (density), output length (output_lines) and whether groups start collapsed (tool_groups). Show reasoning summaries (thinking), timestamps (times) and nested chats (nested).",
+      "x-setting": true
+     },
+     "chat_width": {
+      "default": 52,
+      "description": "How wide Chat's messages and box run at most, in characters of Chat's text, 40 to 96.",
+      "maximum": 96.0,
+      "minimum": 40.0,
+      "title": "Chat Width",
+      "type": "integer",
       "x-setting": true
      },
      "cli_folder": {
       "default": "",
-      "description": "The folder Chat's agent starts in on a host of yours, whose skills and AGENTS.md it loads: ~/... under your home, or a full path. Empty for your home directory. Our cloud starts in its own home directory.",
+      "description": "Your agent starts here on your host and loads the folder's skills and AGENTS.md. Use a full path or ~/folder. Leave blank for your home directory. Cloud agents use their own home directory.",
       "maxLength": 1024,
       "pattern": "^([/~][^\\x00-\\x1f\\x7f]*)?$",
       "title": "Cli Folder",
@@ -5437,7 +5457,7 @@
      },
      "default_host": {
       "default": "",
-      "description": "The host of yours the file explorer opens on, and where a path clicked in Chat opens. Empty for the first of your hosts it can browse.",
+      "description": "Host for the file explorer and paths opened from Chat. Leave blank to use the first host you can browse.",
       "pattern": "^$|^[a-z0-9][a-z0-9-]{0,62}$",
       "title": "Default Host",
       "type": "string",
@@ -5482,7 +5502,7 @@
      "font": {
       "$ref": "#/components/schemas/Font",
       "default": "system",
-      "description": "The app's text face: system, inter, ibm_plex_sans, manrope, source_sans_3, geist, dm_sans, work_sans, public_sans, lato or nunito_sans. Code and terminals keep their monospace; a fixed skin keeps its own face.",
+      "description": "Choose system, inter, ibm_plex_sans, manrope, source_sans_3, geist, dm_sans, work_sans, public_sans, lato or nunito_sans. Code, terminals and fixed skins keep their own fonts.",
       "x-setting": true
      },
      "hide_closed_pulls": {
@@ -5493,14 +5513,14 @@
      },
      "highlight_mentions": {
       "default": true,
-      "description": "Light up the rows the assistant's answers mention.",
+      "description": "Highlight rows the assistant mentions.",
       "title": "Highlight Mentions",
       "type": "boolean",
       "x-setting": true
      },
      "home": {
       "default": "graph",
-      "description": "What a new workspace's canvas opens on: the graph of what is relevant, or an empty tab.",
+      "description": "Open new workspaces with the graph or an empty tab.",
       "enum": [
        "graph",
        "empty"
@@ -5511,7 +5531,7 @@
      },
      "interface_text_size": {
       "default": 14,
-      "description": "The app's text size in px, 11 to 20, on every display without its own.",
+      "description": "App bar text size in pixels (11 to 20).",
       "maximum": 20.0,
       "minimum": 11.0,
       "title": "Interface Text Size",
@@ -5520,14 +5540,14 @@
      },
      "keys_ctrl_c_interrupts": {
       "default": false,
-      "description": "Ctrl+C, on every platform and never \u2318C, interrupts the agent's turn as Esc and Stop do, while nothing is selected and the keyboard is not on a link, button, menu, dialog or terminal; otherwise Ctrl+C copies as usual.",
+      "description": "Press Ctrl+C to interrupt the agent, even on Mac. Ctrl+C still copies selected text and keeps its usual behavior in menus, dialogs and terminals and on links and buttons. \u2318C always copies.",
       "title": "Keys Ctrl C Interrupts",
       "type": "boolean",
       "x-setting": true
      },
      "keys_ctrl_p": {
       "default": true,
-      "description": "\u2318P on a Mac, Ctrl+P elsewhere, opens Go to file\u2026 in the file explorer; off, the browser gets it and prints the page. Ctrl+P in the box's search of sent messages (Ctrl+R) still moves to the next match.",
+      "description": "Use \u2318P on Mac or Ctrl+P elsewhere for Go to file\u2026 instead of Print. In sent message search (Ctrl+R), Ctrl+P always moves to the next match.",
       "title": "Keys Ctrl P",
       "type": "boolean",
       "x-setting": true
@@ -5564,7 +5584,7 @@
      },
      "scanlines": {
       "default": true,
-      "description": "The Hacker skin's scanlines and glow, as a CRT draws them; off, its text is crisp.",
+      "description": "Show scanlines and glow in the Hacker skin where supported.",
       "title": "Scanlines",
       "type": "boolean",
       "x-setting": true
@@ -5584,7 +5604,7 @@
      },
      "skin": {
       "default": "default",
-      "description": "The app's look: default, or one of the fixed skins, each drawn in the theme's light or dark where an app draws both; Trackinizer's own web UI draws a fixed skin in its one palette and ignores the theme.",
+      "description": "In Trackinizer, choose default to follow the theme or a fixed skin to use its own colors.",
       "enum": [
        "default",
        "retro",
@@ -5620,12 +5640,12 @@
         "type": "null"
        }
       ],
-      "description": "The colours of the browser terminal and Chat's Terminal view: text, background and bold, the 16-colour palette (ANSI 0 to 15), and whether bold text in colours 0 to 7 shows in 8 to 15, as GNOME Terminal's profile names them. Null follows the app's theme, its text, ground and ANSI colours. In light mode a set on a dark background gives way to GNOME's light one.",
+      "description": "Set text, background, bold and 16 ANSI colors for the browser terminal and Chat's Terminal view. Use null to follow the theme. Light mode replaces dark backgrounds and text colors with GNOME light.",
       "x-setting": true
      },
      "terminal_font_size": {
       "default": "13px",
-      "description": "The browser terminal's font size, in px or pt: 13px, or 16pt.",
+      "description": "Terminal font size in px or pt, for example 13px or 16pt.",
       "pattern": "^[1-9][0-9]?(\\.[0-9])?(px|pt)$",
       "title": "Terminal Font Size",
       "type": "string",
@@ -5633,14 +5653,14 @@
      },
      "terminal_tab_chords": {
       "default": false,
-      "description": "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal tabs instead of reaching the shell (Ctrl+Shift+T, Ctrl+Shift+W and Ctrl+Shift+PageUp/PageDown always do).",
+      "description": "Use Ctrl+T, Ctrl+W and Ctrl+Tab to open, close and switch terminal tabs instead of sending them to the shell. The Shift shortcuts work either way in the installed app.",
       "title": "Terminal Tab Chords",
       "type": "boolean",
       "x-setting": true
      },
      "theme": {
       "default": "dark",
-      "description": "The app's colours: dark, light, or whichever the system uses.",
+      "description": "Choose dark, light or system to match your device.",
       "enum": [
        "dark",
        "light",
@@ -5659,7 +5679,7 @@
         "type": "null"
        }
       ],
-      "description": "Your own colours over the theme, in light and dark mode alike: ground tints the backgrounds, lines and grey text, accent recolours buttons, links and selection. Each shade keeps the theme's lightness, so text stays as readable as the theme's. Null draws the theme's own.",
+      "description": "Use ground to tint backgrounds, borders and gray text, and accent for buttons, links and selections. Both modes keep the theme's lightness. Use null for theme colors.",
       "x-setting": true
      },
      "unread_tabs": {
@@ -5696,7 +5716,7 @@
      },
      "watcher": {
       "default": true,
-      "description": "Give each new chat's cloud agent a watcher, on the agent's own model, that keeps it to your instructions. A chat's next start follows a change.",
+      "description": "Use a second agent on the same model to check that your cloud agent follows your instructions. Changes apply the next time a chat starts.",
       "title": "Watcher",
       "type": "boolean",
       "x-setting": true

@@ -297,9 +297,12 @@ class TestQueryHelpers:
         # ``title:`` with no pattern is almost certainly a user typo;
         # silently dropping the prefix and ILIKE-matching ``%title:%``
         # masks intent. Surface a ValueError so the route returns 400.
-        with pytest.raises(ValueError, match="empty"):
+        with pytest.raises(ValueError, match="Enter a search term after 'title:'"):
             web._parse_query("title:")
-        with pytest.raises(ValueError, match="empty"):
+        with pytest.raises(
+            ValueError,
+            match="Enter a search term after 'description:'",
+        ):
             web._parse_query("description:")
 
     def test_parse_query_skips_an_empty_quoted_token(self) -> None:
@@ -330,7 +333,7 @@ class TestQueryHelpers:
         assert params == ["%hello%", "re.*"]
 
     def test_build_term_clause_rejects_invalid_regex(self) -> None:
-        with pytest.raises(ValueError, match="invalid regex"):
+        with pytest.raises(ValueError, match="Check the regular expression for title"):
             web._build_term_clause([("title", "[unclosed")])
 
     def test_bare_token_escapes_ilike_wildcards(self) -> None:
@@ -1792,7 +1795,7 @@ class TestRouteBounds:
         body = from_plain(r.json(), dict[str, object])
         detail = body["detail"]
         assert isinstance(detail, str)
-        assert "empty" in detail
+        assert detail == "Enter a search term after 'title:'."
 
     def test_search_returns_only_the_named_fields(self) -> None:
         # Each hit is a whole row, description included; the palette shows a
@@ -3470,7 +3473,7 @@ async def test_a_focus_by_number_the_reader_may_not_read_is_left_out(
     [
         (0, 400, "hops must be in [1, 3]"),
         (4, 400, "hops must be in [1, 3]"),
-        (2, 404, "focus not found"),
+        (2, 404, "No matching records found."),
     ],
 )
 async def test_focused_graph_rejects_bad_hops_and_missing_focus_without_fetching_nodes(

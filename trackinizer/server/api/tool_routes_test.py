@@ -172,12 +172,15 @@ def test_each_refusal_of_a_socket_is_one_close_code_says_why_and_warns(
 @pytest.mark.parametrize(
     ("check", "reason"),
     [
-        ("key", "tools are not available here"),
-        ("asker", "tools are not available here"),
-        ("host", "no host gx10 of yours"),
-        ("credential", "host gx10 is revoked; connect it again"),
-        ("confirmed", "host gx10 is not confirmed; confirm it first"),
-        ("tools", "gx10 serves no tools: update its host, or drop --no-exec"),
+        ("key", "Tools are unavailable."),
+        ("asker", "Tools are unavailable."),
+        ("host", "Host gx10 not found."),
+        ("credential", "Reconnect gx10 to restore access."),
+        ("confirmed", "Open Hosts and allow gx10."),
+        (
+            "tools",
+            "gx10 serves no tools. Update its host or reconnect without --no-exec.",
+        ),
     ],
 )
 def test_the_agents_socket_is_refused_saying_which_check_of_the_rule_failed(
@@ -385,7 +388,7 @@ def test_a_browser_not_on_this_servers_pages_is_refused(
     ):
         assert _closed(browser) == (
             wire_terminals.CLOSE_REFUSED,
-            "tools are not available here",
+            "Tools are unavailable.",
         )
 
     rule.assert_not_awaited()
@@ -394,7 +397,7 @@ def test_a_browser_not_on_this_servers_pages_is_refused(
             "socket": "agent",
             "host": "gx10",
             "code": str(wire_terminals.CLOSE_REFUSED),
-            "reason": "tools are not available here",
+            "reason": "Tools are unavailable.",
             "check": "-",
         },
     ]
@@ -417,7 +420,7 @@ def test_an_agent_without_a_connected_daemon_is_told_how_to_fix_it(
         code, reason = _closed(agent)
 
     assert code == wire_terminals.CLOSE_DAEMON_LOST
-    assert reason == "gx10 has no connected tools daemon; connect or upgrade its host"
+    assert reason == "Reconnect gx10 to use its tools."
 
 
 def test_an_agent_past_the_parked_client_cap_is_closed_as_full(
@@ -432,14 +435,14 @@ def test_an_agent_past_the_parked_client_cap_is_closed_as_full(
     ):
         assert _closed(agent) == (
             wire_terminals.CLOSE_REFUSED,
-            "gx10 holds its 64 tool clients",
+            "gx10 has reached its limit of 64 tool connections.",
         )
     assert _logged(caplog, "tool connection refused:") == [
         {
             "socket": "agent",
             "host": "gx10",
             "code": str(wire_terminals.CLOSE_REFUSED),
-            "reason": "gx10 holds its 64 tool clients",
+            "reason": "gx10 has reached its limit of 64 tool connections.",
             "check": "-",
         },
     ]

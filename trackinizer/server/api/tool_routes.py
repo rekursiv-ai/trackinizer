@@ -156,9 +156,7 @@ async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
         await _refuse(
             socket,
             wire_terminals.CLOSE_DAEMON_LOST,
-            close_reason(
-                f"{name} has no connected tools daemon; connect or upgrade its host",
-            ),
+            close_reason(f"Reconnect {name} to use its tools."),
             socket_name="agent",
             host=name,
         )
@@ -167,7 +165,7 @@ async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
         await _refuse(
             socket,
             wire_terminals.CLOSE_REFUSED,
-            f"{name} holds its {busy.limit} tool clients",
+            f"{name} has reached its limit of {busy.limit} tool connections.",
             socket_name="agent",
             host=name,
         )
@@ -247,12 +245,12 @@ async def tools_daemon_mux(websocket: WebSocket, host_id: UUID, instance: UUID) 
 # which only that user's own key or browser may ask for, as only they may open a
 # terminal there. A refusal of who is asking says no more than the forbidden one; one of
 # the host says what to do about it.
-_FORBIDDEN: Final = "tools are not available here"
+_FORBIDDEN: Final = "Tools are unavailable."
 _REFUSED: Final[Mapping[Check, str]] = {
-    "host": "no host {name} of yours",
-    "credential": "host {name} is revoked; connect it again",
-    "confirmed": "host {name} is not confirmed; confirm it first",
-    "tools": "{name} serves no tools: update its host, or drop --no-exec",
+    "host": "Host {name} not found.",
+    "credential": "Reconnect {name} to restore access.",
+    "confirmed": "Open Hosts and allow {name}.",
+    "tools": "{name} serves no tools. Update its host or reconnect without --no-exec.",
 }
 
 

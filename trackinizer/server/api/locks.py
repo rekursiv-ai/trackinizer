@@ -105,11 +105,11 @@ async def require_writable(
     named = (
         f"{from_plain(row['kind'], str)} #{from_plain(row['seq'], int)}"
         if row["readable"]
-        else "A linked row"
+        else "A linked record"
     )
     raise HTTPException(
         status_code=403,
-        detail=f"{named} is locked; only an admin may change it",
+        detail=f"{named} is locked. Only an admin can change it.",
     )
 
 
@@ -185,5 +185,5 @@ async def set_lock_route(
             identity.api_key_id,
         )
     if locked is None:
-        raise HTTPException(status_code=404, detail="inquiry not found")
+        raise HTTPException(status_code=404, detail="Record not found")
     return {"id": str(target_id), "locked": from_plain(locked, bool)}

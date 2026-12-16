@@ -88,9 +88,9 @@ class TestCLIHelpers:
             unique_violation_handler(req, asyncpg.UniqueViolationError("boom")),
         )
         for response, detail in [
-            (fk_response, "foreign key violation"),
-            (check_response, "check constraint violated"),
-            (unique_response, "unique constraint violated"),
+            (fk_response, "A related record is missing or still in use."),
+            (check_response, "Check the values and try again."),
+            (unique_response, "This entry already exists."),
         ]:
             assert response.status_code == 409
             # ``response.body`` is ``bytes | memoryview``; coerce to
@@ -139,7 +139,7 @@ class TestCLIHelpers:
         body = json_loads(bytes(response.body), dict[str, object])
         assert response.status_code == 422
         assert body == {
-            "detail": "the database cannot store a value (SQLSTATE 22021)",
+            "detail": "A value could not be saved (SQLSTATE 22021).",
             "code": "unstorable_value",
         }
         assert quoted not in bytes(response.body).decode()
@@ -198,17 +198,17 @@ _FAILURES: Final[tuple[tuple[Exception, int, str], ...]] = (
     (
         asyncpg.CheckViolationError("private-constraint"),
         409,
-        "check constraint violated",
+        "Check the values and try again.",
     ),
     (
         asyncpg.ForeignKeyViolationError("private-constraint"),
         409,
-        "foreign key violation",
+        "A related record is missing or still in use.",
     ),
     (
         asyncpg.UniqueViolationError("private-constraint"),
         409,
-        "unique constraint violated",
+        "This entry already exists.",
     ),
     (asyncpg.CharacterNotInRepertoireError("private-value"), 422, "unstorable_value"),
     (
@@ -228,17 +228,17 @@ _FAILURES: Final[tuple[tuple[Exception, int, str], ...]] = (
     (
         asyncpg.QueryCanceledError("canceling statement due to statement timeout"),
         504,
-        "database query timed out",
+        "The request timed out. Try again.",
     ),
     (
         asyncpg.LockNotAvailableError("canceling statement due to lock timeout"),
         503,
-        "database lock busy; retry shortly",
+        "The server is busy. Try again in a moment.",
     ),
     (
         PoolAcquireTimeoutError("postgres pool acquire timed out after 5.00s"),
         503,
-        "database pool busy; retry shortly",
+        "The server is busy. Try again in a moment.",
     ),
 )
 """What each failure route raises, and the status and detail its handler answers."""

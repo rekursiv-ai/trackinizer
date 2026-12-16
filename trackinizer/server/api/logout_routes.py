@@ -46,7 +46,7 @@ async def auth_logout_route(request: Request) -> RedirectResponse:
 
     """
     if not is_same_origin(request):
-        raise HTTPException(status_code=403, detail="cross-origin logout rejected")
+        raise HTTPException(status_code=403, detail="Sign out from this site directly.")
     await end_session(request)
     response = RedirectResponse(url="/", status_code=302)
     clear_session_cookie(response)

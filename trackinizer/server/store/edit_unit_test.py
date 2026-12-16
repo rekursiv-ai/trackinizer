@@ -249,7 +249,12 @@ async def test_database_check_refusal_is_a_conflict_and_rolls_back_without_audit
     )
     conn.execute.side_effect = _reject_update
     store, _ = make_store(conn)
-    with pytest.raises(ConflictError, match="check constraint violated"):
+    message = (
+        "check constraint violated"
+        if operation == "app"
+        else r"^This value is not valid for this record\.$"
+    )
+    with pytest.raises(ConflictError, match=message):
         await _perform(store, new_uuid(), operation=operation)
     assert not _audits(conn)
     assert executed_sql(conn)[-1] == "ROLLBACK"
@@ -326,7 +331,10 @@ async def test_codechange_add_validates_reference_before_writing_it() -> None:
 @pytest.mark.asyncio
 async def test_malformed_source_is_refused_before_any_database_access() -> None:
     store, engine = make_store()
-    with pytest.raises(ConflictError, match="scheme-tagged identifier"):
+    with pytest.raises(
+        ConflictError,
+        match="Enter a URL or an identifier with a prefix",
+    ):
         await store.set_source(new_uuid(), "no-scheme", actor="ada")
     assert engine.conn.mock_calls == []
 

@@ -514,7 +514,7 @@ async def test_code_reads_forward_access_context_and_hide_missing_resources(
             await code_routes.code_file_route(record, "a.py", request, identity)
         assert (absent.value.status_code, absent.value.detail) == (
             404,
-            "No such file in a code snapshot.",
+            "File not found in this snapshot.",
         )
         with pytest.raises(HTTPException) as absent:
             await code_routes.code_diff_route(record, other, request, identity, 2)

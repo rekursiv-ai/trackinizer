@@ -26,6 +26,7 @@
         "autofix": true,
         "automerge": false,
         "canvas_text_size": 14,
+        "chat_align": "center",
         "chat_side": "left",
         "chat_text_size": 13,
         "chat_view": {
@@ -37,6 +38,7 @@
           "tool_groups": "folded",
           "view": "chat"
         },
+        "chat_width": 52,
         "cli_folder": "",
         "collapsed": [],
         "console_views": [],

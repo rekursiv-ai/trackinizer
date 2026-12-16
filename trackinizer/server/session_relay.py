@@ -497,8 +497,8 @@ class SessionRelay:
         unsent = _unsent(sent)
         if unsent.size > MAX_FRAME_BYTES:
             raise InputRefusedError(
-                f"an input is at most {MAX_FRAME_BYTES} bytes; this one is "
-                f"{unsent.size}",
+                f"This message is {unsent.size:,} bytes. "
+                f"Reduce it to {MAX_FRAME_BYTES:,} bytes or less.",
             )
         live = self._sessions.get(session_id)
         if live is not None and live.connection is not None and live.coming_up is None:
@@ -510,8 +510,8 @@ class SessionRelay:
             raise NotLiveError(f"no agent process serves session {session_id}")
         if len(live.held) >= self._held_inputs:
             raise InputRefusedError(
-                f"the agent is starting and holds {len(live.held)} inputs already; "
-                "send this once it has started",
+                f"The queue is full ({len(live.held)} pending). "
+                "Try again when the agent starts.",
             )
         self._admit(sum(held.size for held in live.held), unsent)
         live.held.append(unsent)
@@ -1115,8 +1115,8 @@ class SessionRelay:
         """Refuse ``unsent`` when, with ``unsent_bytes`` not sent yet, it passes the cap."""
         if unsent_bytes + unsent.size > self._input_bytes:
             raise InputRefusedError(
-                f"the agent holds {unsent_bytes} bytes of inputs it has not read, of "
-                f"the {self._input_bytes} it may; send this once it has read them",
+                f"The queue has {unsent_bytes:,} of {self._input_bytes:,} bytes "
+                "in use. Try again in a moment.",
             )
 
     def _fan_out(self, live: _Session, line: ViewerFrame, *, size: int) -> None:

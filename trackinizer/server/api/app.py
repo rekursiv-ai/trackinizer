@@ -626,7 +626,10 @@ async def fk_violation_handler(
 
     """
     _log_refused(request, exc, status_code=409)
-    return JSONResponse(status_code=409, content={"detail": "foreign key violation"})
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "A related record is missing or still in use."},
+    )
 
 
 async def check_violation_handler(
@@ -653,7 +656,7 @@ async def check_violation_handler(
     _log_refused(request, exc, status_code=409)
     return JSONResponse(
         status_code=409,
-        content={"detail": "check constraint violated"},
+        content={"detail": "Check the values and try again."},
     )
 
 
@@ -678,7 +681,7 @@ async def data_error_handler(request: Request, exc: asyncpg.DataError) -> JSONRe
     return JSONResponse(
         status_code=422,
         content={
-            "detail": f"the database cannot store a value (SQLSTATE {exc.sqlstate})",
+            "detail": f"A value could not be saved (SQLSTATE {exc.sqlstate}).",
             "code": "unstorable_value",
         },
     )
@@ -705,7 +708,7 @@ async def unique_violation_handler(
     _log_refused(request, exc, status_code=409)
     return JSONResponse(
         status_code=409,
-        content={"detail": "unique constraint violated"},
+        content={"detail": "This entry already exists."},
     )
 
 
@@ -729,7 +732,10 @@ async def query_canceled_handler(
 
     """
     del request, exc
-    return JSONResponse(status_code=504, content={"detail": "database query timed out"})
+    return JSONResponse(
+        status_code=504,
+        content={"detail": "The request timed out. Try again."},
+    )
 
 
 async def lock_not_available_handler(
@@ -749,7 +755,7 @@ async def lock_not_available_handler(
     del request, exc
     return JSONResponse(
         status_code=503,
-        content={"detail": "database lock busy; retry shortly"},
+        content={"detail": "The server is busy. Try again in a moment."},
         headers={"Retry-After": "2"},
     )
 
@@ -771,7 +777,7 @@ async def pool_acquire_timeout_handler(
     del request, exc
     return JSONResponse(
         status_code=503,
-        content={"detail": "database pool busy; retry shortly"},
+        content={"detail": "The server is busy. Try again in a moment."},
         headers={"Retry-After": "2"},
     )
 

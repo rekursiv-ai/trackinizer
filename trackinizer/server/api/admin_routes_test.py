@@ -497,7 +497,7 @@ class TestAdminUsers:
         engine.conn.execute = AsyncMock(return_value="UPDATE 0")
         r = client.post(f"/api/admin/users/{uuid.uuid4()}/enable")
         assert r.status_code == 404, r.text
-        assert _json_detail(r) == "user not found"
+        assert _json_detail(r) == "User not found."
 
 
 class TestLastAdminGuard:
@@ -986,7 +986,7 @@ class TestAdminAllowlist:
             json={"email_or_pattern": entry, "role": "viewer"},
         )
         assert r.status_code == 422, r.text
-        assert "service" in _json_detail(r)
+        assert "Service accounts cannot sign in." in _json_detail(r)
         assert not any("INSERT INTO allowlist" in s for s in _executed_sql(engine))
 
     def test_add_refuses_a_blank_entry(
@@ -1000,7 +1000,7 @@ class TestAdminAllowlist:
             json={"email_or_pattern": "   ", "role": "viewer"},
         )
         assert r.status_code == 422, r.text
-        assert _json_detail(r) == "allowlist entry cannot be blank"
+        assert _json_detail(r) == "Enter an email address or a domain pattern."
         assert not any("INSERT INTO allowlist" in s for s in _executed_sql(engine))
 
     def test_set_allowlist_role_canonicalizes_path_param(

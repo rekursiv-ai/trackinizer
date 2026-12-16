@@ -1006,8 +1006,7 @@ async def test_inputs_are_held_while_the_process_starts_then_sent_in_order() -> 
 
     with pytest.raises(
         InputRefusedError,
-        match=r"^the agent is starting and holds 2 inputs already; send this once it "
-        r"has started$",
+        match=r"^The queue is full \(2 pending\)\. Try again when the agent starts\.$",
     ):
         _ = relay.send_input(_SESSION, _HALT, author="ada@x.y")
     socket = _Socket()
@@ -1024,7 +1023,7 @@ async def test_by_default_a_start_holds_256_inputs_and_a_viewer_lags_1024_lines(
     _ = _start(relay)
     for _ in range(256):
         _ = relay.send_input(_SESSION, _HALT, author="ada@x.y")
-    with pytest.raises(InputRefusedError, match="holds 256 inputs already"):
+    with pytest.raises(InputRefusedError, match=r"queue is full \(256 pending\)"):
         _ = relay.send_input(_SESSION, _HALT, author="ada@x.y")
     viewer = _Viewer(relay)
     _ = await viewer.next()
@@ -1057,8 +1056,8 @@ async def test_an_input_larger_than_a_frame_is_refused_whole() -> None:
 
     with pytest.raises(
         InputRefusedError,
-        match=rf"^an input is at most {MAX_FRAME_BYTES} bytes; this one is "
-        rf"{MAX_FRAME_BYTES + 1}$",
+        match=rf"^This message is {MAX_FRAME_BYTES + 1:,} bytes\. "
+        rf"Reduce it to {MAX_FRAME_BYTES:,} bytes or less\.$",
     ):
         _ = relay.send_input(_SESSION, _sized(MAX_FRAME_BYTES + 1), author="ada@x.y")
 
@@ -1072,8 +1071,7 @@ async def test_inputs_held_while_the_process_starts_stop_at_their_bytes() -> Non
 
     with pytest.raises(
         InputRefusedError,
-        match=r"^the agent holds 600 bytes of inputs it has not read, of the 1000 it "
-        r"may; send this once it has read them$",
+        match=r"^The queue has 600 of 1,000 bytes in use\. Try again in a moment\.$",
     ):
         _ = relay.send_input(_SESSION, _sized(401), author="ada@x.y")
     _ = relay.send_input(_SESSION, _sized(400), author="ada@x.y")
@@ -1084,7 +1082,10 @@ async def test_inputs_held_while_the_process_starts_stop_at_their_bytes() -> Non
     await _ready(viewer, socket)
 
     # Once its agent is up they wait on its socket, unread, and still count.
-    with pytest.raises(InputRefusedError, match=r"^the agent holds 1000 bytes "):
+    with pytest.raises(
+        InputRefusedError,
+        match=r"^The queue has 1,000 of 1,000 bytes in use\.",
+    ):
         _ = relay.send_input(_SESSION, _sized(1), author="ada@x.y")
     socket.reading.set()
     assert [len((await socket.input()).model_dump_json()) for _ in range(2)] == [
@@ -1118,7 +1119,10 @@ async def test_inputs_a_process_has_not_read_stop_at_their_bytes_until_it_reads(
         _ = relay.send_input(_SESSION, _sized(500), author="ada@x.y")
     await asyncio.sleep(0)
 
-    with pytest.raises(InputRefusedError, match=r"^the agent holds 1000 bytes "):
+    with pytest.raises(
+        InputRefusedError,
+        match=r"^The queue has 1,000 of 1,000 bytes in use\.",
+    ):
         _ = relay.send_input(_SESSION, _sized(1), author="ada@x.y")
     socket.reading.set()
     _ = [await socket.input() for _ in range(2)]
@@ -1158,7 +1162,8 @@ async def test_an_input_too_large_for_one_frame_is_refused_and_one_that_fits_goe
 
     with pytest.raises(
         InputRefusedError,
-        match=r"^an input is at most 2097152 bytes; this one is 2097153$",
+        match=r"^This message is 2,097,153 bytes\. "
+        r"Reduce it to 2,097,152 bytes or less\.$",
     ):
         _ = relay.send_input(_SESSION, _sized(MAX_FRAME_BYTES + 1), author=_AUTHOR)
     assert relay.send_input(_SESSION, fits, author=_AUTHOR) == fits.id
@@ -1173,7 +1178,7 @@ async def test_an_input_too_large_for_one_frame_is_not_held_for_a_starting_proce
     relay = SessionRelay()
     _ = _start(relay)
 
-    with pytest.raises(InputRefusedError, match=r"^an input is at most "):
+    with pytest.raises(InputRefusedError, match=r"^This message is 3,145,728 bytes\."):
         _ = relay.send_input(_SESSION, _sized(3 << 20), author=_AUTHOR)
     socket = _Socket()
     _ = _serve(relay, socket)

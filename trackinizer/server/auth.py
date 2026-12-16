@@ -636,7 +636,7 @@ async def create_api_key(
     final_role: Role = max_role if role is None else role
     if ROLE_ORDER.index(final_role) > ROLE_ORDER.index(max_role):
         raise RoleCeilingError(
-            f"requested role {final_role!r} exceeds ceiling {max_role!r}",
+            f"The {final_role!r} role is too high. Choose {max_role!r} or lower.",
         )
     if minter is not None:
         open_into = mint_open_into(minter, open_into=open_into)
@@ -785,7 +785,9 @@ async def set_api_key_role(
         )
         if exists is None:
             return False
-        raise RoleCeilingError(f"requested role {role!r} exceeds ceiling {max_role!r}")
+        raise RoleCeilingError(
+            f"The {role!r} role is too high. Choose {max_role!r} or lower.",
+        )
     # Skip revoked keys: re-tiering a dead credential would only confuse the UI.
     result = await conn.execute(
         "UPDATE api_keys SET role = $3 "
@@ -1370,8 +1372,8 @@ def _refuse_another_page(request: HTTPConnection, identity: AuthIdentity) -> Non
         status_code=409,
         detail={
             "code": "other_account",
-            "message": f"Nothing was sent: this page was read as {shown}, and you are "
-            f"signed in as {identity.email} now. Reload it to see {identity.email}'s.",
+            "message": f"Nothing was sent. This page was open for {shown}. "
+            f"Reload to continue as {identity.email}.",
         },
     )
 

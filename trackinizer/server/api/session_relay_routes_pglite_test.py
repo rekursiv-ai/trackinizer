@@ -949,7 +949,7 @@ async def test_an_input_the_relay_will_not_hold_is_refused_saying_why(
 
     assert sent.status_code == 409
     assert refusal_detail_code(sent) == "input_refused"
-    assert "an input is at most" in sent.text
+    assert f"Reduce it to {MAX_FRAME_BYTES:,} bytes or less." in sent.text
 
 
 @pytest.mark.parametrize(

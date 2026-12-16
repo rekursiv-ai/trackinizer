@@ -559,7 +559,10 @@ class TestAgainstPostgres:
             audience="open",
         )
         # A2b: completing without stamping ended (set_status alone) -> 409.
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             await integ_store.set_status(sid, "complete", actor="u")
 
         # /end stamps ended + status=complete together -> succeeds.

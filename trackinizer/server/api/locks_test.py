@@ -131,7 +131,7 @@ async def test_a_row_the_caller_may_not_read_is_absent_to_an_admin_too() -> None
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("readable", "named"),
-    [(True, "Belief #7"), (False, "A linked row")],
+    [(True, "Belief #7"), (False, "A linked record")],
 )
 async def test_a_locked_row_refuses_a_writer_naming_it_only_if_readable(
     readable: bool,
@@ -141,7 +141,7 @@ async def test_a_locked_row_refuses_a_writer_naming_it_only_if_readable(
     with pytest.raises(HTTPException) as refused:
         await require_writable(request, _who("writer"), [_A, _B])
     assert refused.value.status_code == 403
-    assert refused.value.detail == f"{named} is locked; only an admin may change it"
+    assert refused.value.detail == f"{named} is locked. Only an admin can change it."
 
 
 @pytest.mark.asyncio

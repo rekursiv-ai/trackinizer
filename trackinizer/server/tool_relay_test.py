@@ -295,7 +295,7 @@ async def test_mux_is_required_and_duplicate_does_not_replace_it(
     assert (
         agent.closed
         == parked.closed
-        == [(wire_terminals.CLOSE_DAEMON_LOST, "the daemon left")]
+        == [(wire_terminals.CLOSE_DAEMON_LOST, "The host disconnected.")]
     )
     assert [
         line for line in caplog.messages if line.startswith("daemon tool mux ")
@@ -329,10 +329,7 @@ async def test_revocation_closes_only_its_agents_and_old_cleanup_keeps_replaceme
     world.relay.close_host(_HOST)
     await _settle()
 
-    revoked = (
-        wire_terminals.CLOSE_HOST_REVOKED,
-        "the host was revoked, or joined again",
-    )
+    revoked = (wire_terminals.CLOSE_HOST_REVOKED, "The host disconnected.")
     assert agent.closed == parked.closed == [revoked]
     assert stream.closes == first.stops == 1
     assert unrelated.closed == []
@@ -403,7 +400,9 @@ async def test_first_forwarded_bytes_open_one_stream_and_pass_the_native_greetin
     assert b"".join(agent.sent) == refusal
     stream.peer.drop()
     await _settle()
-    assert agent.closed == [(wire_terminals.CLOSE_DAEMON_LOST, "the daemon left")]
+    assert agent.closed == [
+        (wire_terminals.CLOSE_DAEMON_LOST, "The host disconnected."),
+    ]
     assert stream.closes == 1
 
 
@@ -421,7 +420,7 @@ async def test_at_capacity_refuses_new_agent_without_displacing_idle_agent(
     assert mux.streams == [stream]
     [(code, reason)] = second.closed
     assert code == wire_terminals.CLOSE_REFUSED
-    assert "stream limit" in reason
+    assert reason == "All tool connections are in use. Try again later."
     assert second.sent == []
     assert first.closed == []
     first.push(b"request\n")
@@ -447,7 +446,10 @@ async def test_configured_stream_budget_is_independent_of_wire_capacity(
     second.push(_HELLO)
     await _settle()
     assert second.closed == [
-        (wire_terminals.CLOSE_REFUSED, "the host has reached its tool stream limit"),
+        (
+            wire_terminals.CLOSE_REFUSED,
+            "All tool connections are in use. Try again later.",
+        ),
     ]
     assert first.closed == []
     assert stream.closes == 0
@@ -467,7 +469,7 @@ async def test_daemon_disconnect_also_closes_agents_that_have_not_sent_hello(
     assert (
         first.closed
         == second.closed
-        == [(wire_terminals.CLOSE_DAEMON_LOST, "the daemon left")]
+        == [(wire_terminals.CLOSE_DAEMON_LOST, "The host disconnected.")]
     )
 
 
@@ -490,7 +492,9 @@ async def test_silent_mux_open_expires_without_leaving_a_slot(
         _, agent = await world.agent()
         agent.push(_HELLO)
         await _settle()
-        assert agent.closed == [(wire_terminals.CLOSE_DAEMON_LOST, "the daemon left")]
+        assert agent.closed == [
+            (wire_terminals.CLOSE_DAEMON_LOST, "The host disconnected."),
+        ]
     assert mux.streams == []
     _, fresh, _ = await world.live(mux)
     assert fresh.closed == []
@@ -508,7 +512,9 @@ async def test_open_failure_closes_agent_as_daemon_lost(
     await _settle()
     assert mux.streams == []
     assert connection.stream is None
-    assert agent.closed == [(wire_terminals.CLOSE_DAEMON_LOST, "the daemon left")]
+    assert agent.closed == [
+        (wire_terminals.CLOSE_DAEMON_LOST, "The host disconnected."),
+    ]
 
 
 async def test_ping_does_not_count_as_host_activity(world: _World, mux: _Mux) -> None:
@@ -558,7 +564,7 @@ async def test_revoking_during_inbound_does_not_open_a_stale_stream(
     await _settle()
     assert mux.streams == []
     assert agent.closed == [
-        (wire_terminals.CLOSE_HOST_REVOKED, "the host was revoked, or joined again"),
+        (wire_terminals.CLOSE_HOST_REVOKED, "The host disconnected."),
     ]
     assert "tool connection failed" not in caplog.text
 
@@ -674,9 +680,24 @@ async def test_writes_are_split_at_the_frame_limit_and_empty_data_is_not_sent(
     [
         ("agent-eof", wire_terminals.CLOSE_ENDED, "the agent left", "agent"),
         ("agent-send", wire_terminals.CLOSE_ENDED, "the agent left", "agent"),
-        ("daemon-eof", wire_terminals.CLOSE_DAEMON_LOST, "the daemon left", "daemon"),
-        ("daemon-send", wire_terminals.CLOSE_DAEMON_LOST, "the daemon left", "daemon"),
-        ("cancel", wire_terminals.CLOSE_ENDED, "the server is stopping", "server"),
+        (
+            "daemon-eof",
+            wire_terminals.CLOSE_DAEMON_LOST,
+            "The host disconnected.",
+            "daemon",
+        ),
+        (
+            "daemon-send",
+            wire_terminals.CLOSE_DAEMON_LOST,
+            "The host disconnected.",
+            "daemon",
+        ),
+        (
+            "cancel",
+            wire_terminals.CLOSE_ENDED,
+            "The server is shutting down.",
+            "server",
+        ),
     ],
 )
 async def test_first_disconnect_closes_stream_and_logs_once(
@@ -740,10 +761,7 @@ async def test_sweep_rechecks_live_and_parked_clients_with_their_daemon_identity
     assert surviving.closed == []
     assert stream.closes == 0
     assert parked.closed == [
-        (
-            wire_terminals.CLOSE_REFUSED,
-            "no longer allowed: what opened this tool connection no longer holds",
-        ),
+        (wire_terminals.CLOSE_REFUSED, "Access to this tool connection has ended."),
     ]
     assert "liveness unknown" in caplog.text
     assert not looping.done()
@@ -806,7 +824,7 @@ async def test_line_check_errors_refuse_without_forwarding_or_logging_the_payloa
     assert mux.streams[0].peer.sent == [_HELLO]
     assert mux.streams[0].closes == 1
     if kind == "failure":
-        reason = "the server could not go on relaying this tool connection"
+        reason = "The tool connection failed."
         assert "by=server" in caplog.text
     else:
         reason = "é" * 61
