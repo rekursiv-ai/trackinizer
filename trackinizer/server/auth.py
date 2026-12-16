@@ -1634,7 +1634,7 @@ async def _bump_last_used(store: _StoreLike, key_id: uuid.UUID | None) -> None:
     """Refresh ``last_used_at`` for a cache-hit auth, subject to the throttle."""
     # Every cached entry came from the bearer path, which always sets a key.
     if key_id is None:
-        raise ValueError("Expected key_id is not None.")
+        raise ValueError("Cached bearer identity has no API key id.")
     if not store.should_bump_api_key_last_used(key_id):
         return
     async with store.engine.acquire() as conn:

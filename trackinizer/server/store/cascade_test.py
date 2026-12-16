@@ -746,7 +746,7 @@ def test_a_stored_edge_annotation_of_the_wrong_type_is_refused(
     convert: Callable[[object], object],
     value: object,
 ) -> None:
-    with pytest.raises(ValueError, match="Expected value is None"):
+    with pytest.raises(ValueError, match=r"^Stored edge (note|valence) must be "):
         _ = convert(value)
     assert convert(None) is None
 

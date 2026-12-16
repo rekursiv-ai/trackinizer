@@ -137,7 +137,7 @@ def _lock_owner(lock: asyncio.Lock) -> asyncio.Task[object] | None:
     """Return the task that currently holds ``lock`` via a guard, if any."""
     owner = getattr(lock, _LOCK_OWNER_ATTR, None)
     if owner is not None and not isinstance(owner, asyncio.Task):
-        raise ValueError("Expected owner is None or isinstance(owner, asyncio.Task).")
+        raise ValueError(f"The lock's owner must be an asyncio.Task, not {owner!r}.")
     return owner
 
 
@@ -470,7 +470,7 @@ class PGliteEngine:
             await _init_connection(conn)
             return conn
         if last_error is None:
-            raise ValueError("Expected last_error is not None.")
+            raise ValueError(f"attempts must be at least 1, not {attempts}.")
         raise last_error
 
     # The asyncpg socket and the PGlite Node child fail independently: Node can crash
@@ -485,7 +485,7 @@ class PGliteEngine:
             await self._shutdown()
             await self._start_with_retries()
             if self._conn is None:
-                raise ValueError("Expected self._conn is not None.")
+                raise ValueError("PGlite restarted without opening a connection.")
             return self._conn
         if self._conn is None or self._conn.is_closed():
             self._conn = await self._open_conn()
@@ -599,7 +599,7 @@ class PostgresEngine:
             await self._listener.close()
             self._listener = None
         if self._pool is None:
-            raise ValueError("Expected self._pool is not None.")
+            raise ValueError("engine not entered")
         await self._pool.close()
 
     def acquire(

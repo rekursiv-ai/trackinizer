@@ -633,7 +633,7 @@ def _heredoc_write(parts: Sequence[_BashNode], *, literal: bool) -> MatchedRow |
     operation, path, span = target
     output = documents[0].output
     if isinstance(output, int | str):
-        raise TypeError("Expected not isinstance(output, int | str).")
+        raise TypeError("Redirect operand must be a word, not a descriptor.")
     delimiter = _static_word(output)
     body = documents[0].heredoc
     content = body.value if body is not None else None
@@ -739,7 +739,7 @@ def _single_output(
         return None
     output = redirect.output
     if isinstance(output, int | str):
-        raise TypeError("Expected not isinstance(output, int | str).")
+        raise TypeError("Redirect operand must be a word, not a descriptor.")
     path = _static_word(output)
     return (act, path, output.pos) if path is not None else None
 

@@ -38,6 +38,7 @@ The model file (``qwen3_0p6b.py``) runs its GPU forwards through
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
@@ -45,11 +46,9 @@ import asyncio
 import itertools
 import logging
 
-from treekle import from_plain
-
 
 if TYPE_CHECKING:
-    from collections.abc import MutableMapping, Sequence
+    from collections.abc import MutableMapping
 
     from torch.nn import functional
 
@@ -445,7 +444,7 @@ def _embed_one_bucket(
     rows: int,
     seq: int,
     dim: int,
-) -> list[list[float]]:
+) -> Sequence[list[float]]:
     """Forward one bucket at the fixed ``(rows, seq)`` shape; return real rows."""
     batch = tokenizer.pad_batch(texts, rows=rows, seq=seq)
     with torch.no_grad():
@@ -453,11 +452,7 @@ def _embed_one_bucket(
     pooled = _last_token_pool(output.last_hidden_state)
     truncated = pooled[: len(texts), :dim]
     normalized = functional.normalize(truncated, p=2, dim=1)
-    # Needed: without this cast, the export (OSS copy) fails its type check.
-    return from_plain(
-        cast(object, normalized.to(torch.float32).cpu().tolist()),
-        list[list[float]],
-    )
+    return cast(Sequence[list[float]], normalized.to(torch.float32).cpu().tolist())
 
 
 # Left-padded per the Qwen recipe: the last real token is at position -1 for

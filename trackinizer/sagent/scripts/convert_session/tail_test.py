@@ -127,24 +127,24 @@ def test_a_fresh_reader_has_read_nothing() -> None:
 
 
 def test_a_restart_needs_a_reader() -> None:
-    with pytest.raises(ValueError, match=r"^Expected self\._reader is not None\.$"):
+    with pytest.raises(ValueError, match=r"^No reader thread to restart\.$"):
         tail.Tail(_records)._restart()
 
 
 def test_an_end_signal_with_no_reader_is_refused() -> None:
     reader = tail.Tail(_records)
     reader._produced.put(tail._ENDED)
-    with pytest.raises(ValueError, match=r"^Expected self\._reader is not None\.$"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Reader ended, but no reader thread was started\.$",
+    ):
         _ = reader._collect()
 
 
 def test_a_stray_signal_is_never_returned_as_a_record() -> None:
     reader = tail.Tail(_records)
     reader._produced.put(tail._Signal())
-    with pytest.raises(
-        TypeError,
-        match=r"^Expected not isinstance\(item, _Signal\)\.$",
-    ):
+    with pytest.raises(TypeError, match=r"^Unknown reader signal "):
         _ = reader._collect()
 
 

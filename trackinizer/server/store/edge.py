@@ -583,10 +583,10 @@ class _EdgeMixin(_CascadeAuditMixin):
         old_note = row["note"]
         old_valence = row["valence"]
         if old_note is not None and not isinstance(old_note, str):
-            raise ValueError("Expected old_note is None or isinstance(old_note, str).")
+            raise ValueError(f"Stored edge note must be a str, got {old_note!r}.")
         if old_valence is not None and not isinstance(old_valence, float):
             raise ValueError(
-                "Expected old_valence is None or isinstance(old_valence, float).",
+                f"Stored edge valence must be a float, got {old_valence!r}.",
             )
         raw_labels = row["labels"]
         old_labels = (
@@ -905,10 +905,10 @@ class _EdgeMixin(_CascadeAuditMixin):
             note = row["note"]
             valence = row["valence"]
             if note is not None and not isinstance(note, str):
-                raise ValueError("Expected note is None or isinstance(note, str).")
+                raise ValueError(f"Stored edge note must be a str, got {note!r}.")
             if valence is not None and not isinstance(valence, float):
                 raise ValueError(
-                    "Expected valence is None or isinstance(valence, float).",
+                    f"Stored edge valence must be a float, got {valence!r}.",
                 )
             labels = row["labels"]
             edge_labels = (

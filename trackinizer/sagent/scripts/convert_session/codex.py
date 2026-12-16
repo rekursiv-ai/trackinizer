@@ -1590,7 +1590,7 @@ class _Reader:
         else:
             # Still held: the first line has not been released yet.
             if self._base != 0:
-                raise ValueError("Expected self._base == 0.")
+                raise ValueError("Launch line came after records were released.")
             self._pending[0] = declared
         declared_prompt = _declared_instructions(payload)
         opens: dict[str, PlainTree] = {"$opens": True}

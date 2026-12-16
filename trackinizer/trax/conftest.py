@@ -469,7 +469,7 @@ class FakeClient:
         if status is not None:
             rows = [row for row in rows if row.get("status") == status]
         for filt in filters:
-            rows = [row for row in rows if bool(match_filter(_storage_view(row), filt))]  # pyrefly: ignore[unnecessary-type-conversion] -- The stub's type hides the runtime value (numpy/torch scalar or non-str key); the conversion is load-bearing.
+            rows = [row for row in rows if match_filter(_storage_view(row), filt)]
         if fields is not None:
             rows = [{k: v for k, v in row.items() if k in fields} for row in rows]
         return cast(

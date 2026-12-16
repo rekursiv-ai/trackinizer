@@ -135,7 +135,7 @@ def test_a_request_that_skipped_the_middleware_has_no_key() -> None:
 def test_a_key_that_is_not_a_uuid_is_refused() -> None:
     request = SimpleNamespace(state=SimpleNamespace(idempotency_key="not-a-uuid"))
 
-    with pytest.raises(ValueError, match="isinstance"):
+    with pytest.raises(ValueError, match="is not a UUID"):
         _ = idempotency_key(cast("Request", request))
 
 

@@ -43,7 +43,7 @@ def test_a_string_list_column_canonicalizes_and_stores_a_list(column: str) -> No
 
 @pytest.mark.parametrize("column", _LIST_COLUMNS)
 def test_a_string_list_column_refuses_a_non_string_item(column: str) -> None:
-    with pytest.raises(ValueError, match="isinstance"):
+    with pytest.raises(ValueError, match="holds only strings"):
         _ = RUNTIME_HOOKS[column].normalize(["a", 1])
 
 

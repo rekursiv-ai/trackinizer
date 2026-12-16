@@ -224,16 +224,16 @@ async def _read_sources(conn: Conn, session_id: UUID) -> list[_Source]:
         context_id = row["context_id"]
         if context_id is not None and not isinstance(context_id, int):
             raise ValueError(
-                "Expected context_id is None or isinstance(context_id, int).",
+                f"Legacy row context_id must be an int, got {context_id!r}.",
             )
         timestamp = row["timestamp"]
         if timestamp is not None and not isinstance(timestamp, datetime):
             raise ValueError(
-                "Expected timestamp is None or isinstance(timestamp, datetime).",
+                f"Legacy row timestamp must be a datetime, got {timestamp!r}.",
             )
         model = row["model"]
         if model is not None and not isinstance(model, str):
-            raise ValueError("Expected model is None or isinstance(model, str).")
+            raise ValueError(f"Legacy row model must be a str, got {model!r}.")
         created = row["created"]
         assert isinstance(created, datetime)
         payload_text = row["payload"]
@@ -242,9 +242,7 @@ async def _read_sources(conn: Conn, session_id: UUID) -> list[_Source]:
         assert isinstance(text, str)
         raw_bytes = row["bytes"]
         if raw_bytes is not None and not isinstance(raw_bytes, bytes):
-            raise ValueError(
-                "Expected raw_bytes is None or isinstance(raw_bytes, bytes).",
-            )
+            raise ValueError(f"Legacy row ciphertext must be bytes, got {raw_bytes!r}.")
         sources.append(
             _Source(
                 kind=kind,

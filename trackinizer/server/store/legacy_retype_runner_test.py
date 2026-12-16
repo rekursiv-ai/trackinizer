@@ -421,18 +421,10 @@ def test_a_payload_that_is_not_an_object_is_refused_by_type() -> None:
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
-        (
-            "context_id",
-            "3",
-            "Expected context_id is None or isinstance(context_id, int).",
-        ),
-        (
-            "timestamp",
-            "now",
-            "Expected timestamp is None or isinstance(timestamp, datetime).",
-        ),
-        ("model", 7, "Expected model is None or isinstance(model, str)."),
-        ("bytes", "raw", "Expected raw_bytes is None or isinstance(raw_bytes, bytes)."),
+        ("context_id", "3", "Legacy row context_id must be an int, got '3'."),
+        ("timestamp", "now", "Legacy row timestamp must be a datetime, got 'now'."),
+        ("model", 7, "Legacy row model must be a str, got 7."),
+        ("bytes", "raw", "Legacy row ciphertext must be bytes, got 'raw'."),
     ],
 )
 def test_a_malformed_row_names_the_field(

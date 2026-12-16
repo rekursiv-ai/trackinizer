@@ -965,7 +965,7 @@ def test_lock_owner_rejects_invalid_owner() -> None:
 
     with pytest.raises(
         ValueError,
-        match=r"^Expected owner is None or isinstance\(owner, asyncio\.Task\)\.$",
+        match=r"^The lock's owner must be an asyncio\.Task, not <object object at .+>\.$",
     ):
         substrate._lock_owner(lock)
 
@@ -1070,7 +1070,7 @@ async def test_pglite_open_conn_zero_attempts_has_clear_internal_error(
     engine = PGliteEngine(workdir=Path("unused"), extensions=())
     monkeypatch.setattr(engine, "_manager", MagicMock())
 
-    with pytest.raises(ValueError, match=r"^Expected last_error is not None\.$"):
+    with pytest.raises(ValueError, match=r"^attempts must be at least 1, not 0\.$"):
         await engine._open_conn(attempts=0)
 
 
@@ -1098,7 +1098,10 @@ async def test_pglite_live_conn_requires_connection_after_restart(
     monkeypatch.setattr(engine, "_shutdown", AsyncMock())
     monkeypatch.setattr(engine, "_start_with_retries", AsyncMock())
 
-    with pytest.raises(ValueError, match=r"^Expected self\._conn is not None\.$"):
+    with pytest.raises(
+        ValueError,
+        match=r"^PGlite restarted without opening a connection\.$",
+    ):
         await engine._live_conn()
 
 
@@ -1330,7 +1333,7 @@ def test_postgres_acquire_requires_entered_engine() -> None:
 
 @pytest.mark.asyncio
 async def test_postgres_exit_requires_pool() -> None:
-    with pytest.raises(ValueError, match=r"^Expected self\._pool is not None\.$"):
+    with pytest.raises(ValueError, match=r"^engine not entered$"):
         await PostgresEngine(
             "postgresql:///unused",
             listen_channel="updates",

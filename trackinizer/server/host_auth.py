@@ -106,7 +106,7 @@ def mint_secret(prefix: str) -> MintedSecret:
     return MintedSecret(
         id=secret_id,
         token=f"{prefix}{secret_id.hex}_{secret}",
-        digest=_digest(secret),
+        digest=hashlib.sha256(secret.encode("ascii")).digest(),
     )
 
 
@@ -220,12 +220,10 @@ def _parse(pattern: re.Pattern[str], text: str) -> ParsedSecret | None:
     match = pattern.fullmatch(text)
     if match is None:
         return None
-    return ParsedSecret(id=UUID(hex=match[1]), digest=_digest(match[2]))
-
-
-def _digest(secret: str) -> bytes:
-    """Return the SHA-256 of a secret, the form the tables store."""
-    return hashlib.sha256(secret.encode("ascii")).digest()
+    return ParsedSecret(
+        id=UUID(hex=match[1]),
+        digest=hashlib.sha256(match[2].encode("ascii")).digest(),
+    )
 
 
 def _unknown() -> HTTPException:

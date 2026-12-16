@@ -3353,7 +3353,7 @@ class Client:
                 )
                 if attempt == retry_attempts - 1:
                     raise ClientError(f"{method} {path} failed: {err}") from err
-                time.sleep(0.1 * (3.0 ** int(attempt)))  # pyrefly: ignore[unnecessary-type-conversion] -- The stub's type hides the runtime value (numpy/torch scalar or non-str key); the conversion is load-bearing.
+                time.sleep(0.1 * (3.0**attempt))
                 continue
             # Every other transport failure -- connect and write failures, a proxy
             # or protocol refusal -- is wrapped but not retried: a write may
@@ -3374,7 +3374,7 @@ class Client:
                 response.status_code in (500, 502, 503, 504)
                 and attempt < retry_attempts - 1
             ):
-                time.sleep(0.1 * (3.0 ** int(attempt)))  # pyrefly: ignore[unnecessary-type-conversion] -- The stub's type hides the runtime value (numpy/torch scalar or non-str key); the conversion is load-bearing.
+                time.sleep(0.1 * (3.0**attempt))
                 continue
             break
         else:
