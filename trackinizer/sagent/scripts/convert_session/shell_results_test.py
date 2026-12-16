@@ -981,7 +981,7 @@ def test_file_and_document_redirects_require_a_word_operand() -> None:
     descriptor = _Node(kind="redirect", input=None, type=">", output=2)
     document = _Node(kind="redirect", input=None, type="<<", output=2)
 
-    message = r"^Expected not isinstance\(output, int \| str\)\.$"
+    message = r"^Redirect operand must be a word, not a descriptor\.$"
     with pytest.raises(TypeError, match=message):
         shell_results._single_output([descriptor])
     with pytest.raises(TypeError, match=message):

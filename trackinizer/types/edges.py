@@ -223,11 +223,11 @@ class Edge:
         assert isinstance(from_id, UUID)
         assert isinstance(to_id, UUID)
         if priority is not None and not isinstance(priority, int):
-            raise ValueError("Expected priority is None or isinstance(priority, int).")
+            raise ValueError(f"Edge priority must be an int, got {priority!r}.")
         if note is not None and not isinstance(note, str):
-            raise ValueError("Expected note is None or isinstance(note, str).")
+            raise ValueError(f"Edge note must be a str, got {note!r}.")
         if valence is not None and not isinstance(valence, float):
-            raise ValueError("Expected valence is None or isinstance(valence, float).")
+            raise ValueError(f"Edge valence must be a float, got {valence!r}.")
         return cls(
             from_id=from_id,
             from_kind=cast(Inquiry.InquiryKind, row["from_kind"]),

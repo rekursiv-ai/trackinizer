@@ -810,7 +810,10 @@ def test_a_first_line_launch_after_a_release_is_refused() -> None:
     _ = list(reader.read(META))
     reader._base = 1
 
-    with pytest.raises(ValueError, match=r"^Expected self\._base == 0\.$"):
+    with pytest.raises(
+        ValueError,
+        match=r"^Launch line came after records were released\.$",
+    ):
         reader._launch(({}, None), {}, 0)
 
 

@@ -94,7 +94,7 @@ def _canonical_tuple(value: object) -> object:
     assert isinstance(value, Iterable)
     items = list(value)
     if not all(isinstance(item, str) for item in items):
-        raise ValueError("Expected all(isinstance(item, str) for item in items).")
+        raise ValueError(f"A list column holds only strings, got {items!r}.")
     strings = [item for item in items if isinstance(item, str)]
     return canonical_strs(strings)
 

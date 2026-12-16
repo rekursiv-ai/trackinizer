@@ -79,7 +79,7 @@ def test_from_row_refuses_mistyped_annotations(
     over: dict[str, object],
     message: str,
 ) -> None:
-    with pytest.raises(ValueError, match=f"Expected {message} is None"):
+    with pytest.raises(ValueError, match=f"^Edge {message} must be "):
         Edge.from_row(_row(**over))
 
 

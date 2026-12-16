@@ -1042,7 +1042,7 @@ def test_an_optional_column_of_another_type_is_refused(
     message: str,
 ) -> None:
     assert read(None) is None
-    with pytest.raises(ValueError, match=f"isinstance\\(value, {message}\\)"):
+    with pytest.raises(ValueError, match=f"^Stored column must be a {message}, "):
         _ = read(1)
 
 

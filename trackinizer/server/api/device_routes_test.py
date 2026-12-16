@@ -13,6 +13,7 @@ from typing import TypedDict, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
+import hashlib
 import secrets
 
 from fastapi import FastAPI, HTTPException, Response
@@ -213,7 +214,7 @@ async def test_device_code_stores_only_digest_and_returns_public_verification_li
         "INSERT INTO device_logins "
         "(device_sha256, user_code, client, hostname, host, expires_at) "
         "VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
-        device_routes._digest("poll-secret"),
+        hashlib.sha256(b"poll-secret").digest(),
         "BBBBBBBB",
         "trax",
         "box",
@@ -299,7 +300,7 @@ async def test_device_poll_returns_wait_denial_expiry_or_slow_down(
     assert response.headers["Cache-Control"] == "no-store"
     assert engine.conn.fetchrow.await_args is not None
     assert engine.conn.fetchrow.await_args.args[1:] == (
-        device_routes._digest("poll-secret"),
+        hashlib.sha256(b"poll-secret").digest(),
         DEVICE_POLL_SEC,
     )
     updates = [
@@ -559,12 +560,6 @@ async def test_approved_login_refuses_a_deleted_host_before_minting_a_key(
     key.assert_not_awaited()
     enrollment.assert_not_awaited()
     conn.execute.assert_not_awaited()
-
-
-async def test_device_digest_matches_the_sha256_known_answer() -> None:
-    assert device_routes._digest("abc") == bytes.fromhex(
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-    )
 
 
 # The app includes the router as this app does, and an including app can only drop a

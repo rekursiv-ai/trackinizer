@@ -837,11 +837,11 @@ def _peer_snapshot(
 
 def _optional_str(value: object) -> str | None:
     if value is not None and not isinstance(value, str):
-        raise ValueError("Expected value is None or isinstance(value, str).")
+        raise ValueError(f"Stored edge note must be a str, got {value!r}.")
     return value
 
 
 def _optional_float(value: object) -> float | None:
     if value is not None and not isinstance(value, float):
-        raise ValueError("Expected value is None or isinstance(value, float).")
+        raise ValueError(f"Stored edge valence must be a float, got {value!r}.")
     return value

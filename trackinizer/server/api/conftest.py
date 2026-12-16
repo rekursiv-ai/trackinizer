@@ -311,7 +311,7 @@ class TerminalWorld:
             body={"name": name},
         )
         if enrolled.status_code != 201:
-            raise ValueError("Expected enrolled.status_code == 201.")
+            raise ValueError(f"Enroll returned {enrolled.status_code}: {enrolled.text}")
         joined = await self.call(
             "POST",
             JOIN_PATH,
@@ -325,7 +325,7 @@ class TerminalWorld:
             },
         )
         if joined.status_code != 201:
-            raise ValueError("Expected joined.status_code == 201.")
+            raise ValueError(f"Join returned {joined.status_code}: {joined.text}")
         body = from_plain(joined.json(), dict[str, str])
         self.host_id = uuid.UUID(body["host_id"])
         self.credential = body["credential"]
@@ -424,7 +424,7 @@ def refusal_detail_code(response: httpx2.Response) -> str:
     """Return the ``code`` of a refusal's ``detail: {code, message}``."""
     detail = from_plain(response.json(), dict[str, dict[str, str]])["detail"]
     if set(detail) != {"code", "message"}:
-        raise ValueError('Expected set(detail) == {"code", "message"}.')
+        raise ValueError(f"Refusal detail is not {{code, message}}: {detail}.")
     return detail["code"]
 
 
@@ -432,7 +432,7 @@ def refusal_message(response: httpx2.Response) -> str:
     """Return the ``message`` of a refusal's ``detail: {code, message}``."""
     detail = from_plain(response.json(), dict[str, dict[str, str]])["detail"]
     if set(detail) != {"code", "message"}:
-        raise ValueError('Expected set(detail) == {"code", "message"}.')
+        raise ValueError(f"Refusal detail is not {{code, message}}: {detail}.")
     return detail["message"]
 
 

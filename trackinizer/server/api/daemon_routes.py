@@ -594,7 +594,7 @@ async def claim_host(
         admin if confirmed is None else confirmed,
     )
     if host is None:
-        raise ValueError("Expected host is not None.")
+        raise ValueError(f"Claiming host {name!r} returned no row.")
     owner = from_plain(host["owner"], str | None)
     if owner != email:
         # Nobody adopts a name another person holds: the host under it, and any

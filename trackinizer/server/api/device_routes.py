@@ -155,7 +155,7 @@ async def device_code_route(
             "INSERT INTO device_logins "
             "(device_sha256, user_code, client, hostname, host, expires_at) "
             "VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
-            _digest(device_code),
+            hashlib.sha256(device_code.encode()).digest(),
             user_code,
             body.client,
             body.hostname,
@@ -208,7 +208,7 @@ async def device_token_route(
             "COALESCE(last_polled_at > now() - make_interval(secs => $2), false) "
             "AS too_soon FROM device_logins "
             "WHERE device_sha256 = $1 AND expires_at > now() FOR UPDATE",
-            _digest(body.device_code),
+            hashlib.sha256(body.device_code.encode()).digest(),
             DEVICE_POLL_SEC,
         )
         if row is None:
@@ -345,11 +345,6 @@ async def device_deny_route(
     async with request_engine(request).acquire() as conn, tx(conn):
         login = await _open_login(request, conn, identity=identity, body=body)
         await _decide(conn, login=login, status="denied", identity=identity)
-
-
-def _digest(device_code: str) -> bytes:
-    """Return the SHA-256 the row keeps of a poll secret."""
-    return hashlib.sha256(device_code.encode()).digest()
 
 
 # Only a person's session decides. With authentication off every caller is a synthetic

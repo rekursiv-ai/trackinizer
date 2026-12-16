@@ -193,7 +193,7 @@ def test_claim_host_expects_the_statement_to_return_a_row() -> None:
     conn.fetchrow.side_effect = None
     conn.fetchrow.return_value = None
 
-    with pytest.raises(ValueError, match=r"^Expected host is not None\.$"):
+    with pytest.raises(ValueError, match=r"^Claiming host 'dev-1' returned no row\.$"):
         asyncio.run(claim_host(conn, name="dev-1", email=TEST_USER_EMAIL, admin=True))
 
 

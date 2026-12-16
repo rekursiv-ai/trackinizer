@@ -34,7 +34,9 @@ if TYPE_CHECKING:
 async def test_snapshot_totals_count_duplicate_blobs_per_path() -> None:
     conn = make_conn()
     conn.fetchval.side_effect = [True, "ada@example.com"]
-    conn.fetch.return_value = [{"sha256": bytes.fromhex(_sha("é")), "size": 2}]
+    conn.fetch.return_value = [
+        {"sha256": hashlib.sha256("é".encode()).digest(), "size": 2},
+    ]
     record, parent, creator = new_uuid(), new_uuid(), new_uuid()
     set_field_row(conn, _head(record, parent=parent))
     store, _ = make_store(conn)
@@ -45,7 +47,10 @@ async def test_snapshot_totals_count_duplicate_blobs_per_path() -> None:
             owner="ada@example.com",
             private=False,
             parent_record_id=parent,
-            files={"a": _sha("é"), "b": _sha("é")},
+            files={
+                "a": hashlib.sha256("é".encode()).hexdigest(),
+                "b": hashlib.sha256("é".encode()).hexdigest(),
+            },
             partial="partial",
         ),
         created_by=creator,
@@ -58,7 +63,10 @@ async def test_snapshot_totals_count_duplicate_blobs_per_path() -> None:
         parent,
         "ada@example.com",
         False,
-        {"a": _sha("é"), "b": _sha("é")},
+        {
+            "a": hashlib.sha256("é".encode()).hexdigest(),
+            "b": hashlib.sha256("é".encode()).hexdigest(),
+        },
         2,
         4,
         "partial",
@@ -75,7 +83,9 @@ async def test_snapshot_refusal_never_commits(failure: str) -> None:
     conn = make_conn()
     conn.fetchval.side_effect = [failure != "missing", "other@example.com"]
     conn.fetch.return_value = (
-        [] if failure == "blobs" else [{"sha256": bytes.fromhex(_sha("x")), "size": 1}]
+        []
+        if failure == "blobs"
+        else [{"sha256": hashlib.sha256(b"x").digest(), "size": 1}]
     )
     record = new_uuid()
     parent = (
@@ -98,7 +108,7 @@ async def test_snapshot_refusal_never_commits(failure: str) -> None:
                 owner="ada@example.com",
                 private=False,
                 parent_record_id=parent,
-                files={"a": _sha("x")},
+                files={"a": hashlib.sha256(b"x").hexdigest()},
             ),
             created_by=None,
             replace_others=False,
@@ -119,20 +129,25 @@ async def test_snapshot_read_sorts_paths_and_uses_owner_scoped_sizes() -> None:
         {
             **_head(record),
             "owner": "ada@example.com",
-            "files": {"z": _sha("é"), "a": _sha("é")},
+            "files": {
+                "z": hashlib.sha256("é".encode()).hexdigest(),
+                "a": hashlib.sha256("é".encode()).hexdigest(),
+            },
         },
     )
-    conn.fetch.return_value = [{"sha256": bytes.fromhex(_sha("é")), "size": 2}]
+    conn.fetch.return_value = [
+        {"sha256": hashlib.sha256("é".encode()).digest(), "size": 2},
+    ]
     store, _ = make_store(conn)
     snapshot = await read_snapshot(store.engine, record_id=record, reader=NOBODY)
     assert snapshot is not None
     assert [(f.path, f.sha256, f.size) for f in snapshot.files] == [
-        ("a", _sha("é"), 2),
-        ("z", _sha("é"), 2),
+        ("a", hashlib.sha256("é".encode()).hexdigest(), 2),
+        ("z", hashlib.sha256("é".encode()).hexdigest(), 2),
     ]
     assert conn.fetch.call_args_list[0].args[1:] == (
         "ada@example.com",
-        [bytes.fromhex(_sha("é"))],
+        [hashlib.sha256("é".encode()).digest()],
     )
 
 
@@ -145,12 +160,16 @@ async def test_file_read_fetches_only_a_readable_mapped_path(case: str) -> None:
         conn,
         None
         if case == "unreadable"
-        else {**_head(record), "owner": "ada@example.com", "files": {"a": _sha("é")}},
+        else {
+            **_head(record),
+            "owner": "ada@example.com",
+            "files": {"a": hashlib.sha256("é".encode()).hexdigest()},
+        },
     )
     conn.fetch.return_value = [
         {
             "owner": "ada@example.com",
-            "sha256": bytes.fromhex(_sha("é")),
+            "sha256": hashlib.sha256("é".encode()).digest(),
             "data_zst": zstd_compat.compress("é".encode()),
         },
     ]
@@ -163,10 +182,14 @@ async def test_file_read_fetches_only_a_readable_mapped_path(case: str) -> None:
     )
     if case == "present":
         assert found is not None
-        assert (found.path, found.sha256, found.text) == ("a", _sha("é"), "é")
+        assert (found.path, found.sha256, found.text) == (
+            "a",
+            hashlib.sha256("é".encode()).hexdigest(),
+            "é",
+        )
         assert conn.fetch.call_args_list[0].args[1:] == (
             ["ada@example.com"],
-            [bytes.fromhex(_sha("é"))],
+            [hashlib.sha256("é".encode()).digest()],
         )
     else:
         assert found is None
@@ -207,19 +230,25 @@ async def test_diff_fetches_owner_hash_pairs_and_reports_a_cut(
             {
                 **_head(old),
                 "owner": "ada@example.com",
-                "files": {"a": _sha("old\n"), "gone": _sha("old\n")},
+                "files": {
+                    "a": hashlib.sha256(b"old\n").hexdigest(),
+                    "gone": hashlib.sha256(b"old\n").hexdigest(),
+                },
             },
             {
                 **_head(new),
                 "owner": "bob@example.com",
-                "files": {"a": _sha("new\n"), "new": _sha("new\n")},
+                "files": {
+                    "a": hashlib.sha256(b"new\n").hexdigest(),
+                    "new": hashlib.sha256(b"new\n").hexdigest(),
+                },
             },
         ],
     )
     conn.fetch.return_value = [
         {
             "owner": owner,
-            "sha256": bytes.fromhex(_sha(text)),
+            "sha256": hashlib.sha256(text.encode()).digest(),
             "data_zst": zstd_compat.compress(text.encode()),
         }
         for owner, text in [("ada@example.com", "old\n"), ("bob@example.com", "new\n")]
@@ -254,7 +283,8 @@ async def test_diff_fetches_owner_hash_pairs_and_reports_a_cut(
     ]
     assert (
         hashes
-        == [bytes.fromhex(_sha("old\n"))] * 2 + [bytes.fromhex(_sha("new\n"))] * 2
+        == [hashlib.sha256(b"old\n").digest()] * 2
+        + [hashlib.sha256(b"new\n").digest()] * 2
     )
 
 
@@ -268,10 +298,6 @@ def _head(record: UUID, *, parent: UUID | None = None) -> dict[str, object]:
         "partial": "",
         "updated_at": datetime(2026, 11, 6, tzinfo=UTC),
     }
-
-
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 if __name__ == "__main__":

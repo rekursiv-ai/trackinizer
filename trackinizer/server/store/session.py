@@ -1382,13 +1382,13 @@ def _datetime(value: object) -> datetime:
 
 def _optional_datetime(value: object) -> datetime | None:
     if value is not None and not isinstance(value, datetime):
-        raise ValueError("Expected value is None or isinstance(value, datetime).")
+        raise ValueError(f"Stored column must be a datetime, got {value!r}.")
     return value
 
 
 def _optional_str(value: object) -> str | None:
     if value is not None and not isinstance(value, str):
-        raise ValueError("Expected value is None or isinstance(value, str).")
+        raise ValueError(f"Stored column must be a str, got {value!r}.")
     return value
 
 

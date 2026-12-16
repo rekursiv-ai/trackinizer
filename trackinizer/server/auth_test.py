@@ -3441,7 +3441,10 @@ class TestCredentialEdges:
     @pytest.mark.asyncio
     async def test_a_cache_hit_without_a_key_is_refused(self) -> None:
         store = Store(cast(DatabaseEngine, FakeEngine()))
-        with pytest.raises(ValueError, match="key_id is not None"):
+        with pytest.raises(
+            ValueError,
+            match=r"^Cached bearer identity has no API key id\.$",
+        ):
             await auth._bump_last_used(store, None)
 
 
