@@ -297,7 +297,7 @@ function answer(
     const entry = must(body.email_or_pattern).trim().toLowerCase();
     if (!entry) return refuse(422, "allowlist entry cannot be blank");
     if (server.allowlist.some((kept) => kept.email_or_pattern === entry)) {
-      return refuse(409, "unique constraint violated");
+      return refuse(409, "This entry already exists.");
     }
     server.allowlist = [
       {
