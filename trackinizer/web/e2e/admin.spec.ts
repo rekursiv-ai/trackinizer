@@ -57,7 +57,7 @@ test("an admin changes a user's role and edits the allowlist", async ({
   await form.getByRole("textbox", { name: "Email or pattern" }).fill(entry);
   await form.getByRole("button", { name: "Add" }).click();
   // The server's words for a duplicate, which the unit tests' fake repeats.
-  await expect(form.getByRole("alert")).toHaveText("unique constraint violated");
+  await expect(form.getByRole("alert")).toHaveText("This entry already exists.");
 
   await row.getByRole("combobox", { name: `Role for ${entry}` }).selectOption("admin");
   await expect(

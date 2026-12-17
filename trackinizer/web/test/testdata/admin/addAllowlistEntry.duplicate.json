@@ -9,7 +9,7 @@
   },
   "response": {
     "body": {
-      "detail": "unique constraint violated"
+      "detail": "This entry already exists."
     },
     "headers": {
       "content-type": "application/json"

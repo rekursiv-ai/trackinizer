@@ -240,7 +240,7 @@ test("an allowlist add refused as a duplicate (409) or a blank entry (422) says 
   fireEvent.change(field, { target: { value: "*@example.com" } });
   fireEvent.click(within(form).getByRole("button", { name: "Add" }));
   expect((await within(form).findByRole("alert")).textContent).toBe(
-    "unique constraint violated",
+    "This entry already exists.",
   );
   expect(field.value).toBe("*@example.com");
   fireEvent.change(field, { target: { value: "   " } });
