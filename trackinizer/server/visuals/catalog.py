@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 __all__ = [
+    "ARTIFACT_VISUAL",
     "RECORD_VISUAL",
     "Canvas",
     "ContextGraphVisual",
@@ -31,6 +32,9 @@ __all__ = [
 RECORD_VISUAL: Final = "trax.record"
 """A record's page as a tile of its own. A canvas holds one per record, so several
 stand at once, where every other visual type has one instance."""
+
+ARTIFACT_VISUAL: Final = "trax.artifact"
+"""An Artifact's content. It is the Artifact's record page, which shows it."""
 
 
 class ParameterDescription(BaseModel):
@@ -396,7 +400,7 @@ class Canvas:
                 ContextGraphVisual.Config(),
                 TimelineVisual.Config(),
                 StaticVisual.Config(
-                    type="trax.artifact",
+                    type=ARTIFACT_VISUAL,
                     title="Artifact",
                     description="Read immutable shared Artifact content.",
                     requires=["record"],
