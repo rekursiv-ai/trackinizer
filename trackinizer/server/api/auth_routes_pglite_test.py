@@ -61,6 +61,7 @@ _DEFAULTS: dict[str, object] = {
     "app_bar_width": 220,
     "app_bar_folded": False,
     "app_bar_pinned": True,
+    "reduce_motion": False,
     "font": "system",
     "interface_text_size": 14,
     "chat_text_size": 13,

@@ -54,6 +54,7 @@ ASSISTANT_KEYS: Final = frozenset(
         "chat_width",
         "app_bar",
         "app_bar_pinned",
+        "reduce_motion",
         "font",
         "interface_text_size",
         "chat_text_size",
@@ -500,6 +501,14 @@ class Preferences(_Strict):
         description=(
             "Keep the top app bar visible. When this is off, move the pointer to "
             "the top edge to show it."
+        ),
+        json_schema_extra=SETTING,
+    )
+    reduce_motion: bool = Field(
+        default=False,
+        description=(
+            "Reduce motion: no slides, fades or animations. Off, the device's own "
+            "reduce-motion setting still applies."
         ),
         json_schema_extra=SETTING,
     )

@@ -5582,6 +5582,13 @@
       "$ref": "#/components/schemas/ReadState",
       "description": "The notifications you have read: a boundary time, and changes marked one by one after it."
      },
+     "reduce_motion": {
+      "default": false,
+      "description": "Reduce motion: no slides, fades or animations. Off, the device's own reduce-motion setting still applies.",
+      "title": "Reduce Motion",
+      "type": "boolean",
+      "x-setting": true
+     },
      "scanlines": {
       "default": true,
       "description": "Show scanlines and glow in the Hacker skin where supported.",

@@ -28,6 +28,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   app_bar_width: 220,
   app_bar_folded: false,
   app_bar_pinned: true,
+  reduce_motion: false,
   font: "system",
   interface_text_size: 14,
   chat_text_size: 13,

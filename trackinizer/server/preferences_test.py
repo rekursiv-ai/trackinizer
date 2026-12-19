@@ -47,6 +47,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "app_bar_width": 220,
     "app_bar_folded": False,
     "app_bar_pinned": True,
+    "reduce_motion": False,
     "font": "system",
     "interface_text_size": 14,
     "chat_text_size": 13,
@@ -309,6 +310,17 @@ def test_theme_colours_are_lowercase_hex_and_only_the_ground_and_accent(
 ) -> None:
     with pytest.raises(pydantic.ValidationError):
         Preferences.model_validate({"theme_colors": wrong})
+
+
+def test_reduce_motion_is_off_until_the_user_turns_it_on_and_an_agent_may_set_it() -> (
+    None
+):
+    # Dan (2026-12-19): "a toggle for reduced motion"; off, the device's own setting still reduces it.
+    assert stored_preferences(None).reduce_motion is False
+    assert stored_preferences({"reduce_motion": True}).reduce_motion is True
+    assert "reduce_motion" in AGENT_KEYS
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"reduce_motion": "on"})
 
 
 def test_scanlines_are_on_until_the_user_turns_them_off() -> None:
