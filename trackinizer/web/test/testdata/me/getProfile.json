@@ -60,6 +60,7 @@
           "boundary": null,
           "marks": []
         },
+        "reduce_motion": false,
         "scanlines": true,
         "settings_artifact_id": null,
         "skin": "default",
