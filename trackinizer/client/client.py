@@ -749,7 +749,11 @@ class Client:
         """Yield each non-empty line ``GET path`` answers, as it arrives."""
         self._check_route("GET", path)
         try:
-            with self._http.stream("GET", path, params=params) as response:
+            with self._http.stream(
+                "GET",  # pragma: no mutate[case-insensitive] -- Methods are uppercased.
+                path,
+                params=params,
+            ) as response:
                 if response.status_code >= 400:
                     _ = response.read()
                     raise ClientError(
@@ -757,7 +761,7 @@ class Client:
                         f"{_truncate(response.text)}",
                         status_code=response.status_code,
                     )
-                yield from (line for line in response.iter_lines() if line)
+                yield from (line for line in _lines(response) if line)
         except httpx2.TransportError as err:
             raise ClientError(f"GET {path} failed: {err}") from err
 
@@ -3572,7 +3576,7 @@ class _Shared:
           line: Each line of the stream, a keep-alive's included.
 
         """
-        lines = self.response.iter_lines()
+        lines = _lines(self.response)
         while True:
             with self.reading:
                 line = None if self.ended.is_set() else self._next(lines)
@@ -3628,6 +3632,20 @@ def _wake_reader(response: httpx2.Response) -> None:
     if isinstance(sock, socket.socket):
         with suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)
+
+
+# Not ``response.iter_lines()``: httpx2 2.18 caps a line at 1 MiB, and one record is
+# a line however long it is, so the nightly export failed (2026-12-17). Nor does it
+# split where ``str.splitlines`` would: the server writes JSON with ``ensure_ascii``
+# off, so a record's U+2028 or U+0085 arrives raw, and only ``\n`` ends a line.
+def _lines(response: httpx2.Response) -> Iterator[str]:
+    r"""Yield each line of ``response`` as it arrives, without its ``\n`` or ``\r\n``."""
+    pending = ""
+    for text in response.iter_text():
+        *done, pending = (pending + text).split("\n")
+        yield from (line.removesuffix("\r") for line in done)
+    if pending:
+        yield pending.removesuffix("\r")
 
 
 def _sse_data(lines: Iterator[str]) -> Iterator[str]:
