@@ -502,7 +502,7 @@ def _for_the_root(recipient: str) -> bool:
 
 
 class NewInput(BaseModel):
-    """What a person posts for the session's root agent, or a stop for every agent."""
+    """What a person posts for the session's root agent or one agent of it, or a stop for every agent."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -515,10 +515,17 @@ class NewInput(BaseModel):
     payload: JSON
     """That sagent message in the events' codec; for ``Command``, a :class:`Command`."""
 
-    recipient: Literal["", "all"] = Field(default="", exclude_if=_for_the_root)
+    recipient: str = Field(
+        default="",
+        pattern=r"^[A-Za-z0-9_-]{0,64}$",
+        exclude_if=_for_the_root,
+    )
     """``all`` for a ``ModelHalt`` alone, as an app's Stop: every agent of the process
-    halts, and every call each runs is stopped; empty for the root's, and then left
-    off the wire, as a server older than the field refuses it."""
+    halts, and every call each runs is stopped. An agent's label, as sagent's team
+    names it, for a ``UserMessage`` alone: the person's line goes to that agent of the
+    process, under their name, as a line to the root does
+    (``know/op/client/process/codec.py``). Empty for the root's, and then left off the
+    wire, as a server older than the field refuses it."""
 
     @model_validator(mode="after")
     def _a_command_is_a_slash_line(self) -> Self:
@@ -528,10 +535,12 @@ class NewInput(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _only_a_halt_is_for_all(self) -> Self:
-        """Refuse a recipient on anything but a ``ModelHalt``."""
-        if self.recipient and self.kind != "ModelHalt":
+    def _only_a_halt_is_for_all_and_a_line_for_one(self) -> Self:
+        """Refuse ``all`` on anything but a ``ModelHalt``, and a label on anything but a line."""
+        if self.recipient == "all" and self.kind != "ModelHalt":
             raise ValueError("only a ModelHalt may be for all agents")
+        if self.recipient not in {"", "all"} and self.kind != "UserMessage":
+            raise ValueError("only a UserMessage may be for one agent")
         return self
 
 

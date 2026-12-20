@@ -70,6 +70,7 @@ _DEFAULTS: dict[str, JsonValue] = {
         "times": False,
         "tool_groups": "folded",
         "nested": False,
+        "tool_label": "command",
     },
     "autofix": True,
     "automerge": False,
@@ -435,6 +436,7 @@ _TERMINAL: Final = {
     "times": True,
     "tool_groups": "open",
     "nested": True,
+    "tool_label": "description",
 }
 """A ``chat_view`` that sets every option away from its default."""
 
@@ -473,6 +475,7 @@ def test_a_stored_chat_view_option_no_longer_known_is_ignored() -> None:
         {"times": 1},
         {"tool_groups": "closed"},
         {"tool_groups": False},
+        {"tool_label": "summary"},
         {"messages": "open"},
         {"theme": "dark"},
     ],

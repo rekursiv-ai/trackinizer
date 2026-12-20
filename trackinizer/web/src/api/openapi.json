@@ -1077,6 +1077,15 @@
       "title": "Tool Groups",
       "type": "string"
      },
+     "tool_label": {
+      "default": "command",
+      "enum": [
+       "command",
+       "description"
+      ],
+      "title": "Tool Label",
+      "type": "string"
+     },
      "view": {
       "default": "chat",
       "enum": [
@@ -5066,7 +5075,7 @@
    },
    "NewInput": {
     "additionalProperties": false,
-    "description": "What a person posts for the session's root agent, or a stop for every agent.",
+    "description": "What a person posts for the session's root agent or one agent of it, or a stop for every agent.",
     "properties": {
      "id": {
       "format": "uuid",
@@ -5081,10 +5090,7 @@
      },
      "recipient": {
       "default": "",
-      "enum": [
-       "",
-       "all"
-      ],
+      "pattern": "^[A-Za-z0-9_-]{0,64}$",
       "title": "Recipient",
       "type": "string"
      }
@@ -5400,9 +5406,10 @@
        "thinking": false,
        "times": false,
        "tool_groups": "folded",
+       "tool_label": "command",
        "view": "chat"
       },
-      "description": "Choose Chat or Terminal (view), tool call detail (density), output length (output_lines) and whether groups start collapsed (tool_groups). Show reasoning summaries (thinking), timestamps (times) and nested chats (nested).",
+      "description": "Choose Chat or Terminal (view), tool call detail (density), output length (output_lines), whether groups start collapsed (tool_groups) and whether a call's line shows its command or the agent's description (tool_label). Show reasoning summaries (thinking), timestamps (times) and nested chats (nested).",
       "x-setting": true
      },
      "chat_width": {

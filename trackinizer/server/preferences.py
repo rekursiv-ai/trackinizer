@@ -349,6 +349,10 @@ class ChatView(_Strict):
     """Whether every chat's tabs draw, among their lines, the work of the agents each
     tab's agent spawned, dim and indented; hidden until the person shows them."""
 
+    tool_label: Literal["command", "description"] = "command"
+    """What a folded tool call's line names: what it ran (its command, path or
+    query), or the description the agent wrote for it, where it wrote one."""
+
 
 _CHAT_VIEW: Final = ChatView()
 """Chat's own lines, with each option at its default."""
@@ -624,9 +628,10 @@ class Preferences(_Strict):
         default=_CHAT_VIEW,
         description=(
             "Choose Chat or Terminal (view), tool call detail (density), output "
-            "length (output_lines) and whether groups start collapsed (tool_groups). "
-            "Show reasoning summaries (thinking), timestamps (times) and nested "
-            "chats (nested)."
+            "length (output_lines), whether groups start collapsed (tool_groups) "
+            "and whether a call's line shows its command or the agent's "
+            "description (tool_label). Show reasoning summaries (thinking), "
+            "timestamps (times) and nested chats (nested)."
         ),
         json_schema_extra=SETTING,
     )

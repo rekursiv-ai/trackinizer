@@ -84,6 +84,7 @@ _DEFAULTS: dict[str, object] = {
         "times": False,
         "tool_groups": "folded",
         "nested": False,
+        "tool_label": "command",
     },
     "autofix": True,
     "automerge": False,
