@@ -2557,7 +2557,7 @@ def test_provider_dollar_key_after_envelope_stays_after_envelope() -> None:
 
 
 def test_mixed_unicode_escaping_is_preserved_per_line() -> None:
-    escaped = "caf\\u00e9"  # codespell:ignore caf.
+    escaped = "caf\\u00e9"  # spellchecker:disable-line
     native = _line(
         type='"user"',
         message=f'{{"role":"user","content":"{escaped}"}}',
@@ -4045,8 +4045,8 @@ def test_claude_user_reader_preserves_unknown_blocks() -> None:
     ["AUUAAAAUUUUUUAU", "UAAUUUUAAAAAAUA", "AAAAAAAAAU", "UA", "AMU"],
 )
 def test_escaped_and_raw_lines_each_write_back_as_they_were_read(pattern: str) -> None:
-    escaped = "caf" + chr(92) + "u00e9"  # codespell:ignore caf.
-    raw = "caf" + chr(0xE9)  # codespell:ignore caf.
+    escaped = "caf" + chr(92) + "u00e9"  # spellchecker:disable-line
+    raw = "caf" + chr(0xE9)  # spellchecker:disable-line
     content = {"A": escaped, "U": raw, "M": raw + chr(92) + "u001b[0m"}
     native = "".join(
         _line(type='"user"', message=f'{{"role":"user","content":"{content[kind]}"}}')
@@ -4066,7 +4066,7 @@ def test_escaped_and_raw_lines_each_write_back_as_they_were_read(pattern: str) -
 
 def test_a_prefix_of_a_transcript_reads_as_a_prefix_of_its_records() -> None:
     """An upload resumes a grown file at the record count it stored."""
-    escaped = "caf" + chr(92) + "u00e9"  # codespell:ignore caf.
+    escaped = "caf" + chr(92) + "u00e9"  # spellchecker:disable-line
     lines = [
         _line(
             type='"user"',
@@ -4083,8 +4083,8 @@ def test_a_prefix_of_a_transcript_reads_as_a_prefix_of_its_records() -> None:
 
 def test_a_spelling_stored_escaped_by_default_writes_its_raw_lines_raw() -> None:
     """Records stored before lines carried their own flag: the file's bitmap says."""
-    escaped = "caf" + chr(92) + "u00e9"  # codespell:ignore caf.
-    raw = "caf" + chr(0xE9)  # codespell:ignore caf.
+    escaped = "caf" + chr(92) + "u00e9"  # spellchecker:disable-line
+    raw = "caf" + chr(0xE9)  # spellchecker:disable-line
     native = "".join(
         _line(type='"user"', message=f'{{"role":"user","content":"{content}"}}')
         for content in (escaped, raw, escaped)
@@ -4117,7 +4117,7 @@ def test_a_spelling_stored_escaped_by_default_writes_its_raw_lines_raw() -> None
 # The spelling is stated before the first act; a line that escapes says so on its own
 # record, so nothing is restated for it. Lines 2 and 9 escape here.
 def test_the_spelling_is_stated_first_and_an_escaped_line_restates_nothing() -> None:
-    escaped = "caf" + chr(92) + "u00e9"  # codespell:ignore caf.
+    escaped = "caf" + chr(92) + "u00e9"  # spellchecker:disable-line
     native = "".join(
         _line(
             type='"user"',

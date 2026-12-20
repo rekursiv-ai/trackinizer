@@ -21,8 +21,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-# FastAPI's spelling, which codespell would rewrite into a name FastAPI lacks.
-from fastapi.dependencies.models import Dependant  # codespell:ignore dependant
+from fastapi.dependencies.models import Dependant
 from fastapi.dependencies.utils import get_parameterless_sub_dependant
 from fastapi.routing import (
     APIRoute,
@@ -57,7 +56,7 @@ class ApiRouteLeaf:
 
     path: str
     route: APIRoute
-    include_dependants: tuple[Dependant, ...]  # codespell:ignore dependant
+    include_dependants: tuple[Dependant, ...]
 
 
 def matched_route_path(connection: HTTPConnection) -> str | None:
