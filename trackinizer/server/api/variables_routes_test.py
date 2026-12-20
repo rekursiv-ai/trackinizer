@@ -276,13 +276,13 @@ def test_a_name_with_a_trailing_newline_is_not_another_name(
     route_client: tuple[TestClient, Store, FakeEngine],
     method: str,
 ) -> None:
-    """Starlette's ``$`` matches before a final newline: ``A%0A`` reaches ``A``."""
+    r"""Starlette's path pattern ends at ``\\Z``, so ``A%0A`` matches no route."""
     client, _, engine = route_client
     _as("admin")
 
     response = client.request(method, url=_path("A%0A"), json={"value": "v"})
 
-    assert response.status_code == 422
+    assert response.status_code == 404
     assert engine.conn.mock_calls == []
 
 
