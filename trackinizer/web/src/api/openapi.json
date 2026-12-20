@@ -19468,7 +19468,7 @@
   },
   "/api/variables/{name}": {
    "delete": {
-    "description": "Delete one org-layer variable and, for a secret, its stored value.\n\nArgs:\n  name: The environment-variable name.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal.\n\nReturns:\n  empty: 204 with no body.\n\nRaises:\n  ValidationError: The URL's last segment is not the name.\n  NotFoundError: No such variable.\n  HTTPException: 503 when it is a secret and no secret store is configured.",
+    "description": "Delete one org-layer variable and, for a secret, its stored value.\n\nArgs:\n  name: The environment-variable name.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal.\n\nReturns:\n  empty: 204 with no body.\n\nRaises:\n  NotFoundError: No such variable.\n  HTTPException: 503 when it is a secret and no secret store is configured.",
     "operationId": "delete_variable_route_api_variables__name__delete",
     "parameters": [
      {
@@ -19500,7 +19500,7 @@
     "summary": "Delete Variable Route"
    },
    "put": {
-    "description": "Set one org-layer variable.\n\nA name stored as a secret stays secret: a plain value is refused until the\nvariable is deleted. A plain name may become a secret.\n\nArgs:\n  name: The environment-variable name.\n  body: The value and whether it is secret.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal, recorded as who set it.\n\nReturns:\n  empty: 204 with no body, so a secret is never echoed.\n\nRaises:\n  ValidationError: The URL's last segment is not the name, or the value is\n    too long in UTF-8 or holds a NUL.\n  ConflictError: A plain value for a name stored as a secret.\n  HTTPException: 503 when a secret is sent and no secret store is configured.",
+    "description": "Set one org-layer variable.\n\nA name stored as a secret stays secret: a plain value is refused until the\nvariable is deleted. A plain name may become a secret.\n\nArgs:\n  name: The environment-variable name.\n  body: The value and whether it is secret.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal, recorded as who set it.\n\nReturns:\n  empty: 204 with no body, so a secret is never echoed.\n\nRaises:\n  ValidationError: The value is too long in UTF-8 or holds a NUL.\n  ConflictError: A plain value for a name stored as a secret.\n  HTTPException: 503 when a secret is sent and no secret store is configured.",
     "operationId": "put_variable_route_api_variables__name__put",
     "parameters": [
      {
