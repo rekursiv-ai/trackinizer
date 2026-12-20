@@ -170,8 +170,8 @@ wheels = [
 
 [[package]]
 name = "codedoctor"
-version = "0.1.19.dev1+g2e5ce7738"
-source = { git = "https://github.com/rekursiv-ai/codedoctor?branch=main#2e5ce77388049506cc536eb15d8f9bc829afa9ef" }
+version = "0.1.19.dev2+gc20800ad5"
+source = { git = "https://github.com/rekursiv-ai/codedoctor?branch=main#c20800ad569cf960b848fe86163fff318c32c4b0" }
 dependencies = [
     { name = "pyyaml" },
     { name = "rignore" },
@@ -1798,8 +1798,8 @@ wheels = [
 
 [[package]]
 name = "rekursiv-ai-typings"
-version = "0.1.32.dev1+g8d585f595"
-source = { git = "https://github.com/rekursiv-ai/typings?branch=main#8d585f595d295c67d152a426a894b88739b1cdea" }
+version = "0.1.32.dev2+g2a4006c69"
+source = { git = "https://github.com/rekursiv-ai/typings?branch=main#2a4006c6996fdc0be5b46e421bd43935440d4cc9" }
 
 [[package]]
 name = "rich"
