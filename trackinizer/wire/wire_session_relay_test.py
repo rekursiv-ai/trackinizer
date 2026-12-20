@@ -341,6 +341,9 @@ def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:
         {"kind": "Command", "payload": {}},
         {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "all"},
         {"kind": "ModelHalt", "payload": {}, "recipient": "critic"},
+        {"kind": "Command", "payload": {"line": "/model opus"}, "recipient": "critic"},
+        {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "a b"},
+        {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "x" * 65},
     ],
     ids=[
         "a kind no person may send",
@@ -351,6 +354,9 @@ def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:
         "a command with no line",
         "a line for every agent",
         "a halt for one agent",
+        "a slash line for one agent",
+        "a label with a space",
+        "a label longer than sagent's",
     ],
 )
 def test_a_persons_post_is_refused_outside_its_kinds_and_fields(
@@ -380,6 +386,14 @@ def test_a_halt_for_all_names_it_and_any_other_post_names_no_recipient() -> None
     assert stop.model_dump(mode="json")["recipient"] == "all"
     assert NewInput.model_validate_json(stop.model_dump_json()) == stop
     assert "recipient" not in halt.model_dump(mode="json")
+
+
+def test_a_persons_line_may_name_one_agent_of_the_session_by_its_label() -> None:
+    """A person's line to a sub-agent goes as their own line, under their name."""
+    line = NewInput(kind="UserMessage", payload={"content": "hi"}, recipient="critic")
+
+    assert line.model_dump(mode="json")["recipient"] == "critic"
+    assert NewInput.model_validate_json(line.model_dump_json()) == line
 
 
 def test_a_commands_body_is_one_slash_line() -> None:
