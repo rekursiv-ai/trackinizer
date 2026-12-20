@@ -36,6 +36,7 @@
           "thinking": false,
           "times": false,
           "tool_groups": "folded",
+          "tool_label": "command",
           "view": "chat"
         },
         "chat_width": 52,
