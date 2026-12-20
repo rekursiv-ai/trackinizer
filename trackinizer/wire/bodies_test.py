@@ -620,6 +620,7 @@ class TestBlankIdentities:
         with pytest.raises(ValidationError, match="account must be non-empty"):
             SubmitIssue(title="x", account=" ")
         assert SubmitIssue(title="x").account is None
+        assert SubmitIssue(title="x", account="ada").account == "ada"
 
     @pytest.mark.parametrize(
         "body",
@@ -686,7 +687,7 @@ class TestFieldBodies:
         # write (REV-OPUS-04).
         body = {
             "value": "x",
-            "expcted": "active",  # codespell:ignore expcted -- deliberate typo of 'expected'.
+            "expcted": "active",  # spellchecker:disable-line -- deliberate typo of 'expected'.
             "actor": "alice",
         }
         with pytest.raises(ValidationError):

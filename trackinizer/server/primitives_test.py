@@ -257,7 +257,7 @@ class TestInsertInquiryGuards:
                 values={
                     "title": "p",
                     "account": "a@b.c",
-                    "paper_soruce": "doi:10.1/x",  # codespell:ignore -- deliberate typo.
+                    "paper_soruce": "doi:10.1/x",  # spellchecker:disable-line -- deliberate typo.
                 },
             )
         conn.execute.assert_not_called()

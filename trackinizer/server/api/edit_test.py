@@ -402,7 +402,7 @@ class TestRoutes:
             f"/api/inquiries/{new_uuid()}/status",
             json={
                 "value": "complete",
-                "expcted": "active",  # codespell:ignore expcted -- deliberate typo of 'expected'.
+                "expcted": "active",  # spellchecker:disable-line -- deliberate typo of 'expected'.
                 "actor": "alice",
             },
         )
