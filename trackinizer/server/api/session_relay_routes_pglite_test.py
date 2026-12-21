@@ -65,6 +65,7 @@ from trackinizer.wire.wire_session_relay import (
     SESSION_LINES_PATH,
     SESSION_PROCESS_PATH,
     SESSION_PROCESS_WS_PATH,
+    STALE_PART,
     AgentProcess,
     AgentState,
     EventLine,
@@ -1527,14 +1528,48 @@ async def test_an_agent_a_move_stopped_stores_its_last_records_in_its_stop_s_min
     """
     move = await _move(world, cloud=cloud)
 
-    stored = await world.call(
+    stored = await _stored(world, move.session_id, move.first, name="journal.jsonl")
+
+    assert stored.status_code == 200, stored.text
+
+
+async def test_an_agent_a_move_stopped_opens_no_part_once_the_moved_one_has(
+    world: _World,
+) -> None:
+    """It would be the newest, and end the agent that goes on in the session."""
+    move = await _move(world, cloud=True)
+    session_id = move.session_id
+
+    opened = await _stored(world, session_id, move.moved, name="moved.jsonl")
+    late = await _stored(world, session_id, move.first, name="late.jsonl")
+    goes_on = await _stored(world, session_id, move.moved, name="moved.jsonl")
+
+    assert (opened.status_code, late.status_code, goes_on.status_code) == (
+        200,
+        409,
+        200,
+    )
+    assert from_plain(late.json(), dict[str, dict[str, str]])["detail"]["code"] == (
+        STALE_PART
+    )
+
+
+async def _stored(
+    world: _World,
+    session_id: uuid.UUID,
+    process: ServeSession,
+    *,
+    name: str,
+) -> httpx2.Response:
+    """Upload one record of the journal ``name`` as ``process``."""
+    return await world.call(
         "POST",
-        session_records_path(move.session_id),
-        headers={"Authorization": f"Bearer {move.first.token}"},
+        session_records_path(session_id),
+        headers={"Authorization": f"Bearer {process.token}"},
         body=AppendRecordsRequest(
-            name="journal.jsonl",
+            name=name,
             manifest=ManifestBody(
-                name="journal.jsonl",
+                name=name,
                 ir_id=uuid.uuid4(),
                 format="sagent",
                 records=1,
@@ -1542,8 +1577,6 @@ async def test_an_agent_a_move_stopped_stores_its_last_records_in_its_stop_s_min
             records=[RecordBody(idx=0, kind="UncategorizedRecord", text="ended")],
         ).model_dump(mode="json"),
     )
-
-    assert stored.status_code == 200, stored.text
 
 
 async def test_a_start_in_the_minute_after_a_stop_leaves_the_stopped_key_its_minute(

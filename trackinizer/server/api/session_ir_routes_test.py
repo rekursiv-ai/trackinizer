@@ -42,7 +42,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.auth import AuthIdentity, ProcessKey, current_user
+from trackinizer.server.auth import AuthIdentity, current_user
 from trackinizer.server.session_relay import SessionRelay
 from trackinizer.server.store.session_ir import (
     AppendedPart,
@@ -61,12 +61,7 @@ from trackinizer.wire.wire_session_ir import (
     ReadRecordsResponse,
     RecordBody,
 )
-from trackinizer.wire.wire_session_relay import (
-    STALE_PART,
-    Opened,
-    ProcessSpec,
-    RecordLine,
-)
+from trackinizer.wire.wire_session_relay import STALE_PART, Opened, RecordLine
 
 
 if TYPE_CHECKING:
@@ -1434,76 +1429,6 @@ def test_a_write_to_a_part_another_process_moved_on_from_is_refused_as_stale(
     assert response.json() == {
         "detail": {"code": STALE_PART, "message": "part 0 is not its newest, 1"},
     }
-
-
-_ROOT: Final = uuid.UUID(int=70)
-_WRITER: Final = uuid.UUID(int=71)
-_SUCCESSOR: Final = uuid.UUID(int=72)
-
-
-@pytest.mark.parametrize(
-    ("key", "serving", "may_open"),
-    [
-        (_ROOT, _SUCCESSOR, False),
-        (_ROOT, _WRITER, True),
-        (_ROOT, None, True),
-        (None, _SUCCESSOR, True),
-        ("person", _SUCCESSOR, True),
-    ],
-    ids=[
-        "replaced",
-        "serving",
-        "relay-holds-none",
-        "key-names-no-session",
-        "a-persons-key",
-    ],
-)
-@pytest.mark.parametrize("written", [_ROOT, uuid.UUID(int=73)], ids=["own", "agent's"])
-def test_a_process_another_replaced_opens_no_part_of_its_session_or_its_agents(
-    route_client: tuple[TestClient, Store, FakeEngine],
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    key: uuid.UUID | str | None,
-    serving: uuid.UUID | None,
-    may_open: bool,
-    written: uuid.UUID,
-) -> None:
-    """A stopped process still restoring would end the one started in its place."""
-    client, store, _engine = route_client
-    install_identity(
-        replace(
-            make_test_identity(),
-            process=None
-            if isinstance(key, str)
-            else ProcessKey(process_id=_WRITER, session_id=key, host_id=None),
-        ),
-    )
-    session = AgentSession(cli="sagent", opened_by_api_key_id=TEST_API_KEY_ID)
-    monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
-    append = AsyncMock(return_value=_NOTHING)
-    monkeypatch.setattr(store, "append_session_part", append)
-    relay = SessionRelay()
-    if serving is not None:
-        _ = relay.start(
-            _ROOT,
-            ProcessSpec(),
-            process_id=serving,
-            host_id=uuid.UUID(int=74),
-            host="lab",
-            token=str(serving),
-            remote=False,
-            watcher=False,
-        )
-    patch_state(monkeypatch, "session_relay", relay)
-
-    response = client.post(
-        f"/api/sessions/{written}/records",
-        json=_sagent_body(0, records=1, ir_id=uuid.uuid4()),
-    )
-
-    assert response.status_code == 200, response.text
-    assert append.await_args is not None
-    assert append.await_args.kwargs["may_open"] is may_open
 
 
 async def _sagent_session(store: Store, *, cli_session_id: str = "") -> uuid.UUID:

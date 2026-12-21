@@ -39,6 +39,7 @@ from trackinizer.sagent.journal.types import (
     UserMessage,
     stored_names,
 )
+from trackinizer.server.auth import PROCESS_KEY_SESSION_SQL, PROCESS_KEY_SQL
 from trackinizer.server.notify import notify_after_commit, tx
 from trackinizer.server.store.cascade import _CascadeAuditMixin
 from trackinizer.server.store.session_bodies import decode_body, spliced_payload
@@ -182,6 +183,24 @@ _TASKS: Final = vetted_sql(
 _HISTORY_OF: Final[Mapping[HistoryOf, str]] = MappingProxyType(
     {"lines": _LINES, "tasks": _TASKS},
 )
+
+
+# Audience: gated -- _upsert_manifest's, whose callers' caller called
+# require_session_access first; it answers whether, and no record.
+_LATER_OPENED: Final = vetted_sql(
+    "WITH minted AS (SELECT credential.id, credential.created_at, ",
+    PROCESS_KEY_SESSION_SQL,
+    " AS session FROM api_keys AS credential WHERE ",
+    PROCESS_KEY_SQL,
+    " AND credential.id IN ($2, (SELECT m.opened_by_api_key_id "
+    "FROM session_manifests AS m WHERE m.session_id = $1 "
+    "ORDER BY m.part DESC LIMIT 1))) "
+    "SELECT 1 FROM minted AS mine JOIN minted AS newest "
+    "ON newest.session = mine.session AND newest.created_at > mine.created_at "
+    "WHERE mine.id = $2",
+)
+"""A row when a process started after key ``$2``'s, for the same session, opened the
+newest part of ``$1``: that session, or one its agents write."""
 
 
 class StalePartError(ConflictError):
@@ -353,7 +372,6 @@ class _SessionIRMixin(_CascadeAuditMixin):
         file: PartFile | None,
         rows: Sequence[SessionRecordRow],
         api_key_id: UUID | None = None,
-        may_open: bool = True,
     ) -> AppendedPart:
         """Store one file's manifest and its records, in one transaction.
 
@@ -379,8 +397,6 @@ class _SessionIRMixin(_CascadeAuditMixin):
           rows: Records to store, each carrying its derived ``idx``; with a
             ``file``, their part is the one it resolves to.
           api_key_id: The key writing this batch, kept as the opener of a new part.
-          may_open: Whether a ``file`` the session holds no part of opens one; else
-            it is refused, as a process another has replaced is.
 
         Returns:
           appended: The part, the ``idx`` of each record written, and how many an
@@ -391,7 +407,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
           ConflictError: The id is not an ``AgentSession``, or the session has
             already ended.
           StalePartError: ``file`` is a ``sagent`` journal's part the session has a
-            newer part than, or one it holds no part of and ``may_open`` is false.
+            newer part than, or a new one's after a later process opened the newest.
 
         """
         if file is None and not rows:
@@ -432,7 +448,6 @@ class _SessionIRMixin(_CascadeAuditMixin):
                     session_id,
                     file=file,
                     api_key_id=api_key_id,
-                    may_open=may_open,
                 )
             )
             if part is not None:
@@ -797,7 +812,6 @@ class _SessionIRMixin(_CascadeAuditMixin):
         *,
         file: PartFile,
         api_key_id: UUID | None,
-        may_open: bool = True,
     ) -> int:
         """Record what one part's file is, on the caller's locked transaction."""
         found: object = await conn.fetchval(
@@ -823,10 +837,19 @@ class _SessionIRMixin(_CascadeAuditMixin):
                         f"{newest}: another process continued the session",
                     )
         else:
-            if not may_open:
+            # A process stopped as it restored the session may still save, and one
+            # started in its place may have opened its part by then: a newer one
+            # would make that stale, and end it. One stopped with nothing newer
+            # stored, its last records are kept. Keys tell which started later: each
+            # start mints its own, and the rows outlast a server restart.
+            if (
+                file.format == "sagent"
+                and await conn.fetchval(_LATER_OPENED, session_id, api_key_id)
+                is not None
+            ):
                 raise StalePartError(
-                    f"{file.name} opens no part of session {session_id}: another "
-                    "process continued the session",
+                    f"{file.name} opens no part of session {session_id}: a later "
+                    "process continued it",
                 )
             next_part: object = await conn.fetchval(
                 "SELECT coalesce(max(part) + 1, 0) FROM session_manifests "

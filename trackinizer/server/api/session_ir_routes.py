@@ -76,7 +76,6 @@ if TYPE_CHECKING:
 
     from treekle import PlainTree
 
-    from trackinizer.server.session_relay import SessionRelay
     from trackinizer.types.session_records import SessionRecordRow
 
 
@@ -99,8 +98,8 @@ async def append_session_records_route(
 
     A ``sagent`` journal is written only to the session's newest part or a new
     one: another process continued the session in a newer part, and an older one
-    is refused with 409 ``stale_part``. So is a new part, of the session or of one
-    its agents write, from a process another has since replaced: stopped while it
+    is refused with 409 ``stale_part``. So is a new part from an agent process
+    once one started later for its session has opened the newest: stopped while it
     still restored the session, it would end the one started in its place.
 
     Args:
@@ -123,7 +122,6 @@ async def append_session_records_route(
     if session.ended is not None:
         _ = await revive_if_reaped(store, session_id=session_id)
     manifest = body.manifest
-    relay = get_session_relay(request)
     try:
         appended = await store.append_session_part(
             session_id,
@@ -139,13 +137,13 @@ async def append_session_records_route(
             # The part each row names is the one its file resolves to.
             rows=[record.row(session_id, 0) for record in body.records],
             api_key_id=identity.api_key_id,
-            may_open=not _replaced(relay, identity),
         )
     except StalePartError as error:
         raise refusal(409, code=STALE_PART, message=str(error)) from error
     # Stored first, then read back and pushed: a viewer is told only of what a read
     # returns, the part's bound included. Only when one watches: rebuilding every
     # record of an upload no one follows was most of an append's time.
+    relay = get_session_relay(request)
     if appended.part is not None and appended.written and relay.watched(session_id):
         shown = set(appended.written)
         stored = await store.read_session_records(
@@ -666,14 +664,3 @@ def _refuse_outdated_records(records: Sequence[RecordBody]) -> None:
                 ),
             },
         )
-
-
-# By the session its key was minted for, not the one it writes: it writes its agents'
-# too, which the relay holds no process of. A relay that holds none, its server just
-# restarted, refuses no one.
-def _replaced(relay: SessionRelay, identity: AuthIdentity) -> bool:
-    """Say whether the caller is an agent process another has since replaced."""
-    if identity.process is None or identity.process.session_id is None:
-        return False
-    serving = relay.process(identity.process.session_id)
-    return serving is not None and serving.process_id != identity.process.process_id
