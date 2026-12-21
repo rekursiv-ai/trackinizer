@@ -35,6 +35,7 @@ from trackinizer.sagent.journal.types import (
     ToolMessage,
     UserMessage,
 )
+from trackinizer.server.auth import create_api_key, process_key_name
 from trackinizer.server.store import session_ir
 from trackinizer.server.store.session_bodies import STUB_PAYLOAD
 from trackinizer.server.store.session_ir import (
@@ -1030,34 +1031,72 @@ async def test_a_stale_part_stores_none_of_its_records(store: Store) -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_a_writer_that_may_open_no_part_still_adds_to_one_it_opened(
+@pytest.mark.parametrize(
+    ("newest", "refused"),
+    [
+        ("later", True),
+        ("earlier", False),
+        ("later-of-another-session", False),
+        ("later-persons", False),
+        ("none", False),
+    ],
+)
+async def test_a_process_opens_no_part_after_one_a_later_process_opened(
     store: Store,
+    newest: str,
+    refused: bool,
 ) -> None:
-    session_id = await _session(store)
-    _ = await store.append_session_part(
-        session_id,
+    """Stopped as it restored, it would end the agent started in its place."""
+    chat, written = await _session(store), await _session(store)
+    earlier = await _process_key(store, session_id=chat)
+    writer = await _process_key(store, session_id=chat)
+    opener = {
+        "later": await _process_key(store, session_id=chat),
+        "earlier": earlier,
+        "later-of-another-session": await _process_key(store, session_id=uuid4()),
+        "later-persons": await _process_key(store, session_id=None),
+        "none": None,
+    }[newest]
+    if opener is not None:
+        for name, key in (("first", earlier), ("newest", opener)):
+            _ = await _upsert(store, written, name=name, key=key, format="sagent")
+    held = len(await store.read_session_manifests(written))
+
+    attempt = store.append_session_part(
+        written,
         file=_file("a.jsonl"),
-        rows=_rows(session_id, [UserMessage(content="a")]),
+        rows=_rows(written, [UserMessage(content="a")]),
+        api_key_id=writer,
     )
+    if refused:
+        with pytest.raises(StalePartError, match="a later process continued it"):
+            _ = await attempt
+    else:
+        assert (await attempt).part == held
 
-    with pytest.raises(StalePartError, match="another process continued the session"):
-        _ = await store.append_session_part(
-            session_id,
-            file=_file("b.jsonl"),
-            rows=_rows(session_id, [UserMessage(content="b")]),
-            may_open=False,
+    assert len(await store.read_session_manifests(written)) == held + (not refused)
+
+
+async def _process_key(store: Store, *, session_id: UUID | None) -> UUID:
+    """Mint the key of a process started for ``session_id``; for none, a person's."""
+    user_id = uuid4()
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO users (id, email, name, role, status) "
+            "VALUES ($1, $2, 'n', 'writer', 'active')",
+            user_id,
+            f"{user_id}@x.y",
         )
-    kept = await store.append_session_part(
-        session_id,
-        file=_file("a.jsonl", records=2),
-        rows=_rows(session_id, [UserMessage(content="a"), UserMessage(content="c")]),
-        may_open=False,
-    )
-
-    assert (kept.part, kept.written) == (0, (1,))
-    assert [m.name for m in await store.read_session_manifests(session_id)] == [
-        "a.jsonl",
-    ]
+        key_id, _, _, _ = await create_api_key(
+            conn,
+            user_id=user_id,
+            name="k"
+            if session_id is None
+            else process_key_name(uuid4(), session_id=session_id),
+            ceiling="writer",
+            foreground=session_id is not None,
+        )
+    return key_id
 
 
 @pytest.mark.db_pglite
