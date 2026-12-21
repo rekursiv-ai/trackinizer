@@ -1030,6 +1030,38 @@ async def test_a_stale_part_stores_none_of_its_records(store: Store) -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
+async def test_a_writer_that_may_open_no_part_still_adds_to_one_it_opened(
+    store: Store,
+) -> None:
+    session_id = await _session(store)
+    _ = await store.append_session_part(
+        session_id,
+        file=_file("a.jsonl"),
+        rows=_rows(session_id, [UserMessage(content="a")]),
+    )
+
+    with pytest.raises(StalePartError, match="another process continued the session"):
+        _ = await store.append_session_part(
+            session_id,
+            file=_file("b.jsonl"),
+            rows=_rows(session_id, [UserMessage(content="b")]),
+            may_open=False,
+        )
+    kept = await store.append_session_part(
+        session_id,
+        file=_file("a.jsonl", records=2),
+        rows=_rows(session_id, [UserMessage(content="a"), UserMessage(content="c")]),
+        may_open=False,
+    )
+
+    assert (kept.part, kept.written) == (0, (1,))
+    assert [m.name for m in await store.read_session_manifests(session_id)] == [
+        "a.jsonl",
+    ]
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
 async def test_a_part_and_its_records_are_stored_together_or_not_at_all(
     store: Store,
 ) -> None:

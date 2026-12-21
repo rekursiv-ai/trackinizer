@@ -353,6 +353,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
         file: PartFile | None,
         rows: Sequence[SessionRecordRow],
         api_key_id: UUID | None = None,
+        may_open: bool = True,
     ) -> AppendedPart:
         """Store one file's manifest and its records, in one transaction.
 
@@ -378,6 +379,8 @@ class _SessionIRMixin(_CascadeAuditMixin):
           rows: Records to store, each carrying its derived ``idx``; with a
             ``file``, their part is the one it resolves to.
           api_key_id: The key writing this batch, kept as the opener of a new part.
+          may_open: Whether a ``file`` the session holds no part of opens one; else
+            it is refused, as a process another has replaced is.
 
         Returns:
           appended: The part, the ``idx`` of each record written, and how many an
@@ -388,7 +391,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
           ConflictError: The id is not an ``AgentSession``, or the session has
             already ended.
           StalePartError: ``file`` is a ``sagent`` journal's part the session has a
-            newer part than.
+            newer part than, or one it holds no part of and ``may_open`` is false.
 
         """
         if file is None and not rows:
@@ -429,6 +432,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
                     session_id,
                     file=file,
                     api_key_id=api_key_id,
+                    may_open=may_open,
                 )
             )
             if part is not None:
@@ -793,6 +797,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
         *,
         file: PartFile,
         api_key_id: UUID | None,
+        may_open: bool = True,
     ) -> int:
         """Record what one part's file is, on the caller's locked transaction."""
         found: object = await conn.fetchval(
@@ -818,6 +823,11 @@ class _SessionIRMixin(_CascadeAuditMixin):
                         f"{newest}: another process continued the session",
                     )
         else:
+            if not may_open:
+                raise StalePartError(
+                    f"{file.name} opens no part of session {session_id}: another "
+                    "process continued the session",
+                )
             next_part: object = await conn.fetchval(
                 "SELECT coalesce(max(part) + 1, 0) FROM session_manifests "
                 "WHERE session_id = $1",
