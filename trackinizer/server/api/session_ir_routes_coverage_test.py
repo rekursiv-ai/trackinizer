@@ -63,6 +63,7 @@ async def test_ended_append_revives_before_writing(
         file=None,
         rows=[],
         api_key_id=identity.api_key_id,
+        may_open=True,
     )
     seen.assert_awaited_once()
     assert [entry[0] for entry in order.mock_calls] == ["revive", "append", "seen"]
