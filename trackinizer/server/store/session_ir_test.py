@@ -20,7 +20,16 @@ from treekle import from_plain, immutable, json_loads
 
 import pytest
 
-from trackinizer.conftest import executed_sql, make_store, set_field_row
+from trackinizer.conftest import (
+    BEGIN,
+    COMMIT,
+    ROLLBACK,
+    ExchangeEngine,
+    Says,
+    executed_sql,
+    make_store,
+    set_field_row,
+)
 from trackinizer.lib import zstd_compat
 from trackinizer.sagent.journal.types import (
     AgentMessage,
@@ -1356,6 +1365,101 @@ async def test_a_manifest_for_no_session_is_not_found() -> None:
         )
 
     assert not [sql for sql in executed_sql(engine.conn) if "session_manifests" in sql]
+
+
+_CHAT = UUID(int=1)
+_KEY = UUID(int=2)
+_IR = UUID(int=3)
+_LOCKED = Says(
+    method="fetchval",
+    sql="SELECT id FROM inquiries WHERE id = $1 FOR UPDATE",
+    args=(_CHAT,),
+    answer=_CHAT,
+)
+
+
+def _asks(sql: str, *args: object, answer: object) -> Says:
+    """Return one value a write reads of the session's parts."""
+    return Says(method="fetchval", sql=sql, args=args, answer=answer)
+
+
+def _later(answer: object) -> Says:
+    """Return the read of whether a later process opened the newest part."""
+    return _asks(session_ir._LATER_OPENED, _CHAT, _KEY, answer=answer)
+
+
+_NO_PART = _asks(
+    "SELECT part FROM session_manifests WHERE session_id = $1 AND name = $2",
+    _CHAT,
+    "a.jsonl",
+    answer=None,
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("format", "asked"),
+    [("sagent", (_later(None),)), ("claude", ())],
+    ids=["none-later", "another-clis-file-asks-of-no-process"],
+)
+async def test_a_new_part_is_opened_when_no_later_process_opened_the_newest(
+    format: str,
+    asked: tuple[Says, ...],
+) -> None:
+    engine = ExchangeEngine(
+        BEGIN,
+        _LOCKED,
+        _NO_PART,
+        *asked,
+        _asks(
+            "SELECT coalesce(max(part) + 1, 0) FROM session_manifests "
+            "WHERE session_id = $1",
+            _CHAT,
+            answer=2,
+        ),
+        Says(
+            method="execute",
+            sql="INSERT INTO session_manifests (session_id, part, name, "
+            "metadata, ir_id, format, records, opened_by_api_key_id) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
+            "ON CONFLICT (session_id, name) DO UPDATE SET "
+            "metadata = EXCLUDED.metadata, ir_id = EXCLUDED.ir_id, "
+            "format = EXCLUDED.format, records = EXCLUDED.records",
+            args=(_CHAT, 2, "a.jsonl", "{}", _IR, format, 4, _KEY),
+            answer="INSERT 0 1",
+        ),
+        COMMIT,
+    )
+
+    assert await _written(engine, format=format) == 2
+    assert engine.done
+
+
+@pytest.mark.asyncio
+async def test_a_new_part_after_a_later_process_s_is_refused_and_nothing_written() -> (
+    None
+):
+    engine = ExchangeEngine(BEGIN, _LOCKED, _NO_PART, _later(1), ROLLBACK)
+    why = f"a.jsonl opens no part of session {_CHAT}: a later process continued it"
+
+    with pytest.raises(StalePartError, match=f"^{re.escape(why)}$"):
+        _ = await _written(engine, format="sagent")
+
+    assert engine.done
+
+
+async def _written(engine: ExchangeEngine, *, format: str) -> int:
+    """Write ``a.jsonl``'s manifest as ``_KEY`` over ``engine``; return its part."""
+    store, _ = make_store(engine.conn)
+    return await store.upsert_session_manifest(
+        _CHAT,
+        name="a.jsonl",
+        metadata=immutable({}),
+        ir_id=_IR,
+        format=format,
+        records=4,
+        api_key_id=_KEY,
+    )
 
 
 def _stored(**over: object) -> dict[str, object]:
