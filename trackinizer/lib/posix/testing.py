@@ -125,11 +125,7 @@ class _Change:
 # The bytes as well, when writes are reported: a same-size rewrite within one timestamp
 # tick keeps the inode, size, and mtime it overwrote, and FSEvents reports it anyway.
 # Reading every file each poll is affordable here; a test watches a few small files.
-def _stamps(
-    root: Path,
-    *,
-    contents: bool,
-) -> dict[Path, tuple[int, int, int, bytes]]:
+def _stamps(root: Path, *, contents: bool) -> dict[Path, tuple[int, int, int, bytes]]:
     """Map every file under ``root`` to its inode, mtime, size, and maybe bytes."""
     stamps: dict[Path, tuple[int, int, int, bytes]] = {}
     for directory, _subdirectories, files in os.walk(root):

@@ -233,10 +233,7 @@ async def pglite_engine_cache(pglite_workdir: Path) -> AsyncGenerator[_EngineCac
       cache: Call ``get(extensions)`` for a started engine.
 
     """
-    cache = _EngineCache(
-        pglite_workdir,
-        cache=cache_dir() / "rekursiv-ai" / "pglite",
-    )
+    cache = _EngineCache(pglite_workdir, cache=cache_dir() / "rekursiv-ai" / "pglite")
     try:
         yield cache
     finally:

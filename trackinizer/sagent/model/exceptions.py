@@ -70,6 +70,20 @@ class RateLimitedError(RetryableError):
         super().__init__(message, retry_after_sec=retry_after_sec)
         self.limit = limit
 
+    def capped(self, *, cap_sec: float | None) -> RateLimitedError:
+        """Return this error with its advised wait capped to ``cap_sec``.
+
+        Args:
+          cap_sec: The longest wait to trust; ``None`` trusts the advice.
+
+        Returns:
+          failure: This error where the advice is within the cap, else a copy.
+
+        """
+        if cap_sec is None or self.retry_after_sec <= cap_sec:
+            return self
+        return RateLimitedError(str(self), retry_after_sec=cap_sec, limit=self.limit)
+
 
 class OverloadedError(RetryableError):
     """The vendor's servers are busy or failing."""
@@ -88,7 +102,20 @@ class BillingError(Exception):
 
 
 class ContextOverflowError(Exception):
-    """The request has more tokens than the model's window."""
+    """The request has more tokens than the model's window.
+
+    Args:
+      message: What failed.
+      tokens: The request's tokens, as the vendor counted them; ``0`` when it
+        did not say.
+      limit: The most the vendor takes; ``0`` when it did not say.
+
+    """
+
+    def __init__(self, message: str, *, tokens: int = 0, limit: int = 0) -> None:
+        super().__init__(message)
+        self.tokens = tokens
+        self.limit = limit
 
 
 class RequestTooLargeError(Exception):

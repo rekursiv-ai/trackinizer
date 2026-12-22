@@ -38,35 +38,16 @@ _DEFAULTS: dict[str, JsonValue] = {
     "theme": "dark",
     "skin": "default",
     "scanlines": True,
-    "terminal_colors": {
-        "text": "#00ff00",
-        "background": "#000000",
-        "bold": None,
-        "palette": [
-            "#171421",
-            "#c01c28",
-            "#26a269",
-            "#a2734c",
-            "#12488b",
-            "#a347ba",
-            "#2aa1b3",
-            "#d0cfcc",
-            "#5e5c64",
-            "#f66151",
-            "#33d17a",
-            "#e9ad0c",
-            "#2a7bde",
-            "#c061cb",
-            "#33c7de",
-            "#ffffff",
-        ],
-        "bold_is_bright": True,
-    },
+    "terminal_colors": None,
+    "theme_colors": None,
     "chat_side": "left",
+    "chat_align": "center",
+    "chat_width": 52,
     "app_bar": "top",
     "app_bar_width": 220,
     "app_bar_folded": False,
     "app_bar_pinned": True,
+    "reduce_motion": False,
     "font": "system",
     "interface_text_size": 14,
     "chat_text_size": 13,
@@ -75,18 +56,25 @@ _DEFAULTS: dict[str, JsonValue] = {
     "highlight_mentions": True,
     "terminal_font_size": "13px",
     "terminal_tab_chords": False,
+    "keys_ctrl_p": True,
+    "keys_ctrl_c_interrupts": False,
     "home": "graph",
     "assistant_prompt": "sagent",
     "cli_folder": "",
+    "default_host": "",
     "chat_view": {
         "view": "chat",
         "density": "auto",
         "thinking": False,
         "output_lines": "tool",
         "times": False,
+        "tool_groups": "folded",
+        "nested": False,
+        "tool_label": "command",
     },
     "autofix": True,
     "automerge": False,
+    "watcher": True,
     "hide_closed_pulls": True,
     "stars": [],
     "views": [],
@@ -97,6 +85,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "collapsed": [],
     "dismissed": [],
     "unread_tabs": [],
+    "viewed_tabs": [],
     "lens": None,
     "drafts": {},
     "create_draft": None,
@@ -196,22 +185,54 @@ def test_a_skin_is_one_of_the_named_looks() -> None:
         Preferences.model_validate({"skin": "cyber"})
 
 
-def test_terminal_colors_are_gnome_green_on_black_until_changed_and_hold_a_terminals_shape() -> (
+_GREEN_ON_BLACK: Final[dict[str, JsonValue]] = {
+    "text": "#00ff00",
+    "background": "#000000",
+    "bold": None,
+    "palette": [
+        "#171421",
+        "#c01c28",
+        "#26a269",
+        "#a2734c",
+        "#12488b",
+        "#a347ba",
+        "#2aa1b3",
+        "#d0cfcc",
+        "#5e5c64",
+        "#f66151",
+        "#33d17a",
+        "#e9ad0c",
+        "#2a7bde",
+        "#c061cb",
+        "#33c7de",
+        "#ffffff",
+    ],
+    "bold_is_bright": True,
+}
+"""GNOME Terminal's Green on black over its GNOME palette: the old default, now a set
+a user may have saved."""
+
+
+def test_terminal_colors_follow_the_theme_until_a_set_is_saved_which_is_kept_as_saved() -> (
     None
 ):
-    colors = stored_preferences(None).terminal_colors
-    assert (colors.text, colors.background, colors.bold) == ("#00ff00", "#000000", None)
-    assert (colors.palette[1], colors.palette[14], colors.bold_is_bright) == (
-        "#c01c28",
-        "#33c7de",
-        True,
-    )
+    # Nothing stored, as for everyone who never picked one: no set, so the UI draws the theme's.
+    assert stored_preferences(None).terminal_colors is None
+    assert stored_preferences({"theme": "light"}).terminal_colors is None
+    # A stored set reads back whole, the old default included: it may have been chosen.
+    kept = stored_preferences({"terminal_colors": _GREEN_ON_BLACK}).terminal_colors
+    assert kept is not None
+    assert kept.model_dump() == _GREEN_ON_BLACK
     assert "terminal_colors" in ASSISTANT_KEYS
-    whole = colors.model_dump()
+
+
+def test_a_saved_terminal_set_holds_a_terminals_shape() -> None:
+    whole = _GREEN_ON_BLACK
     tango = ["#2e3436", *["#cc0000"] * 15]
     chosen = Preferences.model_validate(
         {"terminal_colors": {**whole, "palette": tango, "bold": "#ffffff"}},
     ).terminal_colors
+    assert chosen is not None
     assert (chosen.palette, chosen.bold, chosen.text) == (tango, "#ffffff", "#00ff00")
     for wrong in (
         {**whole, "palette": tango[:15]},
@@ -226,10 +247,81 @@ def test_terminal_colors_are_gnome_green_on_black_until_changed_and_hold_a_termi
             Preferences.model_validate({"terminal_colors": wrong})
 
 
-def test_terminal_colors_default_is_a_copy_each_time() -> None:
-    first = stored_preferences(None).terminal_colors
-    first.palette[0] = "#ffffff"
-    assert stored_preferences(None).terminal_colors.palette[0] == "#171421"
+@pytest.mark.asyncio
+async def test_a_null_terminal_set_takes_the_stored_one_away_so_the_theme_draws_again() -> (
+    None
+):
+    conn = cast(
+        MockConnection,
+        AsyncMock(fetchrow=AsyncMock(return_value={"preferences": {}})),
+    )
+    written = await write_preferences(
+        cast("Conn", conn),
+        user_id=_USER,
+        change={"terminal_colors": None},
+    )
+    assert written is not None
+    assert written.terminal_colors is None
+    conn.fetchrow.assert_awaited_once_with(
+        "UPDATE users SET preferences = "
+        "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
+        "WHERE id = $3 RETURNING preferences",
+        {},
+        [
+            "terminal_colors",
+            "chat_style",
+            "chat_tool_calls",
+            "chat_provider",
+            "terminal_placement",
+        ],
+        _USER,
+    )
+
+
+def test_the_theme_draws_its_own_colours_until_the_user_or_their_agent_picks_theirs() -> (
+    None
+):
+    assert stored_preferences(None).theme_colors is None
+    picked = {"ground": "#e8e6dc", "accent": "#d97757"}
+    kept = stored_preferences({"theme_colors": picked}).theme_colors
+    assert kept is not None
+    assert kept.model_dump() == picked
+    only_accent = Preferences.model_validate({"theme_colors": {"accent": "#d97757"}})
+    assert only_accent.theme_colors is not None
+    assert only_accent.theme_colors.model_dump() == {
+        "ground": None,
+        "accent": "#d97757",
+    }
+    assert "theme_colors" in ASSISTANT_KEYS
+    assert "theme_colors" in AGENT_KEYS
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"ground": "warm"},
+        {"ground": "#E8E6DC"},
+        {"accent": "#d97"},
+        {"accent": "#d9775780"},
+        {"ground": "#e8e6dc", "text": "#141413"},
+    ],
+)
+def test_theme_colours_are_lowercase_hex_and_only_the_ground_and_accent(
+    wrong: dict[str, JsonValue],
+) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"theme_colors": wrong})
+
+
+def test_reduce_motion_is_off_until_the_user_turns_it_on_and_an_agent_may_set_it() -> (
+    None
+):
+    # Dan (2026-12-19): "a toggle for reduced motion"; off, the device's own setting still reduces it.
+    assert stored_preferences(None).reduce_motion is False
+    assert stored_preferences({"reduce_motion": True}).reduce_motion is True
+    assert "reduce_motion" in AGENT_KEYS
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"reduce_motion": "on"})
 
 
 def test_scanlines_are_on_until_the_user_turns_them_off() -> None:
@@ -275,11 +367,7 @@ def test_workspace_preferences_keep_the_tab_bars_groups_tabs_and_last_canvas() -
 
 @pytest.mark.parametrize(
     "workspaces",
-    [
-        {"colors": {"g": "teal"}},
-        {"pinned": []},
-        {"tabs": ["t"] * 501},
-    ],
+    [{"colors": {"g": "teal"}}, {"pinned": []}, {"tabs": ["t"] * 501}],
 )
 def test_a_group_colour_is_one_of_chromes_and_workspace_pins_are_gone(
     workspaces: dict[str, JsonValue],
@@ -308,6 +396,21 @@ def test_a_run_folder_a_run_would_refuse_is_refused(folder: str) -> None:
         Preferences.model_validate({"cli_folder": folder})
 
 
+@pytest.mark.parametrize("host", ["", "dans-macbook-pro", "gpu1", "a" * 63])
+def test_a_default_host_is_unset_or_a_hosts_name(host: str) -> None:
+    assert stored_preferences({"default_host": host}).default_host == host
+
+
+def test_the_person_or_their_agent_when_asked_picks_the_default_host() -> None:
+    assert "default_host" in AGENT_KEYS
+
+
+@pytest.mark.parametrize("host", [None, "Dans Mac", "-gpu", "gpu_1", "a" * 64, 3])
+def test_a_default_host_no_host_could_be_named_is_refused(host: object) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"default_host": host})
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("key", "stored", "sent"),
@@ -321,11 +424,7 @@ async def test_a_retired_key_reads_as_nothing_and_is_refused_on_write(
     assert key not in stored_preferences({key: stored}).model_dump()
     conn = cast(MockConnection, AsyncMock())
     with pytest.raises(ValueError, match=f"No such preference: {key}"):
-        await write_preferences(
-            cast("Conn", conn),
-            user_id=_USER,
-            change={key: sent},
-        )
+        await write_preferences(cast("Conn", conn), user_id=_USER, change={key: sent})
     conn.fetchrow.assert_not_awaited()
 
 
@@ -335,6 +434,9 @@ _TERMINAL: Final = {
     "thinking": True,
     "output_lines": [3, 1],
     "times": True,
+    "tool_groups": "open",
+    "nested": True,
+    "tool_label": "description",
 }
 """A ``chat_view`` that sets every option away from its default."""
 
@@ -352,6 +454,14 @@ def test_chat_draws_its_own_lines_until_the_user_picks_another_view() -> None:
     )
 
 
+def test_a_stored_chat_view_option_no_longer_known_is_ignored() -> None:
+    # Chat's view dropped its messages option (Dan: messages are collapsed by
+    # default); a row that stored one still reads, keeping the options it knows.
+    read = stored_preferences({"chat_view": {"messages": "open", "thinking": True}})
+    chat_view = from_plain(_DEFAULTS["chat_view"], dict[str, JsonValue])
+    assert read.chat_view.model_dump() == {**chat_view, "thinking": True}
+
+
 @pytest.mark.parametrize(
     "view",
     [
@@ -363,6 +473,10 @@ def test_chat_draws_its_own_lines_until_the_user_picks_another_view() -> None:
         {"output_lines": [1, 2, 3]},
         {"output_lines": [1, -1]},
         {"times": 1},
+        {"tool_groups": "closed"},
+        {"tool_groups": False},
+        {"tool_label": "summary"},
+        {"messages": "open"},
         {"theme": "dark"},
     ],
 )
@@ -455,6 +569,25 @@ def test_any_other_terminal_font_size_is_refused(size: str) -> None:
         Preferences.model_validate({"terminal_font_size": size})
 
 
+def test_the_app_keeps_ctrl_p_until_the_user_or_their_agent_leaves_it_to_print() -> (
+    None
+):
+    assert stored_preferences(None).keys_ctrl_p is True
+    assert stored_preferences({"keys_ctrl_p": False}).keys_ctrl_p is False
+    assert "keys_ctrl_p" in ASSISTANT_KEYS
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"keys_ctrl_p": "no"})
+
+
+def test_ctrl_c_copies_until_the_user_or_their_agent_makes_it_interrupt() -> None:
+    assert stored_preferences(None).keys_ctrl_c_interrupts is False
+    stored = stored_preferences({"keys_ctrl_c_interrupts": True})
+    assert stored.keys_ctrl_c_interrupts is True
+    assert "keys_ctrl_c_interrupts" in ASSISTANT_KEYS
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"keys_ctrl_c_interrupts": "yes"})
+
+
 def test_the_app_bar_is_pinned_until_the_user_or_their_agent_unpins_it() -> None:
     assert stored_preferences(None).app_bar_pinned is True
     assert stored_preferences({"app_bar_pinned": False}).app_bar_pinned is False
@@ -507,6 +640,48 @@ def test_text_sizes_take_their_whole_px_bounds(change: dict[str, JsonValue]) -> 
     ],
 )
 def test_a_text_size_past_its_bounds_or_not_whole_px_is_refused(
+    change: dict[str, JsonValue],
+) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate(change)
+
+
+def test_chat_stands_centred_52_characters_wide_until_the_user_or_their_agent_moves_it() -> (
+    None
+):
+    read = stored_preferences(None)
+    assert (read.chat_align, read.chat_width) == ("center", 52)
+    assert {"chat_align", "chat_width"} <= AGENT_KEYS
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chat_align": "left"},
+        {"chat_align": "center"},
+        {"chat_width": 40},
+        {"chat_width": 96},
+    ],
+)
+def test_chat_aligns_centre_or_left_at_a_width_in_whole_characters(
+    change: dict[str, JsonValue],
+) -> None:
+    key = next(iter(change))
+    assert Preferences.model_validate(change).model_dump()[key] == change[key]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chat_align": "right"},
+        {"chat_align": None},
+        {"chat_width": 39},
+        {"chat_width": 97},
+        {"chat_width": 52.5},
+        {"chat_width": "52"},
+    ],
+)
+def test_any_other_chat_alignment_or_width_is_refused(
     change: dict[str, JsonValue],
 ) -> None:
     with pytest.raises(pydantic.ValidationError):
@@ -591,6 +766,48 @@ async def test_a_write_sets_and_resets_keys_in_one_statement() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_chat_view_is_stored_as_the_options_that_differ_from_their_defaults() -> (
+    None
+):
+    # As VS Code's settings.json and Firefox's prefs.js: an option at its default is
+    # not kept, so a default changed later reaches everyone who did not choose it.
+    # Any other key keeps what was saved, a default too.
+    conn = cast(
+        MockConnection,
+        AsyncMock(fetchrow=AsyncMock(return_value={"preferences": {}})),
+    )
+    chat_view = from_plain(_DEFAULTS["chat_view"], dict[str, JsonValue])
+
+    await write_preferences(
+        cast("Conn", conn),
+        user_id=_USER,
+        change={
+            "chat_view": {**chat_view, "thinking": True},
+            "theme": "dark",
+            "read": _DEFAULTS["read"],
+            "workspaces": {"order": ["w1"], "hidden": []},
+        },
+    )
+
+    conn.fetchrow.assert_awaited_once_with(
+        "UPDATE users SET preferences = "
+        "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
+        "WHERE id = $3 RETURNING preferences",
+        {
+            "chat_view": {"thinking": True},
+            "theme": "dark",
+            "read": _DEFAULTS["read"],
+            "workspaces": {
+                **from_plain(_DEFAULTS["workspaces"], dict[str, JsonValue]),
+                "order": ["w1"],
+            },
+        },
+        ["chat_style", "chat_tool_calls", "chat_provider", "terminal_placement"],
+        _USER,
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_write_for_a_user_who_is_gone_is_none() -> None:
     conn = cast(MockConnection, AsyncMock(fetchrow=AsyncMock(return_value=None)))
     assert (
@@ -609,10 +826,7 @@ async def test_a_write_for_a_user_who_is_gone_is_none() -> None:
     [
         ({"colour": "red", "theme": None}, "No such preference: colour"),
         ({"theme": "blue"}, "theme: "),
-        (
-            {"chat_side": "right", "highlight_mentions": "yes"},
-            "highlight_mentions: ",
-        ),
+        ({"chat_side": "right", "highlight_mentions": "yes"}, "highlight_mentions: "),
     ],
 )
 async def test_a_key_or_value_the_preferences_do_not_take_writes_nothing(
@@ -663,6 +877,7 @@ def test_the_user_data_keys_round_trip_whole() -> None:
         "people": {"dan": {"name": "Dan", "type": "person"}},
         "read": {"boundary": "2026-10-01T00:00:00Z", "marks": ["c1"]},
         "collapsed": ["open"],
+        "viewed_tabs": ["c1"],
         "lens": "graph",
         "drafts": {"i1:description": {"text": "hi", "base": {"a": [1, None]}}},
         "create_draft": {
@@ -685,6 +900,21 @@ def test_a_draft_names_its_base_even_when_unset() -> None:
         {"drafts": {"i1:title": {"text": "x", "base": None}}},
     )
     assert read.drafts["i1:title"].base is None
+
+
+def test_a_draft_base_up_to_100_000_json_bytes_is_kept_and_no_more() -> None:
+    fits = "x" * 99_998
+    kept = Preferences.model_validate(
+        {"drafts": {"i1:title": {"text": "", "base": fits}}},
+    )
+    assert kept.drafts["i1:title"].base == fits
+    with pytest.raises(pydantic.ValidationError) as refused:
+        Preferences.model_validate(
+            {"drafts": {"i1:title": {"text": "", "base": "x" * 99_999}}},
+        )
+    assert [error["msg"] for error in refused.value.errors()] == [
+        "Value error, is larger than 100000 bytes",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -775,17 +1005,13 @@ def _change_key(change: dict[str, JsonValue]) -> str:
         {"read": {"boundary": None, "marks": ["m"] * 5_001}},
         {"read": {"boundary": None}},
         {"collapsed": ["c"] * 501},
+        {"viewed_tabs": ["c"] * 501},
         {"drafts": {f"d{n}": {"text": "", "base": None} for n in range(201)}},
         {"drafts": {"d": {"text": "x" * 100_001, "base": None}}},
         {"drafts": {"d": {"text": "", "base": "x" * 100_001}}},
         {"create_draft": {**_CREATE_DRAFT, "title": "x" * 100_001}},
         {"create_draft": {**_CREATE_DRAFT, "chips": {"labels": ["x" * 100_001]}}},
-        {
-            "create_draft": {
-                **_CREATE_DRAFT,
-                "relations": [_RELATION] * 101,
-            },
-        },
+        {"create_draft": {**_CREATE_DRAFT, "relations": [_RELATION] * 101}},
         {"create_draft": {**_CREATE_DRAFT, "kind": None}},
         {"lens": 3},
     ],
@@ -804,8 +1030,14 @@ def test_the_settings_an_agent_sees_are_every_assistant_key_whole_and_resettable
     schema = assistant_settings_schema()
     keys = from_plain(schema["properties"], dict[str, dict[str, JsonValue]])
     assert set(keys) == AGENT_KEYS
-    # What the next agent loads, and what agents do to pull requests, stay the person's.
-    assert {"cli_folder", "autofix", "automerge"} == ASSISTANT_KEYS - AGENT_KEYS
+    # What the next agent loads, what agents do to pull requests, and their watcher,
+    # stay the person's.
+    assert {
+        "cli_folder",
+        "autofix",
+        "automerge",
+        "watcher",
+    } == ASSISTANT_KEYS - AGENT_KEYS
     assert "$ref" not in to_json(schema).decode()
     assert (schema["type"], schema["additionalProperties"]) == ("object", False)
     for key, offered in keys.items():

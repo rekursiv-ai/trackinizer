@@ -94,10 +94,7 @@ def test_listing_reports_the_status_the_database_derived(
         {**_row("b-box"), "status": "revoked"},
     ]
 
-    body = from_plain(
-        client.get(HOSTS_PATH).json(),
-        dict[str, list[dict[str, object]]],
-    )
+    body = from_plain(client.get(HOSTS_PATH).json(), dict[str, list[dict[str, object]]])
 
     assert [(m["name"], m["status"], m["last_heartbeat"]) for m in body["hosts"]] == [
         ("a-box", "online", "2026-10-06T12:00:00Z"),
@@ -146,7 +143,7 @@ def test_getting_an_absent_host_is_not_found(
     response = client.get(_path("nope"))
 
     assert response.status_code == 404
-    assert _detail(response) == "host 'nope' is not registered"
+    assert _detail(response) == "Host nope not found."
 
 
 def test_a_viewer_cannot_read_and_a_writer_cannot_change(
@@ -204,12 +201,7 @@ def test_a_put_with_no_fields_registers_a_bare_host(
     assert response.status_code == 204
     call = engine.conn.execute.call_args
     assert call is not None
-    assert call.args[1:] == (
-        "dev-1",
-        None,
-        None,
-        TEST_USER_EMAIL,
-    )
+    assert call.args[1:] == ("dev-1", None, None, TEST_USER_EMAIL)
 
 
 @pytest.mark.parametrize(
@@ -347,7 +339,7 @@ def test_labels_of_an_absent_host_are_not_found(
     response = client.patch(_labels_path("nope"), json={"add": ["gpu"]})
 
     assert response.status_code == 404
-    assert _detail(response) == "host 'nope' is not registered"
+    assert _detail(response) == "Host nope not found."
 
 
 @pytest.mark.parametrize(
@@ -377,12 +369,7 @@ def test_a_bad_label_never_reaches_the_database(
 
 @pytest.mark.parametrize(
     "body",
-    [
-        {"add": [""]},
-        {"add": ["  "]},
-        {"remove": ["\t"]},
-        {"add": ["a\x00b"]},
-    ],
+    [{"add": [""]}, {"add": ["  "]}, {"remove": ["\t"]}, {"add": ["a\x00b"]}],
     ids=["empty", "blank", "blank-remove", "nul"],
 )
 def test_a_blank_or_nul_label_is_refused_with_its_reason(
@@ -395,7 +382,7 @@ def test_a_blank_or_nul_label_is_refused_with_its_reason(
     response = client.patch(_labels_path("dev-1"), json=body)
 
     assert response.status_code == 422
-    assert _detail(response) == "a label is blank or contains a NUL character"
+    assert _detail(response) == "Labels cannot be blank or contain a null character."
 
 
 @pytest.mark.parametrize(
@@ -413,7 +400,7 @@ def test_a_reserved_label_is_neither_added_nor_removed(
     response = client.patch(_labels_path("dev-1"), json=body)
 
     assert response.status_code == 422
-    assert _detail(response) == "label knowhost is the server's own, and is not edited"
+    assert _detail(response) == "The knowhost label is read-only."
     engine.conn.fetchval.assert_not_called()
 
 
@@ -471,7 +458,7 @@ def test_deleting_an_absent_host_is_not_found(
     response = client.delete(_path("nope"))
 
     assert response.status_code == 404
-    assert _detail(response) == "host 'nope' is not registered"
+    assert _detail(response) == "Host nope not found."
 
 
 def _as(role: Role) -> None:

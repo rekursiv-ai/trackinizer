@@ -110,11 +110,7 @@ async def create_service_account_route(
     held = person_audiences(email, hosted_domain=None, staff=staff)
     try:
         require_grantable(identity, reads=held, opens=held)
-        require_assistant_grant(
-            identity,
-            email=email,
-            assistant=get_assistant(request),
-        )
+        require_assistant_grant(identity, email=email, assistant=get_assistant(request))
     except AudienceCeilingError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     async with request_engine(request).acquire() as conn, tx(conn):
@@ -139,7 +135,7 @@ async def create_service_account_route(
     if row is None:
         raise HTTPException(
             status_code=409,
-            detail=f"service account {body.name!r} already exists",
+            detail=f"Service account {body.name!r} already exists.",
         )
     _log("service_account_created", admin=identity, account=row, role=body.role)
     return user_entry(row, staff=staff)
@@ -186,7 +182,10 @@ async def create_service_token_route(
         if account is None:
             raise _no_account()
         if from_plain(account["status"], str) != "active":
-            raise HTTPException(status_code=409, detail="service account is disabled")
+            raise HTTPException(
+                status_code=409,
+                detail="Enable the service account before creating a token.",
+            )
         held = person_audiences(
             from_plain(account["email"], str),
             hosted_domain=from_plain(account["hosted_domain"], str, default=None),
@@ -198,11 +197,7 @@ async def create_service_token_route(
                 email=from_plain(account["email"], str),
                 assistant=get_assistant(request),
             )
-            pin = service_token_pin(
-                held,
-                minter=identity,
-                open_into=body.open_into,
-            )
+            pin = service_token_pin(held, minter=identity, open_into=body.open_into)
             key_id, secret, prefix, role = await create_api_key(
                 conn,
                 user_id=user_id,
@@ -294,7 +289,7 @@ async def revoke_service_token_route(
             user_id=user_id,
         )
     if account is None or not revoked:
-        raise HTTPException(status_code=404, detail="token not found")
+        raise HTTPException(status_code=404, detail="Token not found.")
     # The verified-bearer cache would otherwise keep honoring the key for up to its TTL.
     get_store(request).forget_bearer_identity_for_key(key_id)
     _log("service_token_revoked", admin=identity, account=account, key_id=str(key_id))
@@ -319,7 +314,7 @@ async def _account(conn: Conn, user_id: uuid.UUID, *, lock: bool) -> Record | No
 
 def _no_account() -> HTTPException:
     """Answer an id that is no service account, a person's or an absent one alike."""
-    return HTTPException(status_code=404, detail="service account not found")
+    return HTTPException(status_code=404, detail="Service account not found.")
 
 
 def _token(row: dict[str, object]) -> ServiceToken:

@@ -40,7 +40,7 @@ import httpx2
 import pytest
 
 from trackinizer.client.client import Client
-from trackinizer.sagent.session.types import AssistantMessage, ToolCall, UserMessage
+from trackinizer.sagent.journal.types import AssistantMessage, ToolCall, UserMessage
 from trackinizer.types.session_records import SessionRecordRow
 from trackinizer.wire.wire_metrics import MetricPoint
 from trackinizer.wire.wire_session_ir import ManifestBody, RecordBody
@@ -923,8 +923,7 @@ def _wait_for(url: str, *, server: subprocess.Popen[bytes], log: Path) -> None:
         with suppress(httpx2.TransportError):
             if httpx2.get(f"{url}/api/meta/enums", timeout=1.0).is_success:
                 return
-        # The server is another process; only its port says it is up.
-        time.sleep(0.1)  # house-ignore[sleep] -- See above.
+        time.sleep(0.1)  # house-ignore[sleep] -- Another process: only its port shows.
     pytest.fail(f"The server did not answer within 90 s:\n{log.read_text()}")
 
 

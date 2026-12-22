@@ -27,18 +27,14 @@ import pytest
 from trackinizer.conftest import make_store
 from trackinizer.server import auth
 from trackinizer.server.api import tool_routes
+from trackinizer.server.api._deps import host_changes
 from trackinizer.server.api.app import ROUTERS
 from trackinizer.server.api.idempotency import ChangeIdMiddleware
 from trackinizer.server.api.terminal_routes import StarletteSocket
 from trackinizer.server.api.tool_access import ToolAccess
 from trackinizer.server.config import Config
 from trackinizer.server.terminals import SocketClosedError
-from trackinizer.server.tool_lines import (
-    GatedCall,
-    Outcome,
-    ResultIds,
-    Verdict,
-)
+from trackinizer.server.tool_lines import GatedCall, Outcome, ResultIds, Verdict
 from trackinizer.server.tool_relay import (
     ToolConnection,
     ToolConnectionBusyError,
@@ -48,11 +44,7 @@ from trackinizer.server.tool_relay import (
 from trackinizer.types.errors import NotFoundError
 from trackinizer.wire import wire_terminals
 from trackinizer.wire.wire_exec import HOST_EXEC_RESULT_PATH
-from trackinizer.wire.wire_tools import (
-    HOST_TOOLS_MUX_PATH,
-    TOOLS_WS_PATH,
-    ToolMux,
-)
+from trackinizer.wire.wire_tools import HOST_TOOLS_MUX_PATH, TOOLS_WS_PATH, ToolMux
 
 
 if TYPE_CHECKING:
@@ -92,6 +84,7 @@ def _app(monkeypatch: pytest.MonkeyPatch, relay: ToolRelay) -> FastAPI:
     app.state.tool_relay = relay
     monkeypatch.setattr(tool_routes, "request_host", AsyncMock())
     monkeypatch.setattr(tool_routes, "require_instance", AsyncMock())
+    monkeypatch.setattr(tool_routes, "daemon_left", AsyncMock())
     monkeypatch.setattr(
         auth,
         "request_user",
@@ -110,7 +103,7 @@ def _rule(monkeypatch: pytest.MonkeyPatch, access: ToolAccess) -> AsyncMock:
     return rule
 
 
-_AGENT: Final = TOOLS_WS_PATH.format(name="gx10") + "?asker=Ada@x.y"
+_AGENT: Final = TOOLS_WS_PATH.format(name="gx10")
 
 
 _DAEMON: Final = HOST_TOOLS_MUX_PATH.format(host_id=_HOST) + f"?instance={_INSTANCE}"
@@ -179,12 +172,15 @@ def test_each_refusal_of_a_socket_is_one_close_code_says_why_and_warns(
 @pytest.mark.parametrize(
     ("check", "reason"),
     [
-        ("key", "tools are not available here"),
-        ("asker", "tools are not available here"),
-        ("host", "no host gx10 of yours"),
-        ("credential", "host gx10 is revoked; connect it again"),
-        ("confirmed", "host gx10 is not confirmed; confirm it first"),
-        ("tools", "gx10 serves no tools: update its host, or drop --no-exec"),
+        ("key", "Tools are unavailable."),
+        ("asker", "Tools are unavailable."),
+        ("host", "Host gx10 not found."),
+        ("credential", "Reconnect gx10 to restore access."),
+        ("confirmed", "Open Hosts and allow gx10."),
+        (
+            "tools",
+            "gx10 serves no tools. Update its host or reconnect without --no-exec.",
+        ),
     ],
 )
 def test_the_agents_socket_is_refused_saying_which_check_of_the_rule_failed(
@@ -209,22 +205,22 @@ def test_the_agents_socket_is_refused_saying_which_check_of_the_rule_failed(
     ]
     assert rule.await_args is not None
     assert rule.await_args.kwargs == {
-        "assistant": None,
         "api_key_id": _KEY,
-        "asker": "ada@x.y",
+        "asker": "kim@x.y",
         "host": "gx10",
     }
 
 
-def test_an_agent_naming_nobody_asks_for_its_keys_own_account(
+def test_an_agent_naming_another_person_still_asks_for_its_keys_own_account(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """No key acts for whom it names: Kim's key reaches Ada's host no more by naming her."""
     app = _app(monkeypatch, _relay())
     rule = _rule(monkeypatch, ToolAccess(host_id=None, failed="host"))
 
     with (
         TestClient(app) as client,
-        client.websocket_connect(TOOLS_WS_PATH.format(name="gx10")) as agent,
+        client.websocket_connect(_AGENT + "?asker=Ada@x.y") as agent,
     ):
         assert _closed(agent)[0] == wire_terminals.CLOSE_REFUSED
 
@@ -245,7 +241,7 @@ def _browser(monkeypatch: pytest.MonkeyPatch, email: str = "Ada@x.y") -> None:
     )
 
 
-@pytest.mark.parametrize("asker", ["", "?asker=ADA@x.y"])
+@pytest.mark.parametrize("asker", ["", "?asker=Bob@x.y"])
 def test_a_persons_browser_from_this_servers_pages_asks_for_its_own_hosts(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -267,7 +263,6 @@ def test_a_persons_browser_from_this_servers_pages_asks_for_its_own_hosts(
 
     assert rule.await_args is not None
     assert rule.await_args.kwargs == {
-        "assistant": None,
         "api_key_id": "browser",
         "asker": "ada@x.y",
         "host": "gx10",
@@ -368,15 +363,9 @@ async def _answer(ask: Callable[[], Awaitable[bool]]) -> bool:
 
 @pytest.mark.parametrize(
     "caller",
-    [
-        "another_origin",
-        "no_origin",
-        "naming_another_asker",
-        "a_service_account",
-        "sign_in_off",
-    ],
+    ["another_origin", "no_origin", "a_service_account", "sign_in_off"],
 )
-def test_a_browser_not_on_this_servers_pages_or_not_for_its_own_hosts_is_refused(
+def test_a_browser_not_on_this_servers_pages_is_refused(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     caller: str,
@@ -392,18 +381,14 @@ def test_a_browser_not_on_this_servers_pages_or_not_for_its_own_hosts_is_refused
         "another_origin": {"origin": "http://elsewhere.test"},
         "no_origin": dict[str, str](),
     }.get(caller, _OWN_PAGE)
-    asker = "?asker=Bob@x.y" if caller == "naming_another_asker" else ""
 
     with (
         TestClient(app) as client,
-        client.websocket_connect(
-            TOOLS_WS_PATH.format(name="gx10") + asker,
-            headers=headers,
-        ) as browser,
+        client.websocket_connect(_AGENT, headers=headers) as browser,
     ):
         assert _closed(browser) == (
             wire_terminals.CLOSE_REFUSED,
-            "tools are not available here",
+            "Tools are unavailable.",
         )
 
     rule.assert_not_awaited()
@@ -412,7 +397,7 @@ def test_a_browser_not_on_this_servers_pages_or_not_for_its_own_hosts_is_refused
             "socket": "agent",
             "host": "gx10",
             "code": str(wire_terminals.CLOSE_REFUSED),
-            "reason": "tools are not available here",
+            "reason": "Tools are unavailable.",
             "check": "-",
         },
     ]
@@ -435,7 +420,7 @@ def test_an_agent_without_a_connected_daemon_is_told_how_to_fix_it(
         code, reason = _closed(agent)
 
     assert code == wire_terminals.CLOSE_DAEMON_LOST
-    assert reason == "gx10 has no connected tools daemon; connect or upgrade its host"
+    assert reason == "Reconnect gx10 to use its tools."
 
 
 def test_an_agent_past_the_parked_client_cap_is_closed_as_full(
@@ -450,14 +435,14 @@ def test_an_agent_past_the_parked_client_cap_is_closed_as_full(
     ):
         assert _closed(agent) == (
             wire_terminals.CLOSE_REFUSED,
-            "gx10 holds its 64 tool clients",
+            "gx10 has reached its limit of 64 tool connections.",
         )
     assert _logged(caplog, "tool connection refused:") == [
         {
             "socket": "agent",
             "host": "gx10",
             "code": str(wire_terminals.CLOSE_REFUSED),
-            "reason": "gx10 holds its 64 tool clients",
+            "reason": "gx10 has reached its limit of 64 tool connections.",
             "check": "-",
         },
     ]
@@ -485,6 +470,29 @@ def test_binary_frames_cross_the_mux_and_daemon_disconnect_ends_the_agent(
         daemon.close()
         assert _close_code(agent) == wire_terminals.CLOSE_DAEMON_LOST
     assert relay._connections == {}
+
+
+def test_a_daemon_mux_that_ends_says_its_instance_left_and_a_refused_one_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its socket closing is the fast sign the daemon is gone; a second socket's is not."""
+    app = _app(monkeypatch, _relay())
+    left = AsyncMock()
+    monkeypatch.setattr(tool_routes, "daemon_left", left)
+    with TestClient(app) as client:
+        with (
+            client.websocket_connect(_DAEMON),
+            client.websocket_connect(_DAEMON) as extra,
+        ):
+            assert _close_code(extra) == wire_terminals.CLOSE_REFUSED
+            left.assert_not_awaited()
+        _ = client.get("/")
+
+    left.assert_awaited_once()
+    assert left.await_args is not None
+    assert left.await_args.args[2:] == (_HOST,)
+    assert left.await_args.kwargs == {"instance": _INSTANCE}
+    assert left.await_args.args[1] is host_changes(app)
 
 
 def test_daemon_mux_checks_host_credentials_and_rejects_an_extra_socket(
@@ -751,7 +759,21 @@ async def test_calls_from_a_rejected_frame_are_not_recorded(
     assert _logged(caplog, "tool call:") == []
 
 
-def _gated() -> tuple[Inbound, ToolRelay]:
+@pytest.mark.asyncio
+@pytest.mark.parametrize("browser", [True, False])
+async def test_media_requires_browser_authorization(browser: bool) -> None:
+    inbound, _ = _gated(browser=browser)
+    connection = _pipe()
+    _ = await inbound(connection, _HELLO)
+    media = _CALL_LINE.replace(b'"bash"', b'"Media"')
+
+    to_host, to_client = await inbound(connection, media)
+
+    assert to_host == (media if browser else b"")
+    assert bool(to_client) is not browser
+
+
+def _gated(*, browser: bool = False) -> tuple[Inbound, ToolRelay]:
     """Return the agent socket's check of a tool connection to gx10, and the relay it tells of calls."""
     relay = _relay()
     inbound = tool_routes._gated(
@@ -759,8 +781,26 @@ def _gated() -> tuple[Inbound, ToolRelay]:
         host="gx10",
         line_bytes=1 << 20,
         relay=relay,
+        browser=browser,
     )
     return inbound, relay
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (HTTPException(status_code=403, detail={"message": "not yours"}), "not yours"),
+        (HTTPException(status_code=403, detail={"code": "x"}), ""),
+        (HTTPException(status_code=403, detail="plain"), "plain"),
+        (NotFoundError("host is not registered"), "host is not registered"),
+    ],
+    ids=["a message", "no message", "a string", "not found"],
+)
+def test_a_refused_socket_is_told_the_refusals_own_message(
+    error: HTTPException | NotFoundError,
+    reason: str,
+) -> None:
+    assert tool_routes._close_reason(error) == reason
 
 
 if __name__ == "__main__":

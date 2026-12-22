@@ -1,4 +1,5 @@
 import { type CallOptions, client, send, TIMEOUT_MS } from "./client";
+import { PAGE_ACCOUNT_HEADER } from "./signedIn";
 import { inquiryKinds } from "./inquiries";
 import { must } from "../must";
 
@@ -88,11 +89,12 @@ export type Detail = {
 /** Fetch `GET /api/web/get/{id}`: the row, its edges both ways, and its last 50 changes. */
 export async function getDetail(
   id: string,
-  { signal }: CallOptions = {},
+  { signal, account }: CallOptions = {},
 ): Promise<Detail> {
   const detail = await send(TIMEOUT_MS.read, signal, (signal) =>
     client.GET("/api/web/get/{target_id}", {
       params: { path: { target_id: id } },
+      headers: { [PAGE_ACCOUNT_HEADER]: account },
       signal,
     }),
   );
@@ -109,12 +111,13 @@ export async function getDetail(
 export async function findRef(
   kind: string,
   seq: number,
-  { signal }: CallOptions = {},
+  { signal, account }: CallOptions = {},
 ): Promise<string> {
   const [one] = inquiryKinds([kind]);
   const row = await send(TIMEOUT_MS.read, signal, (signal) =>
     client.GET("/api/inquiries/{kind}/{seq}", {
       params: { path: { kind: must(one), seq } },
+      headers: { [PAGE_ACCOUNT_HEADER]: account },
       signal,
     }),
   );

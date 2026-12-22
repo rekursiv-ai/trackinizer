@@ -29,11 +29,11 @@ from treekle import from_plain
 
 from trackinizer.client.conversation import attested_delivery
 from trackinizer.client.errors import ClientError
-from trackinizer.sagent.session.types import (
-    AgentToAgentMessage,
+from trackinizer.sagent.journal.types import (
+    AgentMessage,
     AssistantMessage,
     ToolCall,
-    ToolResult,
+    ToolMessage,
     UserMessage,
 )
 from trackinizer.trax import render
@@ -91,10 +91,7 @@ from trackinizer.trax.render import (
 from trackinizer.types.edges import Edge
 from trackinizer.types.inquiries import Inquiry
 from trackinizer.wire.refs import Ref, SeqRef, UuidRef
-from trackinizer.wire.routes import (
-    DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
-)
+from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from trackinizer.wire.wire_sessions import SearchMode, SessionAgent
 
 
@@ -392,11 +389,7 @@ class Kind(Command):
             cls._run_metric_create(before, action, args, client_factory)
 
     @classmethod
-    def run_resume(
-        cls,
-        tail: Sequence[str],
-        args: argparse.Namespace,
-    ) -> NoReturn:
+    def run_resume(cls, tail: Sequence[str], args: argparse.Namespace) -> NoReturn:
         """Refuse ``agentsession 42 run claude [--lossy] [runner args]``: it moved.
 
         Resuming a stored session runs an agent CLI, which moved out of trax. A
@@ -664,9 +657,7 @@ class Kind(Command):
                 payload.get(bucket),
                 dict[str, object],
                 default=dict[str, object](),
-            ).get(
-                edge_kind,
-            ),
+            ).get(edge_kind),
             list[dict[str, object]],
             default=list[dict[str, object]](),
         )
@@ -1983,11 +1974,7 @@ class Recent(Command):
             ("--limit INT", "Maximum changes to return."),
             ("--format TEXT", "text|json."),
         ),
-        examples=(
-            "trax recent",
-            "trax recent --limit 10",
-            "trax recent --format json",
-        ),
+        examples=("trax recent", "trax recent --limit 10", "trax recent --format json"),
     )
 
     @classmethod
@@ -2037,10 +2024,7 @@ class Search(Command):
         arguments=(("QUERY", "The search text (quote multi-word queries)."),),
         options=(
             ("--kind KIND", "One kind; --kind agentsession searches transcripts."),
-            (
-                "--mode TEXT",
-                "fused|keyword|vector: both arms (default), or one alone.",
-            ),
+            ("--mode TEXT", "fused|keyword|vector: both arms (default), or one alone."),
             ("--limit INT", "Maximum hits to return (default 20)."),
             ("--format TEXT", "text|json."),
         ),
@@ -2643,10 +2627,7 @@ Options:
     @classmethod
     @override
     def make_parser(cls) -> argparse.ArgumentParser:
-        parser = TraxArgumentParser(
-            prog="trax confidence",
-            description=cls.__doc__,
-        )
+        parser = TraxArgumentParser(prog="trax confidence", description=cls.__doc__)
         parser.add_argument("kind", choices=list(KIND_LOWER), type=str.lower)
         parser.add_argument("seq", type=int)
         parser.add_argument(
@@ -2860,10 +2841,7 @@ Notes:
     @classmethod
     @override
     def make_parser(cls) -> argparse.ArgumentParser:
-        parser = TraxArgumentParser(
-            prog="trax export",
-            description=cls.__doc__,
-        )
+        parser = TraxArgumentParser(prog="trax export", description=cls.__doc__)
         parser.add_argument("selector", nargs="*")
         return parser
 
@@ -3052,10 +3030,7 @@ def _resolve_field_value(field: SetField, *, used_stdin: bool) -> tuple[SetField
     return field, False
 
 
-def _inline_create_body(
-    target: InlineCreate,
-    client: Client,
-) -> dict[str, object]:
+def _inline_create_body(target: InlineCreate, client: Client) -> dict[str, object]:
     """Build an inline-create row body, resolving ref-list fields and defaults."""
     # No implicit owner: ``types/inquiries.py`` specifies that owner is "never
     # auto-stamped from the submitter or audit ``actor``", and an unowned row
@@ -3207,9 +3182,7 @@ def _metric_prefix(tokens: Sequence[str]) -> bool:
         return False
 
 
-def _split_run_tail(
-    rest: Sequence[str],
-) -> tuple[Sequence[str], Sequence[str]] | None:
+def _split_run_tail(rest: Sequence[str]) -> tuple[Sequence[str], Sequence[str]] | None:
     """Split a resume marker only immediately after its session subject."""
     if not starts_with_ref(rest):
         return None
@@ -3235,7 +3208,7 @@ def _records_parser() -> argparse.ArgumentParser:
     """Return the parser of the ``records`` action's own flags."""
     parser = TraxArgumentParser(
         prog="trax agentsession SEQ records",
-        exit_on_error=False,  # pragma: no mutate[truthiness]
+        exit_on_error=False,  # pragma: no mutate[truthiness] -- argparse reads exit_on_error only for its truth.
     )
     parser.add_argument("--part", type=int)
     parser.add_argument("--to", metavar="PART:IDX")
@@ -3261,17 +3234,18 @@ def _record_line(session_id: uuid.UUID, part: PartBody, body: RecordBody) -> str
     record = body.row(session_id, part.part).record()
     provider = {"sagent": "bot"}.get(part.format, part.format) or "terminal"
     role, author, text = body.kind, provider, body.text
-    if isinstance(record, AgentToAgentMessage):
+    if isinstance(record, AgentMessage):
         role, author, text = "user", record.sender or "unknown", record.content or ""
     elif isinstance(record, UserMessage):
         delivery = attested_delivery(record.extra)
-        role, author = "user", "terminal" if delivery is None else delivery.source
+        role = "user"
+        author = record.sender or "terminal" if delivery is None else delivery.source
         text = record.content or ""
     elif isinstance(record, AssistantMessage):
         role, text = "assistant", record.content or ""
     elif isinstance(record, ToolCall):
         role, text = "call", record.name
-    elif isinstance(record, ToolResult):
+    elif isinstance(record, ToolMessage):
         role, text = "result", body.text[:200]
     stamp = "-" if body.timestamp is None else body.timestamp.isoformat()
     return f"p{part.part}#{body.idx} {stamp} {role} {author}: {' '.join(text.split())}"
@@ -3303,8 +3277,7 @@ def _metric_write(action: MetricAction) -> tuple[float, list[MetricMaskClause]]:
     for mask in masks:
         if mask.op in ("max", "min"):
             raise ClientError(
-                "reduction max/min is a read-only step selection; "
-                "a write cannot reduce",
+                "reduction max/min is a read-only step selection; a write cannot reduce",
             )
         try:
             coerce_metric_operand(mask)

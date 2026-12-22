@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from functools import partial
+from typing import TYPE_CHECKING, Final, cast, override
 from unittest.mock import AsyncMock
 
 import asyncio
 import uuid
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.routing import APIRoute
 from treekle import from_plain, json_loads
 
 import asyncpg
@@ -16,15 +20,36 @@ import pytest
 
 from trackinizer.conftest import (
     FakeEngine,
+    RecordingPolicy,
+    executed_sql,
     make_store,
     new_uuid,
     queue_field_rows,
     set_field_row,
 )
-from trackinizer.server.access_policy import DefaultPolicy
+from trackinizer.server.access_policy import (
+    AccessDeniedError,
+    DefaultPolicy,
+    Principal,
+    Resource,
+)
+from trackinizer.server.api import edge, query
 from trackinizer.server.api.app import app
+from trackinizer.server.api.conftest import TEST_USER_EMAIL, make_test_identity
 from trackinizer.server.api.edge import _edge_response, _set_edge_annotation
+from trackinizer.server.notify import tx
 from trackinizer.types.errors import ConflictError
+from trackinizer.wire.bodies import FieldMutation, FieldOp, FieldSet
+from trackinizer.wire.edge_bodies import CreateEdge, CreateEdgeBatch, CreateEdgeItem
+from trackinizer.wire.json_types import MutableJSON
+
+
+_ADA: Final = "ada@example.com"
+"""Who holds every source row the policy is asked about; not the caller."""
+
+_IDENTITY: Final = make_test_identity()
+_CALLER: Final = Principal(email=TEST_USER_EMAIL, role="writer")
+"""The caller as the request has already found them, so no test asks for groups."""
 
 
 def test_edge_response_names_the_change_and_whether_the_edge_was_made() -> None:
@@ -107,6 +132,8 @@ if TYPE_CHECKING:
 
     from fastapi.testclient import TestClient
 
+    from trackinizer.lib.postgres import Conn, DatabaseEngine
+    from trackinizer.server.access_policy import Action
     from trackinizer.server.store.core import Store
     from trackinizer.types.edges import Edge
     from trackinizer.types.inquiries import Inquiry, Issue
@@ -155,12 +182,9 @@ class _StubEdgeStore:
 class _PartialEdgeStore(_StubEdgeStore):
     def __init__(self) -> None:
         super().__init__()
-        self.calls = 0
+        self.calls: int = 0
 
-    async def session_authz(
-        self,
-        target_id: uuid.UUID,
-    ) -> tuple[str, uuid.UUID | None]:
+    async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
         return await _non_session_authz(target_id)
 
@@ -181,9 +205,37 @@ class _PartialEdgeStore(_StubEdgeStore):
         del from_id, to_id, edge_kind, priority, note, valence, labels, reason
         del api_key_id, actor
         self.calls += 1
-        if self.calls == 2:
-            raise RuntimeError("boom")
-        return uuid.uuid4(), True
+        async with self.engine.acquire() as conn, tx(cast("Conn", conn)):
+            if self.calls == 2:
+                raise RuntimeError("boom")
+            return uuid.uuid4(), True
+
+
+class _RefusingEdgeStore(_PartialEdgeStore):
+    """Edge store whose second write the access policy refuses, inside its write."""
+
+    @override
+    async def add_edge(
+        self,
+        *,
+        from_id: uuid.UUID,
+        to_id: uuid.UUID,
+        edge_kind: Edge.Kind,
+        priority: Issue.Priority | None = None,
+        note: str = "",
+        valence: float | None = None,
+        labels: Sequence[str] = (),
+        reason: str = "",
+        api_key_id: uuid.UUID | None = None,
+        actor: Inquiry.Actor,
+    ) -> tuple[uuid.UUID | None, bool]:
+        del from_id, to_id, edge_kind, priority, note, valence, labels, reason
+        del api_key_id, actor
+        self.calls += 1
+        async with self.engine.acquire() as conn, tx(cast("Conn", conn)):
+            if self.calls == 2:
+                raise AccessDeniedError("The row's write grant excludes the caller.")
+            return uuid.uuid4(), True
 
 
 class _ConflictEdgeStore(_StubEdgeStore):
@@ -194,10 +246,7 @@ class _ConflictEdgeStore(_StubEdgeStore):
     author-written message must reach the batch caller verbatim.
     """
 
-    async def session_authz(
-        self,
-        target_id: uuid.UUID,
-    ) -> tuple[str, uuid.UUID | None]:
+    async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
         return await _non_session_authz(target_id)
 
@@ -226,10 +275,7 @@ class _LeakyEdgeStore(_StubEdgeStore):
     reach the wire.
     """
 
-    async def session_authz(
-        self,
-        target_id: uuid.UUID,
-    ) -> tuple[str, uuid.UUID | None]:
+    async def session_authz(self, target_id: uuid.UUID) -> tuple[str, uuid.UUID | None]:
         del self
         return await _non_session_authz(target_id)
 
@@ -256,84 +302,93 @@ class _LeakyEdgeStore(_StubEdgeStore):
 
 
 class TestCreate:
-    def test_create_edge(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
-        client, _store, engine = route_client
-        # The write gate finds no unreadable endpoint; then ``add_edge``:
-        # lookup_kind(from) + insert_edge[lookup_kind(to), cycle-check, INSERT
-        # RETURNING]. A ``proves`` citation (Paper -> Belief) is the only edge
-        # family that carries a ``valence``.
-        engine.conn.fetchval.side_effect = [None, "Paper", "Belief", False, new_uuid()]
-        r = client.post(
-            f"/api/edges/{new_uuid()}/proves/{new_uuid()}",
-            json={"actor": "u", "note": "load-bearing", "valence": 0.5},
+    @pytest.mark.asyncio
+    async def test_create_edge(self) -> None:
+        store, engine = make_store()
+        # The write gate finds no unreadable endpoint and the policy no source row
+        # to ask about; then ``add_edge``: lookup_kind(from) + insert_edge[
+        # lookup_kind(to), cycle-check, INSERT RETURNING]. A ``proves`` citation
+        # (Paper -> Belief) is the only edge family that carries a ``valence``.
+        engine.conn.fetchval.side_effect = [
+            None,
+            None,
+            "Paper",
+            "Belief",
+            False,
+            new_uuid(),
+        ]
+        body = await edge.create_edge_route(
+            new_uuid(),
+            "proves",
+            new_uuid(),
+            CreateEdge(actor="u", note="load-bearing", valence=0.5),
+            _edge_request(store),
+            identity=_IDENTITY,
         )
-        body = json_loads(r.content, dict[str, object])
-        assert r.status_code == 200
-        assert "change_id" in body
         assert body["change_id"] is not None
 
-    def test_create_edge_bare_body(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
-        client, _store, engine = route_client
-        engine.conn.fetchval.side_effect = [None, "Issue", "Issue", False, new_uuid()]
-        r = client.post(
-            f"/api/edges/{new_uuid()}/narrows/{new_uuid()}",
-            json={},
+    @pytest.mark.asyncio
+    async def test_create_edge_bare_body(self) -> None:
+        store, engine = make_store()
+        engine.conn.fetchval.side_effect = [
+            None,
+            None,
+            "Issue",
+            "Issue",
+            False,
+            new_uuid(),
+        ]
+        body = await edge.create_edge_route(
+            new_uuid(),
+            "narrows",
+            new_uuid(),
+            CreateEdge(),
+            _edge_request(store),
+            identity=_IDENTITY,
         )
-        body = json_loads(r.content, dict[str, object])
-        assert r.status_code == 200
-        assert "change_id" in body
         assert body["change_id"] is not None
 
 
 class TestBatch:
-    def test_create_edge_batch(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
-        client, _store, engine = route_client
-        # The write gate over every endpoint, then two edges, each:
-        # lookup_kind(from) + lookup_kind(to) + cycle + INSERT RETURNING.
+    @pytest.mark.asyncio
+    async def test_create_edge_batch(self) -> None:
+        store, engine = make_store()
+        # The write gate over every endpoint, the policy's lookup of each source,
+        # then two edges, each in its own transaction: the policy's lookup of its
+        # source, lookup_kind(from) + lookup_kind(to) + cycle + INSERT RETURNING.
         engine.conn.fetchval.side_effect = [
+            None,
+            None,
+            None,
             None,
             "Issue",
             "Issue",
             False,
             new_uuid(),  # First edge.
+            None,
             "Issue",
             "Issue",
             False,
             new_uuid(),  # Second edge.
         ]
-        r = client.post(
-            "/api/edges/batch",
-            json={
-                "items": [
-                    {
-                        "from_id": str(new_uuid()),
-                        "to_id": str(new_uuid()),
-                        "edge_kind": "narrows",
-                        "actor": "u",
-                    },
-                    {
-                        "from_id": str(new_uuid()),
-                        "to_id": str(new_uuid()),
-                        "edge_kind": "narrows",
-                        "actor": "u",
-                    },
-                ],
-            },
+        answer = await edge.create_edge_batch_route(
+            _batch(new_uuid(), new_uuid(), to_id=new_uuid()),
+            _edge_request(store),
+            _IDENTITY,
         )
-        assert r.status_code == 200
-        assert r.json() == {
-            "ok": True,
-            "items": [{"ok": True}, {"ok": True}],
-        }
+        assert answer == {"ok": True, "items": [{"ok": True}, {"ok": True}]}
+
+    @pytest.mark.asyncio
+    async def test_a_refused_item_stops_the_batch_rather_than_failing(self) -> None:
+        """The app answers it 403; the items before it stay written."""
+        store = _RefusingEdgeStore()
+        with pytest.raises(AccessDeniedError):
+            await edge.create_edge_batch_route(
+                _batch(new_uuid(), new_uuid(), new_uuid(), to_id=new_uuid()),
+                _edge_request(cast("Store", store)),
+                _IDENTITY,
+            )
+        assert store.calls == 2
 
     def test_create_edge_batch_reports_partial_success(
         self,
@@ -444,10 +499,7 @@ class TestBatch:
 
 
 class TestRead:
-    def test_get_edge(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
+    def test_get_edge(self, route_client: tuple[TestClient, Store, FakeEngine]) -> None:
         client, _store, engine = route_client
         from_id, to_id = new_uuid(), new_uuid()
         set_field_row(
@@ -624,11 +676,10 @@ class TestAnnotate:
 
 
 class TestCoverageRoutesAndCli:
-    def test_edge_routes_and_by_seq_missing(
-        self,
-        route_client: tuple[TestClient, Store, FakeEngine],
-    ) -> None:
-        client, _store, engine = route_client
+    @pytest.mark.asyncio
+    async def test_edge_routes_and_by_seq_missing(self) -> None:
+        store, engine = make_store()
+        request = _edge_request(store)
         source_id = new_uuid()
         target_id = new_uuid()
         queue_field_rows(
@@ -638,9 +689,11 @@ class TestCoverageRoutesAndCli:
             # PUT .../note: set_edge_annotation FOR UPDATE fetchrow.
             _edge_row(from_id=source_id, to_id=target_id),
         )
-        # Each write's gate finds no unreadable endpoint; the POST's add_edge
-        # reads the two kinds, the cycle check and the INSERT.
+        # Each write's gate finds no unreadable endpoint and the policy no source
+        # row; the POST's add_edge reads the two kinds, the cycle check and the
+        # INSERT.
         engine.conn.fetchval.side_effect = [
+            None,
             None,
             "Issue",
             "Issue",
@@ -648,33 +701,40 @@ class TestCoverageRoutesAndCli:
             new_uuid(),
             None,
             None,
+            None,
+            None,
         ]
         # A missing short-ref is 404 (API-08/24), consistent with get_edge.
-        assert client.get("/api/inquiries/Issue/999").status_code == 404
-        assert (
-            client.post(
-                f"/api/edges/{source_id}/narrows/{target_id}",
-                json={},
-            ).status_code
-            == 200
+        with pytest.raises(HTTPException) as missing:
+            await query.by_seq_route("Issue", 999, request, _IDENTITY)
+        made = await edge.create_edge_route(
+            source_id,
+            "narrows",
+            target_id,
+            CreateEdge(),
+            request,
+            identity=_IDENTITY,
         )
-        assert (
-            client.put(
-                f"/api/edges/{source_id}/narrows/{target_id}/note",
-                json={"value": "contextual note", "actor": "u"},
-            ).status_code
-            == 200
+        noted = await _edge_handler("set_edge_note_route")(
+            source_id,
+            "narrows",
+            target_id,
+            FieldSet[str](value="contextual note", actor="u"),
+            request,
+            identity=_IDENTITY,
         )
         set_field_row(engine.conn, _edge_row(from_id=source_id, to_id=target_id))
         engine.conn.fetch.return_value = list[dict[str, object]]()
-        assert (
-            client.request(
-                "DELETE",
-                f"/api/edges/{source_id}/narrows/{target_id}",
-                json={"actor": "u"},
-            ).status_code
-            == 200
+        removed = await edge.delete_edge_route(
+            source_id,
+            "narrows",
+            target_id,
+            FieldMutation(actor="u"),
+            request,
+            identity=_IDENTITY,
         )
+        assert missing.value.status_code == 404
+        assert None not in (made["change_id"], noted["change_id"], removed["change_id"])
 
 
 @pytest.mark.asyncio
@@ -713,6 +773,276 @@ async def test_scalar_edge_annotation_dispatch_preserves_value_and_audit(
         actor="auditor",
         **{field: value},
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+@pytest.mark.parametrize("route", ["create", "note", "labels", "unset-note", "delete"])
+async def test_each_edge_write_asks_the_policy_about_its_source_inside_its_write(
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    deny: bool,
+) -> None:
+    """Of the source, first in the write's transaction, so a refusal writes nothing."""
+    write = _EDGE_WRITES[route]
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _ADA
+    written = AsyncMock(side_effect=partial(_written, store.engine, write.result))
+    monkeypatch.setattr(edge, "require_writable", AsyncMock())
+    monkeypatch.setattr(store, write.store_method, written)
+    source, target = new_uuid(), new_uuid()
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await write.call(_edge_request(store), source, target)
+    else:
+        await write.call(_edge_request(store), source, target)
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        source,
+    )
+    assert policy.of("check") == [
+        (_CALLER, Resource(kind="inquiry", id=str(source), account=_ADA), "write"),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "UPDATE written", "COMMIT"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_batch_asks_of_every_source_first_then_inside_each_edge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first transaction only asks; each edge's own asks again before it writes."""
+    store, engine = make_store()
+    policy = RecordingPolicy()
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _ADA
+    monkeypatch.setattr(edge, "require_writable", AsyncMock())
+    monkeypatch.setattr(
+        store,
+        "add_edge",
+        AsyncMock(side_effect=partial(_written, store.engine, (new_uuid(), True))),
+    )
+    first, second = new_uuid(), new_uuid()
+
+    answer = await edge.create_edge_batch_route(
+        _batch(first, second, to_id=new_uuid()),
+        _edge_request(store),
+        _IDENTITY,
+    )
+
+    assert answer == {"ok": True, "items": [{"ok": True}, {"ok": True}]}
+    assert _asked(policy) == [first, second, first, second]
+    assert policy.sent == [
+        ["BEGIN"],
+        ["BEGIN"],
+        ["BEGIN", "COMMIT", "BEGIN"],
+        ["BEGIN", "COMMIT", "BEGIN", "UPDATE written", "COMMIT", "BEGIN"],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_with_one_refused_source_writes_no_edge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every source is asked before the first edge, so no edge is written."""
+    first, second = new_uuid(), new_uuid()
+    store, engine = make_store()
+    policy = _RefusingRows(refused=frozenset({str(second)}))
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _ADA
+    add = AsyncMock(side_effect=partial(_written, store.engine, (new_uuid(), True)))
+    monkeypatch.setattr(edge, "require_writable", AsyncMock())
+    monkeypatch.setattr(store, "add_edge", add)
+
+    with pytest.raises(AccessDeniedError):
+        await edge.create_edge_batch_route(
+            _batch(first, second, to_id=new_uuid()),
+            _edge_request(store),
+            _IDENTITY,
+        )
+
+    add.assert_not_awaited()
+    assert _asked(policy) == [first, second]
+    assert executed_sql(engine.conn) == ["BEGIN", "ROLLBACK"]
+
+
+@dataclass(slots=True, kw_only=True)
+class _RefusingRows(RecordingPolicy):
+    """Records every call, and refuses a write to each row ``refused`` names."""
+
+    refused: frozenset[str] = frozenset()
+
+    @override
+    async def check(
+        self,
+        conn: Conn,
+        *,
+        principal: Principal,
+        resource: Resource,
+        action: Action,
+    ) -> None:
+        await super(_RefusingRows, self).check(
+            conn,
+            principal=principal,
+            resource=resource,
+            action=action,
+        )
+        if resource.id in self.refused:
+            raise AccessDeniedError("The row's write grant excludes the caller.")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _EdgeWrite:
+    """One edge route, called by source and target, and the store write it makes."""
+
+    store_method: str
+    result: object
+    call: Callable[[Request, uuid.UUID, uuid.UUID], Awaitable[MutableJSON]]
+
+
+def _edge_request(store: Store) -> Request:
+    """Return a request serving ``store`` to a caller the request already found."""
+    served = FastAPI()
+    served.state.store = store
+    request = Request({"type": "http", "app": served})
+    request.state.access_principal = _CALLER
+    return request
+
+
+def _edge_handler(name: str) -> Callable[..., Awaitable[MutableJSON]]:
+    """Return the edge router's handler ``name``, as its factory built it."""
+    [found] = [
+        route.endpoint
+        for route in edge.router.routes
+        if isinstance(route, APIRoute) and route.name == name
+    ]
+    return cast("Callable[..., Awaitable[MutableJSON]]", found)
+
+
+def _batch(*sources: uuid.UUID, to_id: uuid.UUID) -> CreateEdgeBatch:
+    """Return a batch of one ``narrows`` edge from each source to ``to_id``."""
+    return CreateEdgeBatch(
+        items=[
+            CreateEdgeItem(from_id=source, to_id=to_id, edge_kind="narrows")
+            for source in sources
+        ],
+    )
+
+
+def _asked(policy: RecordingPolicy) -> list[uuid.UUID]:
+    """Return the row each ``check`` asked about, in order."""
+    return [
+        uuid.UUID(cast("tuple[Principal, Resource, str]", args)[1].id)
+        for args in policy.of("check")
+    ]
+
+
+async def _written(
+    engine: DatabaseEngine,
+    result: object,
+    *args: object,
+    **kwargs: object,
+) -> object:
+    """Write once in a transaction on ``engine``, as the store write it stands for."""
+    del args, kwargs
+    async with engine.acquire() as conn, tx(conn):
+        await conn.execute("UPDATE written")
+    return result
+
+
+async def _create(
+    request: Request,
+    source: uuid.UUID,
+    target: uuid.UUID,
+) -> MutableJSON:
+    return await edge.create_edge_route(
+        source,
+        "narrows",
+        target,
+        CreateEdge(),
+        request,
+        identity=_IDENTITY,
+    )
+
+
+async def _set_note(
+    request: Request,
+    source: uuid.UUID,
+    target: uuid.UUID,
+) -> MutableJSON:
+    return await _edge_handler("set_edge_note_route")(
+        source,
+        "narrows",
+        target,
+        FieldSet[str](value="n"),
+        request,
+        identity=_IDENTITY,
+    )
+
+
+async def _add_label(
+    request: Request,
+    source: uuid.UUID,
+    target: uuid.UUID,
+) -> MutableJSON:
+    return await edge.patch_edge_labels_route(
+        source,
+        "narrows",
+        target,
+        FieldOp[str](op="add", value="x"),
+        request,
+        identity=_IDENTITY,
+    )
+
+
+async def _unset_note(
+    request: Request,
+    source: uuid.UUID,
+    target: uuid.UUID,
+) -> MutableJSON:
+    return await _edge_handler("unset_edge_note_route")(
+        source,
+        "narrows",
+        target,
+        FieldMutation(),
+        request,
+        identity=_IDENTITY,
+    )
+
+
+async def _delete(
+    request: Request,
+    source: uuid.UUID,
+    target: uuid.UUID,
+) -> MutableJSON:
+    return await edge.delete_edge_route(
+        source,
+        "narrows",
+        target,
+        FieldMutation(),
+        request,
+        identity=_IDENTITY,
+    )
+
+
+_EDGE_WRITES: Final = {
+    "create": _EdgeWrite(store_method="add_edge", result=(None, True), call=_create),
+    "note": _EdgeWrite(store_method="set_edge_annotation", result=None, call=_set_note),
+    "labels": _EdgeWrite(store_method="add_edge_label", result=None, call=_add_label),
+    "unset-note": _EdgeWrite(
+        store_method="set_edge_annotation",
+        result=None,
+        call=_unset_note,
+    ),
+    "delete": _EdgeWrite(store_method="remove_edge", result=None, call=_delete),
+}
+"""Each single-edge write route, by the id its parametrized test names it."""
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Final, TypedDict, cast, override
-from unittest.mock import ANY, AsyncMock
+from unittest.mock import ANY, AsyncMock, Mock
 from uuid import UUID
 
 import asyncio
@@ -29,13 +29,19 @@ from trackinizer.server.api import session_relay_routes
 from trackinizer.server.api._deps import Later
 from trackinizer.server.api.app import ROUTERS, app
 from trackinizer.server.api.conftest import live_session, patch_state
-from trackinizer.server.auth import PROCESS_KEY_SQL, AuthIdentity, ProcessKey
+from trackinizer.server.auth import (
+    PROCESS_KEY_SQL,
+    AuthIdentity,
+    ProcessKey,
+    process_key_name,
+)
 from trackinizer.server.config import Config, RemoteAgentService
 from trackinizer.server.notify import SSE_PING
 from trackinizer.server.session_relay import BAD_FRAME, SessionRelay
 from trackinizer.server.store.session import RunPlace
 from trackinizer.server.values import vetted_sql
 from trackinizer.wire.audience import SESSION_CONTENT_ROUTES
+from trackinizer.wire.wire_daemon import OFFLINE_AFTER_SEC
 from trackinizer.wire.wire_session_relay import (
     HOST_SESSIONS_ENDED_PATH,
     HOST_SESSIONS_WAIT_PATH,
@@ -45,13 +51,15 @@ from trackinizer.wire.wire_session_relay import (
     AgentProcess,
     AgentState,
     Hello,
+    Input,
     NewInput,
     Opened,
     ProcessSpec,
+    ServeSession,
     StateLine,
 )
-from trackinizer.wire.wire_sessions import LINE_CANVAS
-from trackinizer.wire.wire_terminals import CLOSE_REFUSED
+from trackinizer.wire.wire_sessions import LINE_ACTION_TOKENS, LINE_CANVAS
+from trackinizer.wire.wire_terminals import CLOSE_ENDED, CLOSE_REFUSED
 
 
 if TYPE_CHECKING:
@@ -95,7 +103,7 @@ _ROUTES: Final[tuple[tuple[str, str], ...]] = (
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
-        ("POST", SESSION_INPUTS_PATH, {"kind": "Quit", "payload": {}}),
+        ("POST", SESSION_INPUTS_PATH, {"kind": "SessionQuit", "payload": {}}),
         ("POST", SESSION_INPUTS_PATH, {"kind": "Command", "payload": {"line": "hi"}}),
         ("PUT", SESSION_PROCESS_PATH, {"host": "lab-box", "cwd": "relative"}),
         ("PUT", SESSION_PROCESS_PATH, {"provider": "rai"}),
@@ -118,6 +126,45 @@ def test_a_body_the_wire_refuses_is_refused_before_the_route_runs(
     response = client.request(method, path.format(session_id=_SESSION), json=body)
 
     assert response.status_code == 422
+
+
+def test_a_foreground_key_is_capped_and_minted_for_the_named_session(
+    route_client: tuple[TestClient, Store, FakeEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, store, engine = route_client
+    session = live_session()
+    monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
+    allowed = AsyncMock()
+    monkeypatch.setattr(session_relay_routes, "_require_writer", allowed)
+    secret = str(UUID(int=8))
+    mint = AsyncMock(return_value=(UUID(int=7), secret, "prefix", "writer"))
+    monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
+
+    response = client.post(SESSION_PROCESS_PATH.format(session_id=session.id))
+
+    assert response.status_code == 200, response.text
+    reply = from_plain(response.json(), dict[str, str])
+    assert reply["token"] == secret
+    process_id = UUID(reply["process_id"])
+    (call,) = mint.await_args_list
+    assert call.args == (engine.conn,)
+    assert call.kwargs["name"] == process_key_name(process_id, session_id=session.id)
+    assert call.kwargs["ceiling"] == "writer"
+    assert call.kwargs["foreground"] is True
+    allowed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_foreground_key_mint_requires_an_account_bearer() -> None:
+    identity = replace(_ADMIN, api_key_id=None)
+    with pytest.raises(HTTPException) as refused:
+        _ = await session_relay_routes.foreground_process_key_route(
+            _SESSION,
+            cast("Request", SimpleNamespace(app=app)),
+            identity,
+        )
+    assert refused.value.status_code == 403
 
 
 def test_the_app_serves_the_routes_and_registers_them_as_session_content() -> None:
@@ -518,6 +565,7 @@ async def test_a_socket_hands_the_relay_the_key_it_was_opened_with(
 _MINTED: Final = vetted_sql(
     "SELECT 1 FROM api_keys AS credential WHERE starts_with(credential.name, $1) AND ",
     PROCESS_KEY_SQL,
+    " AND credential.host_id IS NOT NULL",
 )
 _OWN_HOST: Final = "SELECT id FROM hosts WHERE name = $1 AND owner = $2"
 _HELLO: Final = Hello(process_id=UUID(int=2), version="1", host="laptop")
@@ -843,11 +891,7 @@ async def test_a_revoked_process_key_stops_being_honoured_at_once(
     monkeypatch.setattr(store, "forget_bearer_identity_for_key", forgotten.append)
     process, host = UUID(int=2), UUID(int=3)
 
-    await session_relay_routes._revoke(
-        store,
-        process_id=process,
-        host_id=host,
-    )
+    await session_relay_routes._revoke(store, process_id=process, host_id=host)
 
     revoked = engine.conn.fetch.call_args
     assert revoked is not None
@@ -973,6 +1017,61 @@ async def test_a_start_runs_on_her_own_host_first_else_a_service_that_admits_her
     )
 
 
+_SERVICE: Final = RemoteAgentService(name="remote-agents", account=_AGENTS)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("services", "steps", "host", "serves"),
+    [
+        (
+            (_SERVICE,),
+            (_found("remote-agents", _AGENTS, _REMOTE, _SERVICE_HOST),),
+            _SERVICE_HOST,
+            True,
+        ),
+        (
+            (_SERVICE,),
+            (_found("remote-agents", _AGENTS, _REMOTE, _SERVICE_HOST),),
+            _HERS,
+            False,
+        ),
+        (
+            (_SERVICE,),
+            (_found("remote-agents", _AGENTS, _REMOTE, None),),
+            _SERVICE_HOST,
+            False,
+        ),
+        ((), (), _SERVICE_HOST, False),
+    ],
+    ids=[
+        "the service's own host",
+        "another host",
+        "a service whose host does not report confining",
+        "no service named",
+    ],
+)
+async def test_a_host_serves_others_where_a_start_would_place_a_service(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    services: tuple[RemoteAgentService, ...],
+    steps: tuple[Says, ...],
+    host: UUID,
+    serves: bool,
+) -> None:
+    """The rule ``_place`` finds a service by, asked of the host a key is bound to."""
+    engine = ExchangeEngine(*steps)
+    patch_state(monkeypatch, "engine", engine)
+    patch_state(monkeypatch, "config", Config(remote_agent_services=services))
+
+    found = await session_relay_routes._serves_others(
+        cast("Request", SimpleNamespace(app=app)),
+        host_id=host,
+    )
+
+    assert (found, engine.done) == (serves, True)
+
+
 @dataclass(slots=True, kw_only=True)
 class _Serving:
     """An agent policy that serves whom a test says; the start's place is all asked."""
@@ -1058,7 +1157,7 @@ async def test_a_service_serves_none_beyond_its_patterns_the_policy_does_not_ser
 
     assert refused.value.detail == {
         "code": "no_place",
-        "message": "no host remote-agents runs agents for you",
+        "message": "remote-agents can't run agents for you",
     }
 
 
@@ -1111,33 +1210,27 @@ async def test_a_service_that_admits_a_domain_admits_one_google_says_is_of_it(
 @pytest.mark.parametrize(
     ("spec", "steps", "admits", "default", "says"),
     [
-        (
-            ProcessSpec(),
-            (),
-            ("ada@x.y",),
-            "",
-            "this server names no host to run agents on; name one",
-        ),
+        (ProcessSpec(), (), ("ada@x.y",), "", "No default host is set"),
         (
             ProcessSpec(host="bobs"),
             (_found("bobs", "ada@x.y", _RUNS, None),),
             ("ada@x.y",),
             "remote-agents",
-            "no host bobs runs agents for you",
+            "bobs can't run agents for you",
         ),
         (
             ProcessSpec(),
             (),
             (),
             "remote-agents",
-            "no host remote-agents runs agents for you",
+            "remote-agents can't run agents for you",
         ),
         (
             ProcessSpec(),
             (_found("remote-agents", _AGENTS, _REMOTE, None),),
             ("ada@x.y",),
             "remote-agents",
-            "no host remote-agents runs agents for you",
+            "remote-agents can't run agents for you",
         ),
         (
             ProcessSpec(args=("--model", "opus", "--tools", "Bash")),
@@ -1207,18 +1300,20 @@ async def _nothing() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("taken", "given_up_as_taken", "reason"),
+    ("taken", "given_up_as_taken", "hello", "reason"),
     [
-        (True, True, "not started"),
-        (False, False, "its host did not take it"),
-        (False, True, ""),
-        (True, False, ""),
+        (True, True, False, "not started"),
+        (False, False, False, "its host did not take it"),
+        (False, True, False, ""),
+        (True, False, False, ""),
+        (True, True, True, ""),
     ],
     ids=[
         "taken, given up as taken",
         "still queued, given up as queued",
         "still queued, given up as taken",
         "taken, given up as queued",
+        "taken, given up as one that said Hello",
     ],
 )
 async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
@@ -1227,6 +1322,7 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
     *,
     taken: bool,
     given_up_as_taken: bool,
+    hello: bool,
     reason: str,
 ) -> None:
     _, store, engine = route_client
@@ -1241,6 +1337,7 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
         host="lab",
         token=f"key-{process_id.hex}",
         remote=False,
+        watcher=False,
     )
     if taken:
         _ = await relay.wait(host_id, wait_sec=0, dropped=AsyncMock(return_value=False))
@@ -1253,6 +1350,7 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
         session_id=_SESSION,
         process_id=process_id,
         taken=given_up_as_taken,
+        hello=hello,
     )
 
     process = relay.process(_SESSION)
@@ -1262,6 +1360,65 @@ async def test_a_give_up_revokes_the_key_of_the_start_it_detached_alone(
         engine.conn.fetch.assert_not_called()
         return
     assert (process.state, process.reason) == ("detached", reason)
+    revoked = engine.conn.fetch.call_args
+    assert revoked is not None
+    assert revoked.args[1:] == (f"agent process {process_id}", None)
+    assert forgotten == [UUID(int=7)]
+
+
+@pytest.mark.asyncio
+async def test_a_give_up_of_a_start_that_said_hello_revokes_its_key_a_minute_later(
+    route_client: tuple[TestClient, Store, FakeEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Told it ended, as a stop tells it, it uploads its last records meanwhile."""
+    _, store, engine = route_client
+    relay, later = SessionRelay(), _Later()
+    patch_state(monkeypatch, "session_relay", relay)
+    patch_state(monkeypatch, "later", later)
+    process_id, host_id = UUID(int=2), UUID(int=3)
+    _ = relay.start(
+        _SESSION,
+        ProcessSpec(),
+        process_id=process_id,
+        host_id=host_id,
+        host="lab",
+        token=f"key-{process_id.hex}",
+        remote=False,
+        watcher=False,
+    )
+    _ = await relay.wait(host_id, wait_sec=0, dropped=AsyncMock(return_value=False))
+    starlette = _Starlette()
+    serving = asyncio.ensure_future(
+        relay.serve_process(
+            _SESSION,
+            _socket(starlette),
+            Hello(process_id=process_id, version="1", host="lab"),
+            host_id=host_id,
+            remote=False,
+            allowed=AsyncMock(return_value=True),
+            minted=True,
+        ),
+    )
+    await asyncio.sleep(0)
+    engine.conn.fetch.return_value = [{"id": UUID(int=7)}]
+    forgotten: list[UUID] = []
+    monkeypatch.setattr(store, "forget_bearer_identity_for_key", forgotten.append)
+
+    await session_relay_routes._give_up(
+        cast("Request", SimpleNamespace(app=app)),
+        session_id=_SESSION,
+        process_id=process_id,
+        taken=True,
+        hello=True,
+    )
+    await asyncio.wait_for(serving, 1)
+
+    assert starlette.closed == [(CLOSE_ENDED, "its agent did not come up")]
+    engine.conn.fetch.assert_not_called()
+    ((delay_sec, revoke),) = later.asked
+    assert delay_sec == 60.0
+    await revoke()
     revoked = engine.conn.fetch.call_args
     assert revoked is not None
     assert revoked.args[1:] == (f"agent process {process_id}", None)
@@ -1287,6 +1444,7 @@ async def test_a_stop_detaches_the_process_and_revokes_its_key_a_minute_later(
         host="lab",
         token=f"key-{process_id.hex}",
         remote=False,
+        watcher=False,
     )
     request = cast("Request", SimpleNamespace(app=app))
 
@@ -1350,7 +1508,12 @@ async def test_process_control_requires_the_descendants_own_account(
     served.state.later = _Later()
     session = replace(live_session(opened_by_api_key_id=_CALLERS), account=account)
     monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
-    engine.conn.fetchval.return_value = True
+
+    async def fetchval(sql: str, *_: object) -> object:
+        # The caller stored no preferences; any other read finds a key.
+        return None if "preferences" in sql else True
+
+    engine.conn.fetchval = AsyncMock(side_effect=fetchval)
     engine.conn.fetchrow = AsyncMock(return_value={"account": account})
     identity = AuthIdentity(
         user_id=UUID(int=9),
@@ -1372,6 +1535,7 @@ async def test_process_control_requires_the_descendants_own_account(
         host="lab",
         token=f"key-{UUID(int=5).hex}",
         remote=False,
+        watcher=False,
     )
     if stopped:
         current = await served.state.session_relay.stop(session.id)
@@ -1422,9 +1586,13 @@ async def test_process_control_requires_the_descendants_own_account(
 
 _NAMED: Final[JSON] = {
     "content": "hi",
-    "extra": {LINE_CANVAS: str(UUID(int=7)), "files": 1},
+    "extra": {
+        LINE_CANVAS: str(UUID(int=7)),
+        LINE_ACTION_TOKENS: {"slack:C1:1.2": "token"},
+        "files": 1,
+    },
 }
-"""A line as Chat sends it, naming the canvas it came from."""
+"""A line as Chat sends it, naming the canvas it came from, and a thread's token."""
 
 
 @pytest.mark.parametrize(
@@ -1439,7 +1607,7 @@ _NAMED: Final[JSON] = {
     ids=[
         "the account's line names its canvas",
         "whatever the case of its email",
-        "another person's names none, and keeps the rest",
+        "another person's names no canvas nor token, and keeps the rest",
         "a line with no extra is as sent",
         "an extra that is no object is the process's to refuse",
     ],
@@ -1452,9 +1620,236 @@ def test_a_line_names_its_canvas_to_the_process_only_from_the_sessions_account(
     """Another person's line in a shared chat comes from a canvas the agent's key may not use."""
     new = NewInput(kind="UserMessage", payload=payload)
 
-    passed = session_relay_routes._handed(new, sender=sender, account="ADA@x.y")
+    passed = session_relay_routes.handed_input(new, sender=sender, account="ADA@x.y")
 
     assert passed == NewInput(id=new.id, kind="UserMessage", payload=handed)
+
+
+async def _here() -> bool:
+    """Answer no: a daemon's wait whose caller is still there."""
+    return False
+
+
+def _launching(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[Store, FakeEngine, SessionRelay, _Later]:
+    """Give the app a store, a relay and its delayed work, as a launch reads them."""
+    store, engine = make_store()
+    relay, later = SessionRelay(), _Later()
+    for name, value in (
+        ("store", store),
+        ("engine", engine),
+        ("session_relay", relay),
+        ("later", later),
+    ):
+        patch_state(monkeypatch, name, value)
+    # Ada turned her watcher off, as no default is: the start tells its daemon.
+    engine.conn.fetchval = AsyncMock(return_value={"watcher": False})
+    return store, engine, relay, later
+
+
+_ADMIN: Final = AuthIdentity(
+    user_id=UUID(int=9),
+    api_key_id=_CALLERS,
+    email="ada@x.y",
+    role="admin",
+)
+_LAB: Final = session_relay_routes._Place(
+    host_id=UUID(int=4),
+    host="lab-box",
+    remote=True,
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("told", ["hello", ""], ids=["a line held", "no line"])
+async def test_a_launch_mints_its_key_offers_its_start_and_holds_its_line(
+    monkeypatch: pytest.MonkeyPatch,
+    told: str,
+) -> None:
+    _, engine, relay, later = _launching(monkeypatch)
+    key = f"key-{UUID(int=7).hex}"
+    mint = AsyncMock(return_value=(UUID(int=7), key, "prefix", "writer"))
+    monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
+    started = Mock(wraps=relay.start)
+    monkeypatch.setattr(relay, "start", started)
+    fell = Mock()
+    request = cast("Request", SimpleNamespace(app=app))
+    spec = ProcessSpec(host="lab", args=("--model", "opus"))
+
+    process = await session_relay_routes._launch(
+        request,
+        _ADMIN,
+        session_id=_SESSION,
+        spec=spec,
+        place=_LAB,
+        told=told,
+        fallback=fell,
+    )
+
+    serve = await relay.wait(UUID(int=4), wait_sec=0, dropped=_here)
+    assert serve == ServeSession(
+        session_id=_SESSION,
+        process_id=process.process_id,
+        token=key,
+        spec=spec.model_copy(update={"host": "lab-box"}),
+        remote=True,
+        watcher=False,
+    )
+    assert (process.host, process.remote, process.state) == (
+        "lab-box",
+        True,
+        "starting",
+    )
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT preferences FROM users WHERE id = $1",
+        _ADMIN.user_id,
+    )
+    # Never admin: an agent manages no account, whoever started it.
+    mint.assert_awaited_once_with(
+        engine.conn,
+        user_id=_ADMIN.user_id,
+        name=process_key_name(process.process_id, session_id=_SESSION),
+        ceiling="writer",
+        minter=_ADMIN,
+        host_id=UUID(int=4),
+    )
+    # Held for its agent alone, by the start; each line gets a fresh id: all but it.
+    held = cast(Input | None, started.call_args.kwargs["told"])
+    assert (None if held is None else held.model_dump(exclude={"id"})) == (
+        {
+            "type": "input",
+            "author": "ada@x.y",
+            "kind": "UserMessage",
+            "payload": {"py/object": "UserMessage", "content": told},
+            "recipient": "",
+            "booked": None,
+        }
+        if told
+        else None
+    )
+    assert relay.spec(_SESSION) == spec
+    [(delay_sec, work)] = later.asked
+    assert delay_sec == OFFLINE_AFTER_SEC
+    assert isinstance(work, partial)
+    assert (work.func, work.args, work.keywords) == (
+        session_relay_routes._give_up,
+        (request,),
+        {
+            "session_id": _SESSION,
+            "process_id": process.process_id,
+            "taken": False,
+            "hello": False,
+        },
+    )
+    # Its fallback runs once the start fails before its ``Hello``.
+    assert relay.give_up(_SESSION, process_id=process.process_id, taken=True) is True
+    fell.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_a_launch_another_start_beat_revokes_its_key_and_holds_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, _, relay, later = _launching(monkeypatch)
+    mint = AsyncMock(
+        return_value=(UUID(int=7), f"key-{UUID(int=7).hex}", "prefix", "writer"),
+    )
+    monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
+    revoked = AsyncMock()
+    monkeypatch.setattr(session_relay_routes, "_revoke", revoked)
+    sent = Mock(wraps=relay.send_input)
+    monkeypatch.setattr(relay, "send_input", sent)
+    first = relay.start(
+        _SESSION,
+        ProcessSpec(),
+        process_id=UUID(int=5),
+        host_id=UUID(int=4),
+        host="lab",
+        token=f"key-{UUID(int=5).hex}",
+        remote=False,
+        watcher=False,
+    )
+
+    process = await session_relay_routes._launch(
+        cast("Request", SimpleNamespace(app=app)),
+        _ADMIN,
+        session_id=_SESSION,
+        spec=ProcessSpec(host="lab"),
+        place=_LAB,
+        told="hello",
+    )
+
+    assert process == first
+    assert revoked.await_args is not None
+    lost = cast(UUID, revoked.await_args.kwargs["process_id"])
+    assert revoked.await_args.args == (store,)
+    assert mint.await_args is not None
+    assert mint.await_args.kwargs["name"] == process_key_name(lost, session_id=_SESSION)
+    assert lost != first.process_id
+    assert later.asked == []
+    sent.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "why"),
+    [
+        (
+            "booting\nError: no provider 'anthropic'\nError: no agent\n",
+            "Error: no agent",
+        ),
+        ("Traceback (most recent call last):\n  boom", "exited with code 1"),
+        ("", "exited with code 1"),
+    ],
+    ids=["its last error line", "no error line: its reason", "no output: its reason"],
+)
+async def test_a_failed_move_starts_its_agent_again_at_once_told_why(
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+    why: str,
+) -> None:
+    later = _Later()
+    patch_state(monkeypatch, "later", later)
+    started = AsyncMock()
+    monkeypatch.setattr(session_relay_routes, "_started_again", started)
+    request = cast("Request", SimpleNamespace(app=app))
+    ada = AuthIdentity(
+        user_id=UUID(int=9),
+        api_key_id=_CALLERS,
+        email="ada@x.y",
+        role="writer",
+    )
+    spec = ProcessSpec(host="lab", args=("--model", "opus"))
+    failed = AgentProcess(
+        session_id=_SESSION,
+        process_id=UUID(int=2),
+        host="den",
+        state="detached",
+        reason="exited with code 1",
+        failed=True,
+        since=datetime(2026, 12, 2, tzinfo=UTC),
+    )
+
+    session_relay_routes._fell_back(
+        request,
+        ada,
+        failed,
+        output,
+        session_id=_SESSION,
+        spec=spec,
+    )
+
+    [(delay_sec, work)] = later.asked
+    await work()
+    assert delay_sec == 0.0
+    started.assert_awaited_once_with(
+        request,
+        ada,
+        session_id=_SESSION,
+        spec=spec,
+        told=f'<session-move-failed host="den">\n{why}\n</session-move-failed>',
+    )
 
 
 if __name__ == "__main__":

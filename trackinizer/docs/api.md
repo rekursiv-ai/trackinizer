@@ -519,9 +519,9 @@ records, an hour took 4 ms, a day 31 ms, a week 0.5 s, and the whole history
 `actors` holds one entry per session, newest `last` (its newest record's
 `created`) first; `ended` is `null` while the session is live. `conversation`
 counts what a person or agent said: every `AssistantMessage` and
-`AgentToAgentMessage`, a `UserMessage` unless Claude marked it `isMeta` (its
+`AgentMessage`, a `UserMessage` unless Claude marked it `isMeta` (its
 harness wrote it), and a `ContextState` of kind `queued_command` whose origin is
-human (a message sent while the agent worked). An `AgentToAgentMessage` that is
+human (a message sent while the agent worked). An `AgentMessage` that is
 only the envelope codex writes before a message to another of its agents
 (`Message Type: …` to `Payload:`), its payload sealed, says nothing, nor does a
 `UserMessage` that is wholly codex's context (`<codex_internal_context>`) or a
@@ -608,6 +608,7 @@ POST   /api/sessions/<uuid>/records
 GET    /api/sessions/<uuid>/records?part=N&after_idx=N&limit=N&plaintext_only=B&asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/parts?asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/turns?limit=N&asker=EMAIL&chat=UUID
+GET    /api/sessions/<uuid>/history?of=lines|tasks&before_part=N&before_idx=N&limit=N&asker=EMAIL&chat=UUID
 POST   /api/sessions/<uuid>/end
 POST   /api/sessions/<uuid>/audience
 POST   /api/messages
@@ -625,6 +626,15 @@ was placed in, and that canvas's workspace, null for a canvas in none, which is 
 default workspace's) and `produced_by`, the
 Issues it was produced by, workspaces left out. `issues` lists those Issues once
 each, with the Issues they narrow or were produced by, each with its `parent_ids`.
+
+`GET .../history` pages back through a session's lines (`of=lines`: each
+`UserMessage`, `AgentMessage` and `AssistantMessage`) or its tasks (`of=tasks`: each
+call a `pending` stub answered, once however often it woke, with its call, its waits
+and what ended it; a spawn answered by a stub, whose result tells a kill, among
+them), newest first across its parts, `limit` (1 to 100, default 30) to a page. Each
+page answers its records by part and `before`, the `before_part` and `before_idx` of
+the page before it, null on the oldest. Part -1, turns backfilled from the retired
+event log, is never served.
 
 `POST /api/messages` sends a line to the agent process of each session it names, as
 an input. The server writes its author: the sender's email, or `label#<number>` for
@@ -672,19 +682,16 @@ members instead, no role excepted. The caller must hold the audience too, and th
 that opened a session always reads it, so a key whose owner no longer holds `staff`
 can still run the `staff` session it opened. Otherwise the session answers 403 with
 `{"detail": {"code": "session_audience", "audience": "<value>"}}` on
-`GET .../records`, `.../parts` and `.../turns`. Reading a session controls nothing:
+`GET .../records`, `.../parts`, `.../turns` and `.../history`. Reading a session
+controls nothing:
 `POST .../records`, `POST .../end`, a run's reports and an
 attach take its opening key, or its account where that account reads it, and answer
 the same 403 otherwise, an admin's included; `DELETE /api/inquiries/<uuid>` and a field
 edit of the row need the audience. Sending a message (`POST /api/messages`) takes
 the session's opening key or account, whatever else the
-caller reads. The configured assistant (`--assistant`) relays a user's line only for an
-`asker`, an optional field of both bodies naming the user's account email. It passes
-on that user's rights, not its own, and the server reads them from its own tables: the
-asker must be an active user and a writer or admin whose account holds the session,
-whatever key they use. A send that names no asker, or one who does not qualify, is 403
-`session_audience`. A session the assistant's own key opened needs no asker, and another
-sender's `asker` is ignored. `POST /api/messages` is refused whole when any session
+caller reads. No sender relays a line for another person, the configured assistant
+(`--assistant`) included: a person's line reaches their session with their own
+credentials alone. `POST /api/messages` is refused whole when any session
 its actor names is hidden from the sender: nothing is sent to the others.
 
 A session opens into the audience its key is pinned to (`open_into`, see section
@@ -708,7 +715,8 @@ account alone, an admin's move included being 403: its account is an owner, who 
 show it again.
 
 The assistant also reads a transcript for a user, into the chat it answers them in:
-`GET .../records`, `.../parts` and `.../turns` take `asker`, the user's account email,
+`GET .../records`, `.../parts`, `.../turns` and `.../history` take `asker`, the
+user's account email,
 and `chat`, the conversation. The read is the user's alone, never the assistant's: an
 `asker` the server does not hold active, or a blank one, reads nothing (403
 `session_audience`), and so does one who could not read the session themselves, less
@@ -978,8 +986,8 @@ canvas (`wire_canvas_keys.py`). Anyone signed in may ask, since an id grants
 nothing; no such canvas is 404, and a key two canvases share is 409.
 
 **The assistant.** The server's `--assistant ACTOR=EMAIL`, or
-`$TRACKINIZER_ASSISTANT`, names one assistant: the account `EMAIL`, whose keys act
-for an `asker`, and whose live AgentSession with the granted actor `ACTOR` (or
+`$TRACKINIZER_ASSISTANT`, names one assistant: the account `EMAIL`, whose keys read
+for an `asker` (and reach no one's host, input or message), and whose live AgentSession with the granted actor `ACTOR` (or
 `ACTOR#N`, the suffix the server adds once a name has been used) is its service
 session. Every key of that account acts as the assistant, so `EMAIL` must be a
 service account's (`NAME@service.invalid`): the server refuses to start with a
@@ -1034,6 +1042,10 @@ GET    /api/chats/<uuid>
 DELETE /api/chats/<uuid>
 PUT    /api/chats/<uuid>/shares/<email>
 DELETE /api/chats/<uuid>/shares/<email>
+PUT    /api/chats/<uuid>/copying
+DELETE /api/chats/<uuid>/copying
+PUT    /api/addons/access/chats/<uuid>/groups/<group>
+DELETE /api/addons/access/chats/<uuid>/groups/<group>
 GET    /api/canvases/<uuid>/events
 ```
 
@@ -1044,7 +1056,8 @@ conversation (a person's line is an agent message from its poster, then the
 assistant's tool calls, results and answers), read with the ordinary session
 routes. There is no separate chat store. A chat is private to its members: its
 starter, the people they share it with and whoever `TRACKINIZER_CHAT_ORGS` lets in
-(Forking below) read it and post into it, and every session read refuses anyone
+(Forking below) read it, some of them post into it (Forking and Sharing below), and
+every session read refuses anyone
 else, an admin included (section 1.21). Its starter hides it from all but the people
 it is shared with (`POST /api/sessions/<uuid>/audience`, `private`) and shows it
 again; once the assistant has read a `staff` session into it for a member, it is
@@ -1067,20 +1080,23 @@ with no live API key is 409 `no_key`.
 
 `GET /api/chats/<uuid>` returns `{conversation_id, session_id, title, account, live,
 forks, forked_from, forks_on_typing, audience, may_post, may_hide, shared_with,
-may_share, may_delete}` and is 404
+writers, may_share, may_delete, copyable}` and is 404
 until the assistant has opened the session, and 410 `chat_deleted` once it was
 deleted (Deleting below); any signed-in user may
 read it, which is how a chat opens by link, though only its members read its
-records. It is browser only. A chat that the caller's own key opened is found for
+records. A browser reads it, and so does an API key: the key a start minted for an
+agent process reads its chat's head at its start (`wire_process_keys.py`). A chat
+that the caller's own key opened is found for
 its starter only. Its `session_id` is the assistant's session under the id whenever
 one exists, and `account` is the chat's starter (Forking below). `shared_with` lists the emails
-the chat is shared with, oldest share first,
-and is empty for anyone but its starter and an admin; `audience` is the chat's,
+the chat is shared with, oldest share first, and `writers` those of them that
+write; both are empty for anyone but its starter and an admin; `audience` is the chat's,
 `may_post` whether the caller posts into it (its starter, the people it is shared
-with and, under `domain`, its organisation, while they read it; Forking below),
+with who write and, under `domain`, its organisation, while they read it; Forking below),
 `may_hide` whether the caller may hide it or show it again (its starter, unless it
-is `staff`), and `may_share` and `may_delete` whether the caller may share it and
-delete it (Sharing and Deleting below).
+is `staff`), `may_share` and `may_delete` whether the caller may share it and
+delete it (Sharing and Deleting below), and `copyable` whether its starter lets its
+readers copy it (Copying below).
 
 Forking. A fork is a new science chat that starts from a line of another: its
 `account` is the forker, it has its own conversation id (the key), and its canvas
@@ -1095,7 +1111,8 @@ written, and a fork point is dropped for a conversation that already has lines. 
 campaigns and the new canvas belong to the forker. `forks` on the original's head counts
 the conversations with such an edge to it, counting only an edge that the key that
 opened the fork's session added with the fork label; `forked_from` on a fork's
-head is the original's conversation (the earliest such edge). A fork the forker's
+head is the original's conversation (the earliest such edge from the session that
+began the fork, which a later session of it, a rotated key's, never holds). A fork the forker's
 own key serves counts for the forker alone, since the head counts what the viewer
 may find. A
 person is always a member of their own chat, and so is each person it is shared
@@ -1107,11 +1124,14 @@ starter's organisation is; `single` makes every user one organisation, and only 
 server whose users are all one organisation sets it. Anyone else reads none of the
 chat. A line goes to the starter's own run, on their host, under its sender's
 name, so only some members post into it: its starter, the people it is shared with
-and, under `domain`, the starter's organisation. Anyone else's post, of any `kind`,
+whom its starter lets write (Sharing below) and, under `domain`, the starter's
+organisation. Anyone else's post, of any `kind`,
 every other member's on a `single` server included, is 403
 `{"detail": {"code": "chat_not_shared", "message": ...}}` and queues
 nothing, whether the conversation is named by `conversation_id` or by the
-`Idempotency-Key` of a post that names none. Such a member forks the chat to continue. The chat's starter is
+`Idempotency-Key` of a post that names none. Such a member continues in a chat of
+their own: a fork of this one, while its starter lets it be copied (Copying below),
+and their agents answer in their own chats. The chat's starter is
 the account of
 its oldest session that the assistant opened or that its own account's key opened,
 or, before any session carries the id, the
@@ -1126,19 +1146,34 @@ alone) never moves a session into or out of one, and is 403 if it would. A
 is `private` or `staff` and they may not read it; their post is refused, they read
 none of it, and the browser says so. A `fork` copies lines its poster reads, so it
 names a line of a chat they read; a line of any other chat is 422, as a line past
-the end of one is. A `private` or `staff` chat is not forked at all, since a fork's
-copies would not keep its audience: 409 `{"detail": {"code": "chat_fork_closed"}}`.
-Nor is a chat whose readers a fork's would not be among: a fork is open to its
-forker's organisation, so under `domain` a person a chat is shared with from another
-organisation posts in it and does not fork it, 409 `chat_fork_wider`. A consumer mail
-domain is no one's organisation, so its people fork what they read.
+the end of one is, and so is a line of a session whose `cli_session_id` is not
+`chat:` and a UUID. A fork of a `private` chat is `private`, its forker's alone, and a
+fork of a `staff` chat is `staff`, read as every staff chat is: its copies keep the
+audience, so they reach no one the chat does not. A fork of an open chat is open to
+its forker's organisation when that organisation reads the chat, and else `private`,
+the forker's alone: under `domain`, a person a chat is shared with from another
+organisation posts in it, or forks a copy no one else reads. A consumer mail domain
+is no one's organisation, so its people's forks of open chats are open. A fork holds a
+copy of each agent of the chat its forker reads, in the fork's audience; a share who
+is neither staff nor an admin reads no agent of a `private` chat, so their copy holds
+its lines and none of its agents. A fork is its forker's, as any chat of theirs: they
+share it, or open a private one to their organisation. A fork of a chat whose starter
+turned copying off (Copying below) is 409 `{"detail": {"code": "chat_fork_closed"}}`
+for a forker who does not post into it, a retry under the fork's own key included.
 A fork of a chat that was since deleted keeps its lines, and its `forked_from` is
 null.
 
 Sharing. `PUT /api/chats/<uuid>/shares/<email>` (writer role, browser only) shares a
-chat with one person, who then reads it and posts into it as its starter does;
-`DELETE` of the same path stops sharing it, so they read none of it from then on and
-their next line is refused while their earlier lines
+chat with one person, who then reads it. With `?writes=true` they also post into it
+as its starter does: a line, a slash line or a stop, a start from a canvas holding
+it, and their agents' messages to its agent. Without it the share reads only, and
+each of those is 403 `chat_not_shared`: they continue in a fork of it, while its
+starter lets it be copied, and their agents answer in their own chats. A `PUT`
+again changes only `writes`, and only when it names `writes`: one without it
+keeps what the share has. A share made before the server took
+`writes` keeps write. The head's `writers` lists the shares that write, for the
+starter and an admin. `DELETE` of the same path stops sharing it, so they read none
+of it from then on and their next line is refused while their earlier lines
 stay. The email is stored lowercase; a malformed one is 422. A share follows the
 conversation, whatever sessions it holds. Only the chat's starter (Forking above says
 who that is) shares it; the starter or an admin unshares it. An admin's share, to
@@ -1147,8 +1182,39 @@ share lets its person read the chat and an admin reads no one else's. A `staff` 
 is shared only with a person who holds `staff` now, else 409
 `{"detail": {"code": "chat_staff_only"}}`. An API key is 403, and anyone else is 403
 `chat_not_starter`; a chat the caller cannot find is 404.
-Either again changes nothing. The answer is the chat's shares, a JSON array of
+A `DELETE` again changes nothing. The answer is the chat's shares, a JSON array of
 emails, oldest share first.
+
+Copying. A chat's starter lets its readers copy it (fork it) until they turn copying
+off: `DELETE /api/chats/<uuid>/copying` turns it off and `PUT` of the same path turns
+it on again, each 204, and either again changes nothing. Only the chat's starter
+switches it, from a browser: an API key is 403, and anyone else, an admin included,
+is 403 `{"detail": {"code": "chat_not_starter"}}`; a chat the caller cannot find is
+404, and a deleted one 410 `chat_deleted`. The switch is a `no-copy` label on the
+session that began the chat, which shows in trax listings as `science-chat` does; the
+key that opened that session may edit it too, and a purge of that session drops it.
+While it is off, a fork by anyone who does not post into the chat (Forking above says
+who does: its starter, a share that writes, under `domain` its organisation, or whom
+an access policy that owns chats lets write) is 409
+`{"detail": {"code": "chat_fork_closed"}}`. The switch stops copies and nothing else:
+a reader still reads every line, and the assistant or an agent may still read the
+transcript for its reader. A copy made before stays its maker's, and a copy does not
+inherit the switch: it is copyable until its own starter turns it off. The head's
+`copyable` says whether it is on, the same for every caller; a server that predates
+it reads as copyable.
+
+Sharing with a group, where the access add-on is installed.
+`PUT /api/addons/access/chats/<uuid>/groups/<group>` shares a chat with an access
+group the caller reads: its members read the chat, and with `?writes=true` post into
+it as a share that writes does; a `PUT` again moves it between the two.
+`DELETE` of the same path stops it. Who may is who may share with a person: writer
+role, browser only (an API key is 403), the chat's starter, and an admin stopping a
+share; anyone else is 403 `chat_not_starter`. A chat or group the caller cannot find
+is 404. A person's own group is 409 `chat_group_personal` (a person reads a chat by
+the share above), and any group for a `staff` chat is 409 `chat_staff_only`, since
+the server cannot see that a group's members hold `staff`. The answer is 204. Under
+`audit` the members read and post as under `enforce`; nothing else about the chat
+widens.
 
 Deleting. `DELETE /api/chats/<uuid>` (writer role) deletes a whole chat: every
 session under its id, whoever's key opened it, with its records (each purged as
@@ -1165,8 +1231,10 @@ caller cannot find. An admin deletes any chat, and so does the key that opened
 every session under its id; any other API key is 403, so a person's browser deletes
 it otherwise. Its starter deletes it while every person's line in it is theirs,
 counting only the sessions the assistant or the starter's own key opened (a line a
-fork copied from its original counts as its original poster's, and a session whose
-audience they do not read as someone else's); once someone else has posted, the starter is 403
+fork copied from its original counts as no one's, as it was posted into the original,
+not into the copy, so a forker deletes their copy while no one has posted into it
+since, even after the original is deleted; a session whose
+audience they do not read counts as someone else's); once someone else has posted, the starter is 403
 `{"detail": {"code": "chat_has_other_posters"}}`. Anyone else is 403
 `{"detail": {"code": "chat_not_starter"}}`. A session that is locked, or linked to a
 locked row, needs an admin, as a purge does. The chat's forks stay. Its sessions'
@@ -1204,7 +1272,8 @@ on open, after every applied operation, and when the partner changes (a
 session starts or ends);
 `{type: "navigate", route}`; `{type: "highlight", ids}`; `{type: "chat", hidden}`; and
 `{type: "changed", id}` for each inquiry
-id `/api/web/subscribe` relays. A record appended to a science chat's session
+id `/api/web/subscribe` relays; and the named event `hosts` (4.5) when the
+owner's own host list changes. A record appended to a science chat's session
 changes that session, so every viewer who reads its audience gets a `changed`
 frame and reads what the session gained. A comment goes out on open and after 25 s without a
 frame, and on each the server checks the user is still active and ends
@@ -1361,9 +1430,9 @@ offers only what is installed, and `tools`, whether its facts say it serves tool
 
 `GET /api/terminals/hosts/changes` answers `{version}`, the version of that listing,
 the moment it is not `since`, else when it moves, else after `wait_sec` (at most 25)
-with `since` again; without `since` it answers at once. Who may call it, and name an
-`owner`, is as for the listing. A follower lists, waits here, and lists again when the
-version moves. It moves when a write to the owner's hosts commits: an enroll, a
+with `since` again; without `since` it answers at once. Who may call it is as for the
+listing: each caller follows its own account's hosts. A follower lists, waits here,
+and lists again when the version moves. It moves when a write to the owner's hosts commits: an enroll, a
 join, a heartbeat that reports new facts or releases the host, a confirm, a run's
 folder, a revoke, a delete, and a device approval that enrolls one. Whether a host
 reads online changes by time, and moves nothing. The versions are this server
@@ -1433,16 +1502,16 @@ inside the shell records its own session, placed in the canvas, as it does anywh
 #### Tool connections
 
 ```
-WS     /api/hosts/<name>/tools/ws?asker=<email>
+WS     /api/hosts/<name>/tools/ws
 GET    /api/hosts/<uuid>/tools/wait?instance=<uuid>&wait_sec=25
 WS     /api/hosts/<uuid>/tools/<uuid>/ws?instance=<uuid>
 ```
 
 How an agent reaches the tools of a connected host. A writer's or admin's own key opens
-the first socket for a host of its own account; the configured assistant's key opens it
-naming an active writer or admin who owns the host. A writer's or admin's own browser
+the first socket for a host of its own account, and no other key does: no key names
+another person to act for. A writer's or admin's own browser
 opens it too, for a host of their own, signed in from this server's pages (its `Origin`,
-as for a terminal), naming no other `asker`: a file explorer reads the host's files with
+as for a terminal): a file explorer reads the host's files with
 its tools, each read a call the server logs. Its `Hello` carries no token. The host must
 not be revoked, be confirmed and report `tools: true`; how lately it was heard from
 is not asked, as its host's dial-back says whether it is up. The daemon holds the wait,
@@ -1451,7 +1520,7 @@ credential within 20 seconds. A host holds 16 connections at once. The server re
 frames of at most 64 KiB and keeps no buffer, so either socket dropping ends the connection, and
 the agent reconnects with a new one. The server asks the whole rule again every 60
 seconds, with whether the attached host is still the host's current instance, and
-ends a connection it no longer holds for: a revoked key or a disabled or demoted asker loses
+ends a connection it no longer holds for: a revoked key or a disabled or demoted account loses
 the host within that time, a browser's as a key's. The dial-back, the connections a host holds and the sweep's
 interval are the server's settings (`Config.tool_dial_back_sec`,
 `tool_connections_per_host`, `tool_sweep_sec`); the numbers here are their defaults.
@@ -1483,7 +1552,7 @@ the type of its failure and its size.
 
 | Level | Line | Fields |
 |---|---|---|
-| INFO | `tool connection opened:` | `connection host host_id asker key assistant` |
+| INFO | `tool connection opened:` | `connection host host_id asker key` |
 | INFO | `tool call:` | `at connection asker agent session host tool call_id argument_bytes verdict` |
 | INFO | `tool connection ended:` | `connection host_id by code reason cause duration_sec` |
 | WARNING | `tool connection refused:` | `socket machine code reason`: a socket refused as it opened, its connections all held included |
@@ -2096,7 +2165,8 @@ The key is absent, not empty, when nothing was selected, so a whole-graph
 export is byte-identical to one written before selectors existed.
 
 The first line is the header: `migrations` names the applied schema files,
-so a reader knows which columns the rows carry, and `audiences` names, sorted,
+so a reader knows which columns the rows carry, less the two columns no export
+carries (below), and `audiences` names, sorted,
 the audiences the caller reads. A session outside them has no row in
 `session_manifests`, `session_records` or `session_slash_commands`, though its
 `inquiries` row is there, so a file whose `audiences` lacks one the deployment
@@ -2113,7 +2183,11 @@ decoded value.
 
 Not exported: the embedding add-on's `embedding.vectors` (derived), `session_ciphertext`
 (encrypted, retention-managed), and `users` / `api_keys` / `allowlist`
-(credentials and access control).
+(credentials and access control). Nor two columns of exported tables:
+`inquiries.last_turn_at`, when a session last took a turn, since a caller who
+may not read a session's transcript still gets its row and the time would show
+when the session was last used; and `session_records.search`, a `tsvector`
+the database derives from `text`, which is exported.
 
 ### 3.25 Variables
 
@@ -2233,7 +2307,7 @@ counted twice, and `size` is one blob's. `files` is sorted by path.
 401  missing or invalid auth; an unusable enrollment token or host credential
 403  role too low; `modified` on an inquiry create from a non-admin; a service account's key on a route that manages keys; a grant beyond the caller's role or audiences; a chat's share or delete the caller may not make; a session's transcript the caller does not read (`session_audience`), or may not hide (`session_not_owner`), or a chat it may not read into (`chat_not_member`); code filed under another's email by a caller who does not hold `staff`
 404  row not found
-409  idempotency conflict, expected mismatch, immutable field, edge cycle, citation kind mismatch, plain value for a secret variable, host in service, another host connected, service account name taken or account disabled; a `staff` session hidden (`session_staff`), a private or staff chat forked (`chat_fork_closed`), a staff chat shared outside staff (`chat_staff_only`), a staff read into a private chat (`chat_private`); a code snapshot whose blob is not stored (`code_blobs_missing`) or whose parent holds none of its owner (`code_parent_missing`)
+409  idempotency conflict, expected mismatch, immutable field, edge cycle, citation kind mismatch, plain value for a secret variable, host in service, another host connected, service account name taken or account disabled; a `staff` session hidden (`session_staff`), a chat copied by a reader who does not post into it while its starter has copying off (`chat_fork_closed`), a staff chat shared outside staff (`chat_staff_only`), a staff read into a private chat (`chat_private`); a code snapshot whose blob is not stored (`code_blobs_missing`) or whose parent holds none of its owner (`code_parent_missing`)
 410  host credential revoked; a deleted science chat (`chat_deleted`)
 422  well-formed body rejected by domain validation (e.g. self-loop edge, priority on a non-priority edge kind)
 500  server fault
@@ -2302,7 +2376,14 @@ GET /cost?deep=true          Issue subtree rollup
 event                   change
 data                    {"id":"<change_uuid>"}
 lookup                  GET /api/change_log/<uuid>
+event: ping             keep-alive after 25 s idle; data {}
+event: hosts            the caller's own host list changed; data {"t": <epoch ms>}
 ```
+
+`event: hosts` goes to `/api/web/subscribe` and to the owner's
+`/api/canvases/<uuid>/events`, never to a viewer's `/view/events` nor to
+`/api/change_log/stream`. It names no host: the client lists
+`GET /api/terminals/hosts` again. A server with authentication off sends none.
 
 ### 4.6 Naming
 

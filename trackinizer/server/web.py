@@ -35,17 +35,12 @@ design.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
-from typing import (
-    TYPE_CHECKING,
-    Annotated,
-    Final,
-    Literal,
-    Protocol,
-    cast,
-)
+from typing import TYPE_CHECKING, Annotated, Final, Literal, Protocol, cast
 from urllib.parse import quote
 from uuid import UUID
 from weakref import WeakSet
@@ -73,20 +68,18 @@ from trackinizer.server.access_policy import inquiry_read_filter
 from trackinizer.server.api._deps import (
     get_assistant,
     get_store,
+    hosts_follower,
     tag_row,
 )
 from trackinizer.server.api._regex_guard import regex_failures_as_400
 from trackinizer.server.api._routes_shared import parse_fields
 from trackinizer.server.api.session_identity import (
+    change_pings,
     request_principal,
-    session_reader,
+    still_signed_in,
+    transcript_reader,
 )
-from trackinizer.server.audience import TranscriptPings
-from trackinizer.server.auth import (
-    AuthIdentity,
-    current_user,
-    require_role,
-)
+from trackinizer.server.auth import AuthIdentity, current_user, require_role
 from trackinizer.server.notify import iter_sse_events, tx
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
 from trackinizer.server.store.graph_focus import read_neighbourhood
@@ -97,14 +90,11 @@ from trackinizer.server.store.search import (
     search_inquiries,
     search_sessions,
 )
-from trackinizer.server.store.session_feed import (
-    WHOLE_FEED,
-    CanvasAgents,
-    FeedScope,
-)
+from trackinizer.server.store.session_feed import WHOLE_FEED, CanvasAgents, FeedScope
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.change_log import Change, Snapshot
 from trackinizer.types.inquiries import KIND_TO_CLASS, Inquiry
+from trackinizer.types.session_records import served_kind
 from trackinizer.wire.json_types import UtcDatetime
 from trackinizer.wire.routes import MAX_LIST_LIMIT, inquiry_relation_fields
 from trackinizer.wire.wire_device import DEVICE_PAGE_PATH
@@ -112,6 +102,7 @@ from trackinizer.wire.wire_sessions import (
     FeedCursor,
     FeedFacetsResponse,
     FeedHistogramResponse,
+    FeedKindFacet,
     FeedResponse,
     FeedWhose,
     SearchMode,
@@ -142,6 +133,9 @@ router = APIRouter()
 
 
 _SESSION_SEARCH_MAX_LIMIT: Final = 200
+
+# Wait bound on ``Store.heavy_read_semaphore`` before failing fast with 503.
+_HEAVY_READ_ACQUIRE_TIMEOUT_SEC: Final = 2.0
 
 
 # See ``_AppRoute``: shared caches must never store a /trax/ response.
@@ -217,7 +211,7 @@ async def web_search(
         " ORDER BY created DESC, id DESC LIMIT $",
         str(len(params)),
     )
-    async with store.engine.acquire() as conn, tx(conn):
+    async with _heavy_read_slot(store), store.engine.acquire() as conn, tx(conn):
         # A field-scoped ``~*`` regex runs POSIX-side in Postgres, where a
         # pathological pattern (catastrophic backtracking) can pin the backend
         # for an unbounded time. Python ``re.compile`` only validates syntax,
@@ -248,9 +242,11 @@ async def web_search(
 @router.get("/search_sessions")
 async def web_search_sessions(
     request: Request,
-    q: str,
     identity: Annotated[AuthIdentity, Depends(require_role("viewer"))],
+    q: str = "",
     *,
+    near: UUID | None = None,
+    spawned: str = "",
     mode: SearchMode = "fused",
     limit: int = 20,
     whose: FeedWhose | None = None,
@@ -264,10 +260,21 @@ async def web_search_sessions(
     with what is left rather than fail -- a search never loads a model -- and flags
     the degrade in the response (``degraded: true``, ``semantic: false``).
 
+    A search takes words (``q``) or a session (``near``), never both. Near a
+    session, the query is the vector of what that session last said: the hits are
+    the records of other sessions nearest it, by the vector arm alone. A session
+    the caller does not read, or one with no vector yet, has no hits. With
+    ``spawned``, the session is the one ``near`` spawned, at any depth, under that
+    CLI session id: an agent names another agent of its run so, knowing its own
+    session's id and the other's CLI id alone. With none such there are no hits.
+
     Args:
       request: FastAPI request object for middleware access.
-      q: The search query. Full-text terms feed ``websearch_to_tsquery``.
       identity: Authenticated user, validated to have viewer role.
+      q: The search query. Full-text terms feed ``websearch_to_tsquery``.
+      near: The session to search near, in place of ``q``.
+      spawned: The CLI session id of the session ``near`` spawned, to search
+        near in its place.
       mode: The arms to run.
       limit: Maximum merged hits, 1-200.
       whose: Whose sessions to search, as the feed's ``whose`` says. Unnamed, a
@@ -288,21 +295,36 @@ async def web_search_sessions(
             status_code=400,
             detail=f"limit must be in [1, {_SESSION_SEARCH_MAX_LIMIT}]",
         )
-    if not q.strip():
+    if near is None and not q.strip():
         raise HTTPException(status_code=400, detail="q must be non-empty")
-    hits, searched = await search_sessions(
-        get_store(request).engine,
-        query=q,
-        vectors=_state(request).vector_search,
-        mode=mode,
-        limit=limit,
-        scope=feed_scope(
-            request,
-            identity,
-            whose=whose or _searched_by_default(request, identity),
-            hidden=hidden,
-        ),
-    )
+    if near is not None and q.strip():
+        raise HTTPException(status_code=400, detail="give q or near, not both")
+    if near is not None and mode == "keyword":
+        raise HTTPException(
+            status_code=400,
+            detail="near is searched by vector, not by keyword",
+        )
+    if near is None and spawned:
+        raise HTTPException(
+            status_code=400,
+            detail="spawned names what near spawned; give near",
+        )
+    store = get_store(request)
+    async with _heavy_read_slot(store):
+        hits, searched = await search_sessions(
+            store.engine,
+            query=q if near is None else near,
+            spawned=spawned,
+            vectors=_state(request).vector_search,
+            mode=mode,
+            limit=limit,
+            scope=await feed_scope(
+                request,
+                identity,
+                whose=whose or _searched_by_default(request, identity),
+                hidden=hidden,
+            ),
+        )
     return {
         "hits": [_session_hit_to_dict(hit) for hit in hits],
         "semantic": searched,
@@ -342,17 +364,18 @@ async def web_search_inquiries(
     """
     store = get_store(request)
     try:
-        hits, searched = await search_inquiries(
-            store.engine,
-            query=q,
-            vectors=_state(request).vector_search,
-            policy=store.access_policy,
-            principal=await request_principal(request, identity),
-            sessions=session_reader(request, identity),
-            mode=mode,
-            kind=kind,
-            limit=limit,
-        )
+        async with _heavy_read_slot(store):
+            hits, searched = await search_inquiries(
+                store.engine,
+                query=q,
+                vectors=_state(request).vector_search,
+                policy=store.access_policy,
+                principal=await request_principal(request, identity),
+                sessions=await transcript_reader(request, identity),
+                mode=mode,
+                kind=kind,
+                limit=limit,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
@@ -388,7 +411,8 @@ async def web_recent_changes(
         params=params,
         principal=await request_principal(request, identity),
     )
-    async with store.engine.acquire() as conn:
+    async with _heavy_read_slot(store), store.engine.acquire() as conn, tx(conn):
+        await apply_regex_statement_timeout(conn)
         rows = await conn.fetch(
             vetted_sql(
                 _CHANGE_SELECT,
@@ -414,6 +438,15 @@ _NOT_WORK: Final[tuple[Change.Kind, ...]] = (
 )
 """Changes the server makes around a record, not work on it: cost roll-ups, a child's
 alert to its parents, subscription hooks, a purge and an admin's lock."""
+
+# Static SQL literal matching ``idx_change_log_work_key_created``'s partial
+# predicate verbatim so Postgres proves index eligibility on generic plans too
+# (a bound ``kind <> ALL($3::text[])`` parameter prevents partial-index matching).
+_NOT_WORK_SQL: Final = vetted_sql(
+    "(",
+    ", ".join(f"'{kind}'" for kind in _NOT_WORK),
+    ")",
+)
 
 
 @router.get("/worked_on")
@@ -447,26 +480,49 @@ async def web_worked_on(
     if limit < 1 or limit > 100:
         raise HTTPException(status_code=400, detail="limit must be in [1, 100]")
     store = get_store(request)
-    params: list[object] = [limit, identity.email, list(_NOT_WORK)]
-    predicate = store.change_read_filter(
-        "c",
-        params=params,
-        principal=await request_principal(request, identity),
-    )
-    async with store.engine.acquire() as conn:
+    principal = await request_principal(request, identity)
+    async with _heavy_read_slot(store), store.engine.acquire() as conn, tx(conn):
+        await apply_regex_statement_timeout(conn)
+        key_rows = await conn.fetch(
+            "SELECT k.id FROM api_keys k "
+            "JOIN users u ON u.id = k.user_id "
+            "WHERE u.email = $1",
+            identity.email,
+        )
+        key_ids = [cast(UUID, row["id"]) for row in key_rows]
+        params: list[object] = [limit, key_ids, identity.email]
+        predicate = inquiry_read_filter(
+            "i.id",
+            policy=store.access_policy,
+            principal=principal,
+            params=params,
+        )
         rows = await conn.fetch(
             vetted_sql(
-                "SELECT c.subject_id AS id, i.kind, i.seq ",
-                _CHANGE_FROM,
-                " JOIN inquiries i ON i.id = c.subject_id",
-                f" WHERE {_CHANGE_PRINCIPAL} = $2",
+                "WITH my_changes AS ("
+                " SELECT c.subject_id, c.created FROM change_log c"
+                " WHERE c.api_key_id = ANY($2::uuid[])"
                 # The window bounds the walk of the log for one who changed little.
-                " AND c.created > now() - interval '30 days'",
-                " AND c.subject_kind <> 'AgentSession' AND c.kind <> ALL($3::text[])",
-                " AND NOT coalesce(i.labels, '{}') @> ARRAY['workspace']::text[]",
+                " AND c.created > now() - interval '30 days'"
+                " AND c.subject_kind <> 'AgentSession'"
+                " AND c.kind NOT IN ",
+                _NOT_WORK_SQL,
+                " UNION ALL"
+                " SELECT c.subject_id, c.created FROM change_log c"
+                " WHERE c.api_key_id IS NULL AND c.actor = $3"
+                " AND c.created > now() - interval '30 days'"
+                " AND c.subject_kind <> 'AgentSession'"
+                " AND c.kind NOT IN ",
+                _NOT_WORK_SQL,
+                ") SELECT m.subject_id AS id, i.kind, i.seq"
+                " FROM ("
+                " SELECT subject_id, max(created) AS last_at"
+                " FROM my_changes GROUP BY subject_id"
+                ") m"
+                " JOIN inquiries i ON i.id = m.subject_id"
+                " WHERE NOT coalesce(i.labels, '{}') @> ARRAY['workspace']::text[]",
                 "" if predicate == "TRUE" else f" AND ({predicate})",
-                " GROUP BY c.subject_id, i.kind, i.seq",
-                " ORDER BY max(c.created) DESC, c.subject_id LIMIT $1",
+                " ORDER BY m.last_at DESC, m.subject_id LIMIT $1",
             ),
             *params,
         )
@@ -551,7 +607,7 @@ async def web_get(
             *params,
         )
         if row is None:
-            raise HTTPException(status_code=404, detail="not found")
+            raise HTTPException(status_code=404, detail="Record not found")
         edges = await _grouped_edges(
             conn,
             target_id,
@@ -679,7 +735,8 @@ async def web_graph(
             status_code=400,
             detail="focus must be record ids or Kind/seq",
         )
-    async with store.engine.acquire() as conn:
+    async with _heavy_read_slot(store), store.engine.acquire() as conn, tx(conn):
+        await apply_regex_statement_timeout(conn)
         distances: dict[UUID, int] = {}
         params: list[object] = [limit or 1000]
         if not wanted:
@@ -727,25 +784,32 @@ async def web_graph(
                 policy=store.access_policy,
                 principal=principal,
             )
-            if not distances:
-                raise HTTPException(status_code=404, detail="focus not found")
-            kept = "= ANY($1)"
-            params = [list(distances)]
-        node_rows = await conn.fetch(
-            vetted_sql(
-                "SELECT ",
-                _GRAPH_NODE_COLS,
-                " FROM inquiries WHERE id ",
-                kept,
-                " ORDER BY created ASC, id ASC",
-            ),
-            *params,
-        )
-        edge_rows = await conn.fetch(
-            "SELECT from_id, to_id, edge_kind, valence FROM edges "
-            "WHERE from_id = ANY($1) AND to_id = ANY($1)",
-            [r["id"] for r in node_rows],
-        )
+            if distances:
+                kept = "= ANY($1)"
+                params = [list(distances)]
+            else:
+                kept = ""
+        if kept:
+            node_rows = await conn.fetch(
+                vetted_sql(
+                    "SELECT ",
+                    _GRAPH_NODE_COLS,
+                    " FROM inquiries WHERE id ",
+                    kept,
+                    " ORDER BY created ASC, id ASC",
+                ),
+                *params,
+            )
+            edge_rows = await conn.fetch(
+                "SELECT from_id, to_id, edge_kind, valence FROM edges "
+                "WHERE from_id = ANY($1) AND to_id = ANY($1)",
+                [r["id"] for r in node_rows],
+            )
+        else:
+            node_rows: list[asyncpg.Record] = []
+            edge_rows: list[asyncpg.Record] = []
+    if wanted and not distances:
+        raise HTTPException(status_code=404, detail="No matching records found.")
     nodes = [_graph_node(r) for r in node_rows]
     if distances:
         for node, row in zip(nodes, node_rows, strict=True):
@@ -763,10 +827,11 @@ async def web_subscribe(
     Forwards every ``NOTIFY_CHANNEL`` payload as ``{"id": "<uuid>"}``
     via :func:`iter_sse_events` -- shared with ``/api/change_log/stream``
     so both routes emit one wire shape. Gated at ``viewer`` like every
-    read route (see the Auth section of ``docs/design.md``). Every subscriber
-    sees every mutated id and the SPA decides what to fetch, except that a
+    read route (see the Auth section of ``docs/design.md``). A subscriber sees
+    the id of every mutated row it reads and the SPA decides what to fetch; a
     record written to a session's transcript is relayed only to a subscriber
-    who reads that session.
+    who reads that session. A named ``hosts`` event, its data ``t`` alone, says the
+    caller's own host list changed.
 
     Args:
       request: FastAPI request object for middleware access.
@@ -776,14 +841,12 @@ async def web_subscribe(
       stream: Server-sent events of mutated node ids.
 
     """
-    engine = _state(request).engine
     return StreamingResponse(
         iter_sse_events(
-            engine,
-            hears=TranscriptPings(
-                engine=engine,
-                reader=session_reader(request, identity),
-            ).hears,
+            _state(request).engine,
+            hears=(await change_pings(request, identity)).hears,
+            is_active=partial(still_signed_in, request, identity=identity),
+            hosts=hosts_follower(request, owner=identity.email),
         ),
         media_type="text/event-stream",
     )
@@ -856,7 +919,7 @@ async def web_subscribe_probe(
     )
 
 
-def feed_scope(
+async def feed_scope(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(require_role("viewer"))],
     *,
@@ -904,7 +967,7 @@ def feed_scope(
         ),
         account=identity.email if whose == "mine" else "",
         asker=identity.email if whose == "campaigns" else "",
-        reader=session_reader(request, identity, hidden=hidden),
+        reader=await transcript_reader(request, identity, hidden=hidden),
     )
 
 
@@ -1050,10 +1113,27 @@ async def web_feed_facets(
     """
     _check_window(since, until)
     del identity
-    return await get_store(request).read_feed_facets(
+    facets = await get_store(request).read_feed_facets(
         since=since,
         until=until,
         scope=scope,
+    )
+    # A renamed class's rows are stored under two kinds, and are one to a client:
+    # counted together, under the kind the feed serves them by.
+    counts: dict[str, int] = {}
+    for facet in facets.kinds:
+        served = served_kind(facet.kind)
+        counts[served] = counts.get(served, 0) + facet.count
+    return facets.model_copy(
+        update={
+            "kinds": sorted(
+                (
+                    FeedKindFacet(kind=kind, count=count)
+                    for kind, count in counts.items()
+                ),
+                key=lambda facet: (-facet.count, facet.kind),
+            ),
+        },
     )
 
 
@@ -1534,7 +1614,7 @@ def _parse_query(q: str) -> list[tuple[str | None, str]]:
             field, _, rest = tok.partition(":")
             if field in {"title", "description"}:
                 if not rest:
-                    raise ValueError(f"empty value for field {field!r}")
+                    raise ValueError(f"Enter a search term after '{field}:'.")
                 out.append((field, rest))
                 continue
         out.append((None, tok))
@@ -1570,7 +1650,9 @@ def _build_term_clause(
             try:
                 re.compile(pattern)
             except re.error as exc:
-                raise ValueError(f"invalid regex for {query_field}: {exc}") from exc
+                raise ValueError(
+                    f"Check the regular expression for {query_field}.",
+                ) from exc
             params.append(pattern)
             ph = f"${len(params)}"
             clauses.append(f"{query_field} ~* {ph}")
@@ -1858,19 +1940,17 @@ async def _probe_frames(
     due_sec = first_after_sec
     seq = 0
     while due_sec < for_sec:
-        # Emits test frames on the schedule the route was asked for.
         await asyncio.sleep(
             due_sec - (time.monotonic() - start),
-        )  # house-ignore[sleep] -- See above.
+        )  # house-ignore[sleep] -- Paces test frames as asked.
         yield f'data: {{"seq": {seq}, "t": {time.monotonic() - start:.3f}}}\n\n'.encode()
         if every_sec == 0:
             break
         seq += 1
         due_sec += every_sec
-    # Emits test frames on the schedule the route was asked for.
     await asyncio.sleep(
         for_sec - (time.monotonic() - start),
-    )  # house-ignore[sleep] -- See above.
+    )  # house-ignore[sleep] -- Paces test frames as asked.
 
 
 # Apps ``attach`` has already mounted; weak, so a discarded test app is freed.
@@ -1885,3 +1965,24 @@ def _get(app: FastAPI, path: str, endpoint: Callable[..., Awaitable[object]]) ->
 def _app_files(app_dir: Path) -> StaticFiles:
     """Serve ``app_dir``; ``check_dir=False`` lets the server start before a build."""
     return StaticFiles(directory=app_dir, check_dir=False)
+
+
+@asynccontextmanager
+async def _heavy_read_slot(store: Store) -> AsyncGenerator[None]:
+    """Acquire one slot from ``store.heavy_read_semaphore`` or fail fast with 503."""
+    semaphore = store.heavy_read_semaphore
+    try:
+        await asyncio.wait_for(
+            semaphore.acquire(),
+            timeout=_HEAVY_READ_ACQUIRE_TIMEOUT_SEC,
+        )
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="The server is busy. Try again in a moment.",
+            headers={"Retry-After": "2"},
+        ) from exc
+    try:
+        yield
+    finally:
+        semaphore.release()

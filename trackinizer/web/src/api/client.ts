@@ -12,13 +12,19 @@ export const TIMEOUT_MS = { read: 15_000, search: 6_000, write: 30_000 } as cons
 export type CallOptions = {
   /** Aborts the request, for example when the view that asked for it goes away. */
   signal?: AbortSignal;
+  /**
+   * The account the request names in place of the page's: a read started before the profile names the one the browser
+   * was signed in as last (`app/prefetch.ts`). The API functions that take it send it as `PAGE_ACCOUNT_HEADER`.
+   */
+  account?: string;
 };
 
 /**
  * The one typed client the API modules call through. Nothing else calls `fetch`.
  *
  * Each request names the account its page was read as (`signedIn.ts`), once the profile is read: the server refuses
- * it, 409, once the browser is signed in as another account, so a tab left open across a switch acts as nobody.
+ * it, 409, once the browser is signed in as another account, so a tab left open across a switch acts as nobody. A
+ * request that names an account of its own (`CallOptions.account`) keeps it.
  *
  * `tsc` checks every call's path, verb, parameters and body against the server's
  * schema (`openapi.json`, dumped by `scripts/openapi_dump.py`).
@@ -38,7 +44,8 @@ client.use({
   onRequest({ request }) {
     request.headers.set("X-Request-ID", newUuid());
     const account = pageAccount();
-    if (account !== null) request.headers.set(PAGE_ACCOUNT_HEADER, account);
+    if (account !== null && !request.headers.has(PAGE_ACCOUNT_HEADER))
+      request.headers.set(PAGE_ACCOUNT_HEADER, account);
   },
   // `send` sees only the response or the error, so each is mapped to its
   // request, for the failure's id, method and path.
@@ -168,8 +175,10 @@ export async function send<T>(
   const sent = requestOf(result.response);
   if (!result.response.ok && !redirectNotFollowed(result.response)) {
     const error = apiError(result.response, result.error);
-    // The browser signed in as another account than the page's: every view of it goes, not this request's alone.
-    if (error.code === "other_account") refused();
+    // The browser signed in as another account than the page's: every view of it goes, not this request's alone. A read
+    // that named another account, started before the page was read (`CallOptions.account`), says nothing of the page.
+    const named = sent?.headers.get(PAGE_ACCOUNT_HEADER) ?? pageAccount();
+    if (error.code === "other_account" && named === pageAccount()) refused();
     throw failed(error, sent, started);
   }
   if (sent) {

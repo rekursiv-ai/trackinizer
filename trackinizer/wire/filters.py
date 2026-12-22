@@ -23,15 +23,8 @@ from typing import TYPE_CHECKING, Final, Literal
 import re
 import warnings
 
-from trackinizer.types.columns import (
-    column_specs,
-    flat_column_specs,
-    storage_name,
-)
-from trackinizer.types.inquiries import (
-    INQUIRY_CLASSES,
-    KIND_TO_CLASS,
-)
+from trackinizer.types.columns import column_specs, flat_column_specs, storage_name
+from trackinizer.types.inquiries import INQUIRY_CLASSES, KIND_TO_CLASS
 from trackinizer.wire.posix_regex import (
     UNTRANSLATABLE_IN_BRACKET,
     escapes,

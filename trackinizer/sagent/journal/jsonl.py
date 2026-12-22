@@ -1,7 +1,7 @@
 """A journal stored as one JSON line per record, locked to one process at a time.
 
-Each line is a record as :func:`~trackinizer.sagent.session.types.stored_plain` writes
-it, read back through :func:`~trackinizer.sagent.session.types.stored_record`.
+Each line is a record as :func:`~trackinizer.sagent.journal.types.stored_plain` writes
+it, read back through :func:`~trackinizer.sagent.journal.types.stored_record`.
 
 Typical usage example:
 
@@ -29,11 +29,13 @@ from treekle import json_loads
 
 from trackinizer.lib.files.owner_only import open_private
 from trackinizer.lib.posix.pids import lock_holder
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     FORMER_RESULT_KINDS,
     ContextClear,
     IncompleteRecord,
     SessionRecord,
+    record_classes,
+    renamed_records,
     stored_plain,
     stored_record,
 )
@@ -250,10 +252,24 @@ def rename_records(path: Path, *, dry_run: bool = False) -> int:
         os.close(fd)
 
 
-# A ``py/object`` tag naming a class by a name a record's type once had.
+# A ``py/object`` tag naming a class by a name a record's type once had: a tool
+# call's former record, or a renamed record class's former name once the class
+# bears its new one.
 _FORMER: Final = re.compile(
     rb'"py/object":\s*"(?:'
-    + b"|".join(re.escape(name.encode()) for name in sorted(FORMER_RESULT_KINDS))
+    + b"|".join(
+        re.escape(name.encode())
+        for name in sorted(
+            {
+                *FORMER_RESULT_KINDS,
+                *(
+                    old
+                    for old, new in renamed_records().items()
+                    if new in record_classes()
+                ),
+            },
+        )
+    )
     + rb')"',
 )
 

@@ -9,7 +9,7 @@ the reader's test core hands the semantic arm. The properties are the database's
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Final, cast, override
 from uuid import UUID, uuid4
 
@@ -23,8 +23,10 @@ from trackinizer.server.access_policy import (
 )
 from trackinizer.server.audience import SessionReader, visible_sql
 from trackinizer.server.notify import tx
+from trackinizer.server.regex_timeout import STATEMENT_TIMEOUT_MS
 from trackinizer.server.store.search import (
     _INQUIRY_KEYWORDS,
+    _INQUIRY_TEXT,
     _NOTE_KEYWORDS,
     INQUIRY_TEXT_COLUMNS,
     RRF_K,
@@ -33,15 +35,23 @@ from trackinizer.server.store.search import (
     VectorHit,
     _ArmHit,
     _fts_arm,
+    _inquiry_keyword_arm,
+    _inquiry_labels,
     _InquiryReader,
+    _kept,
+    _kept_units,
     _merge,
+    _reads_all,
     _semantic_arm,
+    _spawned_below,
     search_inquiries,
     search_sessions,
 )
-from trackinizer.server.store.session_feed import FeedScope
-from trackinizer.server.values import vetted_sql
+from trackinizer.server.store.session import SPAWN_EDGE_SQL
+from trackinizer.server.store.session_feed import WHOLE_FEED, FeedScope
+from trackinizer.server.values import manifest_bound, vetted_sql
 from trackinizer.wire.audience import AUDIENCES
+from trackinizer.wire.wire_science_chat import FORK_EDGE_LABEL
 
 
 if TYPE_CHECKING:
@@ -216,8 +226,12 @@ async def test_each_mode_returns_only_its_own_arm(
     )
 
     assert arm.asked == asked
+    timeout_sql = f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"
+    assert timeout_sql in executed_sql(conn)
     assert [
-        next(each for each in statements if each in sql) for sql in executed_sql(conn)
+        next(each for each in statements if each in sql)
+        for sql in executed_sql(conn)
+        if any(each in sql for each in statements)
     ] == statements
     assert [(h.idx, h.source) for h in hits] == [
         (0, "fts" if mode == "keyword" else "semantic"),
@@ -237,12 +251,144 @@ async def test_fused_merges_both_arms() -> None:
 
     assert [(h.idx, h.source) for h in hits] == [(0, "both")]
     assert (searched, arm.asked) == (True, [("q", True, 20)])
-    assert [(each, "v.field = 'content'" in test) for each, test, _ in arm.kept] == [
-        (engine, True),
+    assert [(each, test) for each, test, _ in arm.kept] == [
+        (engine, _kept_units([], scope=WHOLE_FEED)),
     ]
-    assert len(executed_sql(conn)) == 2
+    assert f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}" in executed_sql(conn)
+    assert len(conn.fetch.await_args_list) == 2
     assert conn.fetch.await_args is not None
     assert conn.fetch.await_args.args[1:3] == ("q", 20)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["fused", "vector"])
+async def test_a_search_near_a_session_asks_the_vector_arm_for_it_and_reads_no_text(
+    mode: SearchMode,
+) -> None:
+    """A session holds no words to search by: only its own vector is the query."""
+    conn = make_conn()
+    position = {"session_id": UUID(int=1), "part": 0, "idx": 0}
+    conn.fetch.return_value = [{**position, "snippet": "s", "title": "t"}]
+    arm = _Fixed(hits=[_unit(UUID(int=1), idx=0)])
+    near = UUID(int=7)
+
+    hits, searched = await search_sessions(
+        cast("DatabaseEngine", FakeEngine(conn)),
+        query=near,
+        mode=mode,
+        vectors=arm,
+        limit=5,
+    )
+
+    assert arm.asked == [(near, True, 5)]
+    assert [
+        "left(r.text" in str(call.args[0]) for call in conn.fetch.await_args_list
+    ] == [True]
+    assert [(h.idx, h.source) for h in hits] == [(0, "semantic")]
+    assert searched
+    # The arm's test: no unit of a session it spawned or was spawned by, then the
+    # reader's own.
+    ((_engine, test, params),) = arm.kept
+    readers: list[object] = [near]
+    assert test == vetted_sql(
+        "NOT EXISTS (SELECT 1 FROM edges e WHERE e.edge_kind = 'produced_by' "
+        "AND ((e.from_id = v.owner_id AND e.to_id = $1) "
+        "OR (e.from_id = $1 AND e.to_id = v.owner_id))) AND ",
+        _kept_units(readers, scope=WHOLE_FEED),
+    )
+    assert params == readers
+
+
+# Its own units are the nearest to a session's vector, and its test drops them all:
+# an index that offered only its nearest few candidates would answer with none.
+@pytest.mark.asyncio
+async def test_a_search_near_a_session_is_scanned_as_filtered_for_any_reader() -> None:
+    conn = make_conn()
+    conn.fetch.return_value = []
+    arm = _Fixed(hits=[])
+    near = UUID(int=7)
+
+    _ = await search_sessions(
+        cast("DatabaseEngine", FakeEngine(conn)),
+        query=near,
+        vectors=arm,
+        limit=3,
+        scope=FeedScope(reader=_EVERYTHING),
+    )
+
+    assert arm.asked == [(near, True, 3)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("found", "asked"),
+    [(str(UUID(int=9)), UUID(int=9)), (None, UUID(int=0))],
+    ids=["spawned", "none-spawned"],
+)
+async def test_a_search_near_what_a_session_spawned_asks_the_arm_for_the_one_found(
+    found: str | None,
+    asked: UUID,
+) -> None:
+    """With none found the arm is asked for the nil session, which holds no vector."""
+    conn = make_conn()
+    conn.fetchval.return_value = found
+    conn.fetch.return_value = []
+    arm = _Fixed(hits=[])
+
+    hits, searched = await search_sessions(
+        cast("DatabaseEngine", FakeEngine(conn)),
+        query=UUID(int=7),
+        spawned="a/b",
+        vectors=arm,
+        limit=5,
+    )
+
+    walked = conn.fetchval.await_args
+    assert walked is not None
+    assert cast(str, walked.args[0]).count(SPAWN_EDGE_SQL) == 2
+    assert walked.args[1:] == (UUID(int=7), "a/b", FORK_EDGE_LABEL)
+    assert [(query, limit) for query, _, limit in arm.asked] == [(asked, 5)]
+    # The arm's test keeps apart what the session found spawned, not the one named.
+    assert arm.kept[0][2][0] == asked
+    assert (hits, searched) == ([], True)
+
+
+@pytest.mark.asyncio
+async def test_a_search_by_words_names_no_spawned_session() -> None:
+    engine = FakeEngine()
+    arm = _Fixed(hits=[])
+
+    with pytest.raises(
+        ValueError,
+        match=r"^only a session spawned another: give one, not words$",
+    ):
+        _ = await search_sessions(
+            cast("DatabaseEngine", engine),
+            query="words",
+            spawned="a/b",
+            vectors=arm,
+        )
+
+    assert (engine.conn.mock_calls, arm.asked) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_a_search_near_a_session_by_keyword_is_refused_before_any_read() -> None:
+    engine = FakeEngine()
+    arm = _Fixed(hits=[])
+
+    with pytest.raises(
+        ValueError,
+        match=r"^a session is searched near by its vector, not by keyword$",
+    ):
+        _ = await search_sessions(
+            cast("DatabaseEngine", engine),
+            query=UUID(int=7),
+            mode="keyword",
+            vectors=arm,
+        )
+
+    assert (engine.conn.mock_calls, arm.asked) == ([], [])
 
 
 @pytest.mark.asyncio
@@ -370,10 +516,7 @@ async def test_empty_query_raises(store: Store) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("limit", "message"),
-    [
-        (0, r"limit must be in \[1, 200\]"),
-        (201, r"limit must be in \[1, 200\]"),
-    ],
+    [(0, r"limit must be in \[1, 200\]"), (201, r"limit must be in \[1, 200\]")],
     ids=["limit-zero", "limit-over"],
 )
 async def test_a_malformed_search_is_refused_before_any_read(
@@ -494,9 +637,7 @@ def test_merge_counts_a_repeated_position_once_and_reads_on_past_it() -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_search_excludes_the_stale_tail_after_a_compaction(
-    store: Store,
-) -> None:
+async def test_search_excludes_the_stale_tail_after_a_compaction(store: Store) -> None:
     """Neither arm serves rows a compaction-restart left beyond the live prefix.
 
     A shrunk part leaves its old tail rows (and their embeddings) on disk, inert;
@@ -553,6 +694,93 @@ async def test_a_reader_never_gets_a_session_hit_it_may_not_read(store: Store) -
     assert [(hit.session_id, hit.source) for hit in hits] == [(shown, "both")]
     assert searched
     assert arm.filtered == [True]
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_search_near_a_session_finds_neither_its_spawner_nor_what_it_spawned(
+    store: Store,
+) -> None:
+    """Each says what the session says; a start links them ``produced_by``, child to parent."""
+    asked, parent, child, other = [await _session(store) for _ in range(4)]
+    for idx, session_id in enumerate((parent, child, other)):
+        await _record(store, session_id, idx=idx, text="the same plan")
+    _ = await _note(store, asked, parent, "spawned")
+    _ = await _note(store, child, asked, "spawned")
+
+    hits, _searched = await search_sessions(
+        store.engine,
+        query=asked,
+        vectors=_Records(first=parent),
+        scope=_ANYONE,
+    )
+
+    assert [hit.session_id for hit in hits] == [other]
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_what_a_session_spawned_is_found_at_any_depth_and_under_it_alone(
+    store: Store,
+) -> None:
+    """Three sessions hold one CLI id; the one found is the oldest under the session.
+
+    ``twin``, older still, is under another session. ``later`` is under the same
+    one: a start re-opens the first session a spawner holds under a CLI id
+    (``spawned_session``), so that one is where its records go. The arm is asked
+    near ``grand``: its spawner and what it spawned are kept apart, and the session
+    named, two levels up, is not.
+    """
+    sessions = [await _session(store) for _ in range(7)]
+    stranger, twin, root, child, grand, leaf, later = sessions
+    for below, above in (
+        (twin, stranger),
+        (child, root),
+        (grand, child),
+        (leaf, grand),
+        (later, child),
+    ):
+        _ = await _note(store, below, above, "spawned")
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE inquiries SET agentsession_cli_session_id = 'r/c/g' "
+            "WHERE id = ANY($1::uuid[])",
+            [twin, grand, later],
+        )
+    for idx, session_id in enumerate((root, child, leaf)):
+        await _record(store, session_id, idx=idx, text="the same plan")
+
+    hits, _searched = await search_sessions(
+        store.engine,
+        query=root,
+        spawned="r/c/g",
+        vectors=_Records(first=root),
+        scope=_ANYONE,
+    )
+
+    assert [hit.session_id for hit in hits] == [root]
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_chats_fork_is_nothing_its_original_spawned(store: Store) -> None:
+    """A fork is ``produced_by`` its original, under the label that makes it a fork."""
+    root, fork, spawned = [await _session(store) for _ in range(3)]
+    _ = await _note(store, fork, root, "forked")
+    _ = await _note(store, spawned, root, "spawned")
+    async with store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE edges SET labels = $2 WHERE from_id = $1",
+            fork,
+            [FORK_EDGE_LABEL],
+        )
+        await conn.execute(
+            "UPDATE inquiries SET agentsession_cli_session_id = 'c' "
+            "WHERE id = ANY($1::uuid[])",
+            [fork, spawned],
+        )
+
+    assert await _spawned_below(store.engine, root, cli_session_id="c") == spawned
 
 
 _OPEN_READER: Final = SessionReader(audiences=frozenset({"open"}))
@@ -893,10 +1121,7 @@ async def test_every_embedded_unit_is_keyword_searchable(
         for query in ("findme", "notedword")
     ]
 
-    assert found == [
-        [(inquiry, "text", kind, "fts")],
-        [(other, field, "Issue", "fts")],
-    ]
+    assert found == [[(inquiry, "text", kind, "fts")], [(other, field, "Issue", "fts")]]
 
 
 @pytest.mark.db_pglite
@@ -995,8 +1220,10 @@ async def test_each_inquiry_mode_returns_only_its_own_arm(
     )
 
     assert arm.asked == asked
+    assert f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}" in executed_sql(conn)
     assert [
-        next(each for each in statements if each in sql) for sql in executed_sql(conn)
+        next(each for each in statements if each in str(call.args[0]))
+        for call in conn.fetch.await_args_list
     ] == statements
     assert hits == [
         InquirySearchHit(
@@ -1083,6 +1310,242 @@ async def test_a_malformed_inquiry_search_is_refused_before_any_read(
     assert (engine.conn.mock_calls, arm.asked) == ([], [])
 
 
+def _keyword_query(
+    reader: _InquiryReader,
+    query: str,
+    limit: int,
+) -> tuple[list[str], list[object]]:
+    """Return the tests the inquiry keyword arm splices in and the values it binds."""
+    params: list[object] = [query, limit]
+    text_owner = reader.inquiry(params)
+    note_owner = reader.inquiry(params)
+    note_target = reader.reads("e.to_id", params)
+    return [text_owner, note_owner, note_target], params
+
+
+def _spliced(sql: object, *, once: list[str], twice: list[str]) -> bool:
+    """Say whether ``sql`` holds each of ``once`` once and each of ``twice`` twice."""
+    text = str(sql)
+    return all(text.count(each) == 1 for each in once) and all(
+        text.count(each) == 2 for each in twice
+    )
+
+
+_ISSUE_READER: Final = _InquiryReader(
+    policy=_OwnPolicy(),
+    principal=_ME,
+    sessions=_ANYONE.reader,
+    kind="Issue",
+)
+
+
+@pytest.mark.asyncio
+async def test_an_inquiry_search_runs_both_arms_and_cuts_at_twenty_by_default() -> None:
+    conn = make_conn()
+    owner = UUID(int=1)
+    unit = {"owner_id": owner, "field": "text"}
+    label = {"kind": "Issue", "seq": 7, "title": "t", "snippet": "s"}
+    conn.fetch.side_effect = [[unit], [unit | label]]
+    arm = _Fixed(hits=[VectorHit(owner_id=owner, part=0, idx=0, field="text", chunk=0)])
+    engine = FakeEngine(conn)
+
+    hits, searched = await search_inquiries(
+        cast("DatabaseEngine", engine),
+        query="q",
+        vectors=arm,
+        policy=None,
+        principal=None,
+        sessions=_ANYONE.reader,
+    )
+
+    assert [(hit.inquiry_id, hit.source) for hit in hits] == [(owner, "both")]
+    assert (searched, arm.asked) == (True, [("q", True, 20)])
+    assert arm.kept[0][0] is engine
+    keyword, _labels = conn.fetch.await_args_list
+    assert keyword.args[1:3] == ("q", 20)
+
+
+@pytest.mark.asyncio
+async def test_an_inquiry_search_binds_its_reader_query_and_limit_into_each_read() -> (
+    None
+):
+    conn = make_conn()
+    first, second = UUID(int=1), UUID(int=2)
+    label = {"kind": "Issue", "seq": 7, "title": "t", "snippet": "s"}
+    conn.fetch.side_effect = [
+        [{"owner_id": each, "field": "text"} for each in (first, second)],
+        [{"owner_id": first, "field": "text"} | label],
+    ]
+    arm = _Fixed(hits=[])
+
+    hits, _searched = await search_inquiries(
+        cast("DatabaseEngine", FakeEngine(conn)),
+        query="q",
+        vectors=arm,
+        policy=_OwnPolicy(),
+        principal=_ME,
+        sessions=_ANYONE.reader,
+        kind="Issue",
+        limit=1,
+    )
+
+    units: list[object] = []
+    _ = _ISSUE_READER.units(units)
+    assert [hit.inquiry_id for hit in hits] == [first]
+    assert arm.asked == [("q", True, 1)]
+    assert arm.kept[0][2] == units
+    keyword, labels = conn.fetch.await_args_list
+    fragments, bound = _keyword_query(_ISSUE_READER, "q", 1)
+    assert keyword.args[1:] == tuple(bound)
+    assert _spliced(
+        keyword.args[0],
+        once=fragments,
+        twice=[_INQUIRY_KEYWORDS, _NOTE_KEYWORDS],
+    )
+    assert labels.args[1:] == ([first], ["text"], "q")
+
+
+@pytest.mark.asyncio
+async def test_the_keyword_arm_binds_the_query_limit_and_reader_and_returns_plain_ids() -> (
+    None
+):
+    conn = make_conn()
+    owner = UUID(int=4)
+    conn.fetch.return_value = [{"owner_id": str(owner), "field": "text"}]
+
+    units = await _inquiry_keyword_arm(
+        cast("Conn", conn),
+        "q",
+        limit=3,
+        reader=_ISSUE_READER,
+    )
+
+    assert units == [(owner, "text")]
+    assert conn.fetch.await_args is not None
+    fragments, bound = _keyword_query(_ISSUE_READER, "q", 3)
+    assert conn.fetch.await_args.args[1:] == tuple(bound)
+    assert _spliced(
+        conn.fetch.await_args.args[0],
+        once=fragments,
+        twice=[_INQUIRY_KEYWORDS, _NOTE_KEYWORDS],
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_labels_bind_the_units_and_the_query_and_return_plain_ids() -> None:
+    conn = make_conn()
+    owner, other = UUID(int=4), UUID(int=5)
+    conn.fetch.return_value = [
+        {
+            "owner_id": str(owner),
+            "field": "text",
+            "kind": "Issue",
+            "seq": 7,
+            "title": "t",
+            "snippet": "s",
+        },
+    ]
+
+    labels = await _inquiry_labels(
+        cast("Conn", conn),
+        [(owner, "text"), (other, "edge:narrows:x")],
+        "q",
+    )
+
+    assert labels == {(owner, "text"): ("Issue", 7, "t", "s")}
+    assert conn.fetch.await_args is not None
+    assert conn.fetch.await_args.args[1:] == (
+        [owner, other],
+        ["text", "edge:narrows:x"],
+        "q",
+    )
+    assert _spliced(conn.fetch.await_args.args[0], once=[_INQUIRY_TEXT], twice=[])
+
+
+@pytest.mark.asyncio
+async def test_the_full_text_arm_splices_the_manifest_bound_and_the_scope_test() -> (
+    None
+):
+    conn = make_conn()
+    scope = FeedScope(actors=("agent",), reader=_OPEN_READER)
+
+    _ = await _fts_arm(cast("Conn", conn), "lock", limit=2, scope=scope)
+
+    params: list[object] = ["lock", 2]
+    manifest_join, manifest_predicate = manifest_bound("r")
+    visible = _kept(params, scope=scope)
+    assert conn.fetch.await_args is not None
+    assert conn.fetch.await_args.args[1:] == tuple(params)
+    assert _spliced(
+        conn.fetch.await_args.args[0],
+        once=[manifest_join, manifest_predicate, visible],
+        twice=[],
+    )
+
+
+def test_the_semantic_arms_test_splices_the_scope_test_of_a_single_row() -> None:
+    params: list[object] = []
+    expected: list[object] = []
+
+    test = _kept_units(params, scope=_ANYONE)
+
+    kept = _kept(expected, scope=_ANYONE)
+    assert _spliced(test, once=[kept], twice=[])
+    assert params == expected
+
+
+def test_an_inquiry_of_no_kind_is_tested_by_its_read_alone() -> None:
+    reader = _InquiryReader(
+        policy=_OwnPolicy(),
+        principal=_ME,
+        sessions=_ANYONE.reader,
+        kind=None,
+    )
+    params: list[object] = []
+    expected: list[object] = []
+
+    test = reader.inquiry(params)
+
+    assert test == reader.reads("i.id", expected)
+    assert params == expected
+
+
+def test_a_scope_keeps_a_session_by_each_of_its_clauses_and_the_readers_test() -> None:
+    scope = FeedScope(actors=("agent",), kinds=("message",), reader=_OPEN_READER)
+    params: list[object] = []
+    expected: list[object] = []
+
+    test = _kept(params, scope=scope)
+
+    clauses = scope.clauses(expected, kind="")
+    visible = visible_sql("i", params=expected, reader=_OPEN_READER)
+    assert len(clauses) == 2
+    assert test.startswith(" AND ".join(clauses))
+    assert test.endswith(visible)
+    assert params == expected
+
+
+_NO_SESSIONS: Final = replace(_EVERYTHING, every_session=False)
+_NO_OVERSIGHT: Final = replace(_EVERYTHING, oversight=False)
+_NO_PRIVATE: Final = replace(_EVERYTHING, hidden=False)
+
+
+@pytest.mark.parametrize(
+    "reader",
+    [
+        pytest.param(_OPEN_READER, id="audiences"),
+        pytest.param(_NO_SESSIONS, id="every session"),
+        pytest.param(_NO_OVERSIGHT, id="oversight"),
+        pytest.param(_NO_PRIVATE, id="hidden"),
+    ],
+)
+def test_a_reader_short_of_any_one_grant_does_not_read_all(
+    reader: SessionReader,
+) -> None:
+    assert not _reads_all(reader)
+    assert _reads_all(_EVERYTHING)
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Units:
     """A vector arm over inquiry texts and edge notes, ``first``'s owners ranked first.
@@ -1099,7 +1562,7 @@ class _Units:
         self,
         engine: DatabaseEngine,
         *,
-        query: str,
+        query: str | UUID,
         kept: Kept,
         filtered: bool,
         limit: int,
@@ -1139,8 +1602,8 @@ class _Fixed:
     """A semantic arm that answers the same units for every query, recording each ask."""
 
     hits: list[VectorHit] | None
-    asked: list[tuple[str, bool, int]] = field(
-        default_factory=list[tuple[str, bool, int]],
+    asked: list[tuple[str | UUID, bool, int]] = field(
+        default_factory=list[tuple[str | UUID, bool, int]],
     )
     kept: list[tuple[object, str, list[object]]] = field(
         default_factory=list[tuple[object, str, list[object]]],
@@ -1150,7 +1613,7 @@ class _Fixed:
         self,
         engine: DatabaseEngine,
         *,
-        query: str,
+        query: str | UUID,
         kept: Kept,
         filtered: bool,
         limit: int,
@@ -1177,7 +1640,7 @@ class _Records:
         self,
         engine: DatabaseEngine,
         *,
-        query: str,
+        query: str | UUID,
         kept: Kept,
         filtered: bool,
         limit: int,

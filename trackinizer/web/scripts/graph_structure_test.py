@@ -98,20 +98,14 @@ def test_load_refuses_every_index_outside_its_list(before: str, after: str) -> N
 
 def test_a_zero_valence_has_no_sign() -> None:
     """N1-08: a neutral valence is neither for nor against."""
-    graph = {
-        "nodes": _NODES,
-        "edges": [{**_GRAPH["edges"][0], "valence": 0.0}],
-    }
+    graph = {"nodes": _NODES, "edges": [{**_GRAPH["edges"][0], "valence": 0.0}]}
     assert [link.sign for link in scrub(graph).edges] == [0]
 
 
 def test_nodes_made_at_the_same_moment_keep_the_servers_order() -> None:
     made = "2026-07-01T00:00:00+00:00"
     graph: dict[str, object] = {
-        "nodes": [
-            {**_NODES[0], "created": made},
-            {**_NODES[1], "created": made},
-        ],
+        "nodes": [{**_NODES[0], "created": made}, {**_NODES[1], "created": made}],
         "edges": [],
     }
     assert scrub(graph).nodes == (

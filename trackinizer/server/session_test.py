@@ -232,10 +232,10 @@ def test_issued_oauth_state_round_trips_without_becoming_a_session() -> None:
     issue_oauth_state(response, state="nonce", next_url="/trax/?q=x", secret=secret)
     header = response.headers["set-cookie"]
     raw = header.split(";", 1)[0].split("=", 1)[1]
-    assert read_oauth_state_cookie(
-        {OAUTH_STATE_COOKIE_NAME: raw},
-        secret=secret,
-    ) == ("nonce", "/trax/?q=x")
+    assert read_oauth_state_cookie({OAUTH_STATE_COOKIE_NAME: raw}, secret=secret) == (
+        "nonce",
+        "/trax/?q=x",
+    )
     assert (
         read_session_cookie(
             {SESSION_COOKIE_NAME: raw},

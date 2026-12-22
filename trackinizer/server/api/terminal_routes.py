@@ -1,8 +1,7 @@
 """Routes for the browser terminal: open one, attach to it, and the daemon's two sockets.
 
-Only a host's owner opens a terminal on it, from a browser session. The configured
-assistant may open only a detached campaign run for an attested writer or admin on
-that person's host. Opening asks the relay (``server/terminals.py``) to queue the
+Only a host's owner opens a terminal on it, from a browser session. Opening asks the
+relay (``server/terminals.py``) to queue the
 terminal for the daemon, which holds a ``GET`` on the wait route and dials the
 daemon WebSocket. The browser dials the browser WebSocket and sends ``ATTACH`` with the
 one-use ticket the open returned. The relay relays; the owner's last run folder is kept.
@@ -13,7 +12,6 @@ then refuse with a close code (``wire_terminals``).
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, Annotated
@@ -44,10 +42,7 @@ from trackinizer.server.api._routes_shared import (
 )
 from trackinizer.server.api.host_runs_routes import live_sessions, named_runs
 from trackinizer.server.api.hosts_routes import HostName, fetch_hosts
-from trackinizer.server.api.session_access import (
-    resolve_asker,
-)
-from trackinizer.server.api.session_identity import request_principal
+from trackinizer.server.api.session_identity import request_principal, still_signed_in
 from trackinizer.server.api.tool_access import serves_tools
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.host_auth import current_host, request_host
@@ -194,21 +189,15 @@ async def list_terminal_hosts_route(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(require_role("writer"))],
     canvas: UUID | None = None,
-    owner: str | None = None,
 ) -> TerminalHosts:
     """List the caller's own hosts, and their live terminals for a canvas.
 
-    A browser or a writer's key lists its own account's hosts. The configured
-    assistant names the person it answers as ``owner`` and lists that person's hosts,
-    so it offers a terminal only on one they have. It opens none: only the person's
-    own browser does.
+    A browser or a writer's key lists its own account's hosts, and no one else's.
 
     Args:
       request: Request carrying the store and the terminal relay.
-      identity: The owner, by a browser or a key, or the assistant's agent key.
+      identity: The owner, by a browser or a key.
       canvas: The canvas whose live terminals to list.
-      owner: The person the assistant lists for, a writer or admin; only the
-        assistant may name one.
 
     Returns:
       hosts: The owner's hosts, newest first, each with whether it can take a
@@ -216,21 +205,14 @@ async def list_terminal_hosts_route(
         ``canvas``.
 
     Raises:
-      HTTPException: 403 ``terminal_forbidden`` for anyone but the assistant naming
-        an ``owner``, an owner who is not a writer, and a server with authentication
-        off.
+      HTTPException: 403 ``terminal_forbidden`` on a server with authentication off.
 
     """
-    email = await _hosts_owner(request, identity, owner=owner)
+    email = _hosts_owner(request, identity)
     relay = get_terminal_relay(request)
     principal = await request_principal(request, identity)
     async with request_engine(request).acquire() as conn:
-        # Read as the owner: a personal host is listed to its owner alone.
-        rows = await fetch_hosts(
-            conn,
-            name=None,
-            viewer=replace(identity, email=email),
-        )
+        rows = await fetch_hosts(conn, name=None, viewer=identity)
         mine = sorted(
             (row for row in rows if from_plain(row["owner"], str | None) == email),
             key=lambda row: from_plain(row["created"], datetime),
@@ -262,6 +244,7 @@ async def list_terminal_hosts_route(
                     oldest=MIN_DAEMON_VERSION,
                 ),
                 "tools": serves_tools(row["facts"]),
+                "last_seen": row["last_heartbeat"],
             },
         )
         for row in mine
@@ -270,11 +253,7 @@ async def list_terminal_hosts_route(
     return TerminalHosts(
         hosts=hosts,
         terminals=[
-            LiveTerminal(
-                terminal_id=term.id,
-                host=term.host,
-                surface=term.surface,
-            )
+            LiveTerminal(terminal_id=term.id, host=term.host, surface=term.surface)
             for term in live
         ],
     )
@@ -285,20 +264,18 @@ async def list_terminal_hosts_route(
 async def hosts_version_route(
     request: Request,
     identity: Annotated[AuthIdentity, Depends(require_role("writer"))],
-    owner: str | None = None,
     since: int | None = None,
     wait_sec: Annotated[float, Query(ge=0)] = wire_terminals.WAIT_MAX_SEC,
 ) -> HostsVersion:
     """Hold until the listing's version is not ``since``, then return it.
 
-    Whoever may read the listing may wait on it, ``owner`` as for the listing. A
-    follower lists the hosts, waits here, and lists them again when it answers
-    another version; the version moves with each write to the owner's hosts.
+    Whoever may read the listing may wait on it. A follower lists the hosts, waits
+    here, and lists them again when it answers another version; the version moves
+    with each write to the owner's hosts.
 
     Args:
       request: Request carrying the host-list versions.
-      identity: The owner, by a browser or a key, or the assistant's agent key.
-      owner: The person the assistant waits for; only the assistant may name one.
+      identity: The owner, by a browser or a key.
       since: The version the caller holds; left out, the answer comes at once.
       wait_sec: How long to hold, clamped to 25 seconds.
 
@@ -309,7 +286,7 @@ async def hosts_version_route(
       HTTPException: 403 ``terminal_forbidden`` as for the listing.
 
     """
-    email = await _hosts_owner(request, identity, owner=owner)
+    email = _hosts_owner(request, identity)
     return HostsVersion(
         version=await get_host_changes(request).wait(
             email,
@@ -349,7 +326,7 @@ async def confirm_terminal_host_route(
             identity.email,
         )
     if confirmed is None:
-        raise NotFoundError(f"no host {name} of yours")
+        raise NotFoundError(f"Host {name} not found.")
     hosts_changed(request, owner=identity.email)
 
 
@@ -408,7 +385,8 @@ async def terminal_wait_route(
     """Hold until the host has a terminal to open, then return it; else ``null``.
 
     The host's own credential authenticates, as for a heartbeat. The wait is held at
-    most 25 seconds, and its arrival tells the server that the daemon serves terminals.
+    most 25 seconds, and its arrival tells the server that the daemon serves terminals;
+    one that finds the host not ready moves its owner's host-list version.
 
     Args:
       host_id: The host.
@@ -422,9 +400,12 @@ async def terminal_wait_route(
     """
     if auth_is_disabled(request):
         raise _forbidden()
-    await current_host(request, host_id)
+    host = await current_host(request, host_id)
     await require_instance(request, host_id, instance=instance)
     relay = get_terminal_relay(request)
+    # Marked before the bump, so a follower it wakes lists the host ready.
+    if relay.arrive(host_id):
+        hosts_changed(request, owner=host.owner)
     key = idempotency_key(request)
     return await get_replays(request).terminal_waits.run(
         None if key is None else (host_id, instance, key),
@@ -469,6 +450,8 @@ async def terminal_web_socket(websocket: WebSocket, terminal_id: UUID) -> None:
     ):
         await socket.close(wire_terminals.CLOSE_REFUSED)
         return
+    # Before the first await: the sweep may ask it from then on.
+    term.signed_in = partial(still_signed_in, websocket, identity=identity)
     await relay.attach_browser(term, socket, offset=attach[1])
     try:
         while (frame := await _read_frame(socket)) is not None:
@@ -477,8 +460,8 @@ async def terminal_web_socket(websocket: WebSocket, terminal_id: UUID) -> None:
             if not await relay.from_browser(term, *frame):
                 break
     finally:
-        relay.detach_browser(term, socket)
         await socket.close(wire_terminals.CLOSE_REFUSED)
+        await relay.detach_browser(term, socket)
 
 
 @router.websocket(HOST_TERMINAL_WS_PATH)
@@ -513,10 +496,10 @@ async def terminal_daemon_socket(
     try:
         await request_host(websocket, host_id)
         await require_instance(websocket, host_id, instance=instance)
-    except HTTPException as error:
+    except (HTTPException, NotFoundError) as error:
         await socket.close(
             wire_terminals.CLOSE_HOST_REVOKED
-            if error.status_code == 410
+            if isinstance(error, HTTPException) and error.status_code == 410
             else wire_terminals.CLOSE_REFUSED,
         )
         return
@@ -617,29 +600,14 @@ def _parse_attach(frame: tuple[Frame, bytes] | None) -> tuple[str, int] | None:
         return None
 
 
-# The assistant is trusted to say whom it answers, as for a chat's settings, and the
-# server reads that person's role itself: a viewer opens no terminal, so the assistant
-# lists none for one. Anyone else naming an owner is refused, not ignored, so a person
-# never reads a listing they took for someone else's as their own. A writer's key lists
-# its own account's hosts, as an agent process's key does to follow the hosts it may
-# reach: reading them changes nothing, and the routes that do stay a person's.
-async def _hosts_owner(
-    request: Request,
-    identity: AuthIdentity,
-    *,
-    owner: str | None,
-) -> str:
-    """Return whose hosts the caller lists: its own, or the assistant's asker's."""
+# A writer's key lists its own account's hosts, as an agent process's key does to follow
+# the hosts it may reach: reading them changes nothing, and the routes that do stay a
+# person's.
+def _hosts_owner(request: Request, identity: AuthIdentity) -> str:
+    """Return whose hosts the caller lists: its own."""
     if auth_is_disabled(request):
         raise _forbidden()
-    asker = await resolve_asker(request, identity, email=owner)
-    if asker is None:
-        if owner is not None:
-            raise _forbidden()
-        return identity.email
-    if asker.role not in {"writer", "admin"}:
-        raise _forbidden()
-    return asker.email
+    return identity.email
 
 
 # Only a person's session opens a shell. With authentication off every caller is a
@@ -665,7 +633,7 @@ def _forbidden() -> HTTPException:
     return refusal(
         403,
         code=wire_terminals.TERMINAL_FORBIDDEN,
-        message="terminals are not available here",
+        message="Terminals are unavailable.",
     )
 
 
@@ -680,16 +648,11 @@ def _own_terminal(
     _require_origin(request)
     term = get_terminal_relay(request).terminal(terminal_id)
     if term is None or term.user != identity.email:
-        raise NotFoundError("no such terminal")
+        raise NotFoundError("This terminal is no longer available.")
     return term
 
 
-async def _owned_host(
-    request: Request,
-    identity: AuthIdentity,
-    *,
-    name: str,
-) -> UUID:
+async def _owned_host(request: Request, identity: AuthIdentity, *, name: str) -> UUID:
     """Return the id of the caller's online host with a live credential."""
     async with request_engine(request).acquire() as conn:
         host = await conn.fetchrow(
@@ -704,7 +667,7 @@ async def _owned_host(
             OFFLINE_AFTER_SEC,
         )
     if host is None:
-        raise NotFoundError(f"no terminal-capable host {name}")
+        raise NotFoundError(f"Cannot open a terminal on {name}.")
     if not host["confirmed"]:
         raise refusal(
             409,

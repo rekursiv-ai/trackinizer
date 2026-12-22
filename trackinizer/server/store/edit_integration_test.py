@@ -169,10 +169,7 @@ class TestAgainstPostgres:
         assert row["old_paper_google_scholar_cluster_id"] == "old-id"
         assert row["new_paper_google_scholar_cluster_id"] == "new-id"
 
-    async def test_set_source_rejects_unschemed_value(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_source_rejects_unschemed_value(self, integ_store: Store) -> None:
         """The edit path enforces the same ``<scheme>:<rest>`` shape as create.
 
         ``SubmitPaper`` already rejects a bare source at the wire; ``set_source``
@@ -186,17 +183,14 @@ class TestAgainstPostgres:
                 source="arXiv:2405.16391",
             ),
         )
-        with pytest.raises(ConflictError, match="scheme-tagged"):
+        with pytest.raises(ConflictError, match="an identifier with a prefix"):
             await integ_store.set_source(paper_id, "2405.16391", actor="user")
         # The pre-edit source survives the rejected write.
         paper = await integ_store.get_inquiry(paper_id)
         assert isinstance(paper, Paper)
         assert paper.source == "arXiv:2405.16391"
 
-    async def test_paper_bib_fields_round_trip(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_paper_bib_fields_round_trip(self, integ_store: Store) -> None:
         """Submit a Paper with every bib field, read it back, edit, re-read."""
         published = datetime(2024, 5, 16, tzinfo=UTC)
         paper_id = await integ_store.submit_paper(
@@ -259,10 +253,7 @@ class TestAgainstPostgres:
         assert isinstance(removed, Paper)
         assert removed.authors == ("Jones", "Smith", "Smith")
 
-    async def test_set_codechanges_rejects_unknown_id(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_codechanges_rejects_unknown_id(self, integ_store: Store) -> None:
         exp_id = await integ_store.submit_experiment(
             SubmitExperiment(
                 account="tester@example.com",
@@ -303,10 +294,7 @@ class TestAgainstPostgres:
         assert "alice" in snapshot
         assert "bob" in snapshot
 
-    async def test_add_label_is_atomic_and_idempotent(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_add_label_is_atomic_and_idempotent(self, integ_store: Store) -> None:
         """``add_label`` is race-safe (the OG ``subscribe_self`` pattern)."""
         issue_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="i"),
@@ -341,7 +329,10 @@ class TestAgainstPostgres:
         issue_id = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="i", issue_kind=["bug"]),
         )
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             await integ_store.remove_issue_kind(issue_id, "bug", actor="alice")
         # The pre-removal state is preserved.
         issue = await integ_store.get_inquiry(issue_id)
@@ -516,7 +507,10 @@ class TestAgainstPostgres:
         rid = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="s", issue_kind=["bug"]),
         )
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             # Deliberately blank-only input: it canonicalizes to (), exercising
             # the normalize-to-empty path against the min_items CHECK.
             await integ_store.set_issue_kind(
@@ -612,16 +606,16 @@ class TestAgainstPostgres:
         rid = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="s", issue_kind=["bug"]),
         )
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             await integ_store.remove_issue_kind(rid, "bug", actor="u")
         kept = await integ_store.get_inquiry(rid)
         assert isinstance(kept, Issue)
         assert kept.issue_kind == ("bug",)
 
-    async def test_set_source_empty_stores_null(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_source_empty_stores_null(self, integ_store: Store) -> None:
         """``set_source('')`` clears to NULL, like every other nullable setter."""
         rid = await integ_store.submit_paper(
             SubmitPaper(account="tester@example.com", title="p", source="http://x"),

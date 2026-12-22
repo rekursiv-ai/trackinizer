@@ -143,9 +143,7 @@ def test_log_size_sums_only_jsonl_files_at_any_depth(tmp_path: Path) -> None:
     assert _log_size(tmp_path) == 8
 
 
-def test_completed_turns_counts_markers_but_not_subagent_turns(
-    tmp_path: Path,
-) -> None:
+def test_completed_turns_counts_markers_but_not_subagent_turns(tmp_path: Path) -> None:
     (tmp_path / "main.jsonl").write_text(_MARKER * 2 + "other\n", encoding="utf-8")
     (tmp_path / "second.jsonl").write_text(_MARKER, encoding="utf-8")
     (tmp_path / "subagents").mkdir()
@@ -970,9 +968,7 @@ def test_main_fails_when_nothing_was_captured(
     assert captured.err == "no session files captured\n"
 
 
-def test_main_help_describes_the_capture(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_main_help_describes_the_capture(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exit_info:
         main(["--help"])
 

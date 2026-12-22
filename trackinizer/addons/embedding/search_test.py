@@ -25,6 +25,7 @@ from trackinizer.addons.embedding.search import (
 )
 from trackinizer.addons.embedding.units import Settings
 from trackinizer.conftest import FakeEngine, executed_sql, make_conn, rolled_back
+from trackinizer.server.regex_timeout import STATEMENT_TIMEOUT_MS
 from trackinizer.server.store.search import VectorHit
 from trackinizer.server.values import vec_to_text
 
@@ -52,6 +53,7 @@ _SQL: Final = (
 )
 _SET_WIDTH: Final = "SELECT set_config('hnsw.ef_search', $1, true)"
 _ITERATE: Final = "SET LOCAL hnsw.iterative_scan = strict_order"
+_TIMEOUT: Final = f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"
 _VERSION: Final = "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
 
 
@@ -148,11 +150,14 @@ async def test_the_index_is_made_for_the_key_at_its_width() -> None:
     await ensure_index(cast("Conn", conn), _SETTINGS)
 
     assert executed_sql(conn) == [
+        "BEGIN",
+        "SET LOCAL statement_timeout = 0",
         (
             "CREATE INDEX IF NOT EXISTS vectors_hnsw_0123456789abcdef "
             "ON embedding.vectors USING hnsw ((embedding::halfvec(2)) halfvec_cosine_ops) "
             "WHERE settings = '0123456789abcdef'"
         ),
+        "COMMIT",
     ]
 
 
@@ -184,7 +189,7 @@ async def test_an_unfiltered_search_runs_the_one_statement() -> None:
 
     hits = await _ask(_loaded(), _engine(conn), filtered=False, limit=7)
 
-    assert executed_sql(conn) == [_SQL]
+    assert executed_sql(conn) == ["BEGIN", _TIMEOUT, _SQL, "COMMIT"]
     assert conn.fetch.await_args is not None
     assert conn.fetch.await_args.args[1:] == (await _query_text(), 7, 0)
     assert hits == [
@@ -192,6 +197,16 @@ async def test_an_unfiltered_search_runs_the_one_statement() -> None:
         for idx in range(2)
     ]
     conn.fetchval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_owner_a_driver_answers_as_text_is_read_as_its_uuid() -> None:
+    conn = make_conn()
+    conn.fetch.return_value = [{**_unit_rows(1)[0], "owner_id": str(UUID(int=1))}]
+
+    hits = await _ask(_loaded(), _engine(conn), filtered=False, limit=1)
+
+    assert [hit.owner_id for hit in hits or []] == [UUID(int=1)]
 
 
 @pytest.mark.asyncio
@@ -203,7 +218,7 @@ async def test_the_iterative_scan_is_set_for_one_transaction() -> None:
 
     hits = await _ask(_loaded(), _engine(conn), filtered=True, limit=3)
 
-    assert executed_sql(conn) == ["BEGIN", _ITERATE, _SQL, "COMMIT"]
+    assert executed_sql(conn) == ["BEGIN", _TIMEOUT, _ITERATE, _SQL, "COMMIT"]
     assert conn.fetch.await_args is not None
     assert conn.fetch.await_args.args[1:] == (await _query_text(), 3, 0)
     assert len(hits or []) == 3
@@ -236,6 +251,7 @@ async def test_widening_asks_for_more_candidates_until_the_limit_is_filled_or_th
 
     assert executed_sql(conn) == [
         "BEGIN",
+        _TIMEOUT,
         _SQL,
         *[statement for _ in widths for statement in (_SET_WIDTH, _SQL)],
         "COMMIT",
@@ -262,13 +278,13 @@ async def test_widening_asks_for_more_candidates_until_the_limit_is_filled_or_th
 @pytest.mark.parametrize(
     ("version", "statements"),
     [
-        ("0.8.0", ["BEGIN", _ITERATE, _SQL, "COMMIT"]),
-        ("0.10.2", ["BEGIN", _ITERATE, _SQL, "COMMIT"]),
-        ("1.0.0", ["BEGIN", _ITERATE, _SQL, "COMMIT"]),
-        ("0.7.4", ["BEGIN", _SQL, "COMMIT"]),
-        ("0.5.1", ["BEGIN", _SQL, "COMMIT"]),
-        (None, ["BEGIN", _SQL, "COMMIT"]),
-        ("unreleased", ["BEGIN", _SQL, "COMMIT"]),
+        ("0.8.0", ["BEGIN", _TIMEOUT, _ITERATE, _SQL, "COMMIT"]),
+        ("0.10.2", ["BEGIN", _TIMEOUT, _ITERATE, _SQL, "COMMIT"]),
+        ("1.0.0", ["BEGIN", _TIMEOUT, _ITERATE, _SQL, "COMMIT"]),
+        ("0.7.4", ["BEGIN", _TIMEOUT, _SQL, "COMMIT"]),
+        ("0.5.1", ["BEGIN", _TIMEOUT, _SQL, "COMMIT"]),
+        (None, ["BEGIN", _TIMEOUT, _SQL, "COMMIT"]),
+        ("unreleased", ["BEGIN", _TIMEOUT, _SQL, "COMMIT"]),
     ],
 )
 async def test_a_filtered_search_is_scanned_as_the_installed_pgvector_allows(
@@ -299,6 +315,147 @@ async def test_the_installed_version_is_read_once_for_each_engine() -> None:
     assert (current.fetchval.await_count, older.fetchval.await_count) == (1, 1)
     assert _ITERATE in executed_sql(current)
     assert _ITERATE not in executed_sql(older)
+
+
+@pytest.mark.asyncio
+async def test_a_search_near_an_owner_is_by_its_newest_vector_among_the_others() -> (
+    None
+):
+    """No text is embedded: the owner's own stored vector is the query."""
+    conn = make_conn()
+    conn.fetchval.return_value = "[0.6,0.8]"
+    conn.fetch.return_value = _unit_rows(2)
+    model = _Counting(dim=2)
+
+    hits = await replace(_loaded(), model=model).nearest(
+        _engine(conn),
+        query=UUID(int=9),
+        kept=_first_records,
+        filtered=False,
+        limit=7,
+    )
+
+    assert [call.args for call in conn.fetchval.await_args_list] == [
+        (
+            (
+                "SELECT v.embedding::text FROM embedding.vectors v "
+                "WHERE v.owner_id = $1 AND v.settings = '0123456789abcdef' "
+                "AND (SELECT v.idx = $2 FROM inquiries i WHERE i.id = v.owner_id) "
+                "ORDER BY v.part DESC, v.idx DESC, v.chunk DESC LIMIT 1"
+            ),
+            UUID(int=9),
+            0,
+        ),
+    ]
+    assert [call.args for call in conn.fetch.await_args_list] == [
+        (
+            (
+                "SELECT v.owner_id, v.part, v.idx, v.field, v.chunk "
+                "FROM embedding.vectors v "
+                "WHERE v.settings = '0123456789abcdef' "
+                "AND (SELECT v.owner_id <> $3 AND v.idx = $4 "
+                "FROM inquiries i WHERE i.id = v.owner_id) "
+                "ORDER BY (v.embedding::halfvec(2)) <=> $1::halfvec(2) LIMIT $2"
+            ),
+            "[0.6,0.8]",
+            7,
+            UUID(int=9),
+            0,
+        ),
+    ]
+    assert len(hits or []) == 2
+    assert model.queries == 0
+
+
+@pytest.mark.asyncio
+async def test_a_search_near_an_owner_with_no_vector_to_read_finds_nothing() -> None:
+    conn = make_conn()
+    conn.fetchval.return_value = None
+
+    hits = await _loaded().nearest(
+        _engine(conn),
+        query=UUID(int=9),
+        kept=_first_records,
+        filtered=False,
+        limit=7,
+    )
+
+    assert hits == []
+    conn.fetch.assert_not_awaited()
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_units_nearest_a_session_are_other_sessions_and_gated_as_it_is(
+    store: Store,
+) -> None:
+    """Its newest unit is the query; a reader who may not read it learns nothing."""
+    asked, near, far = UUID(int=1), UUID(int=2), UUID(int=3)
+    async with store.engine.acquire() as conn:
+        await ensure_index(conn, _SETTINGS)
+        for owner in (asked, near, far):
+            await conn.execute(
+                "INSERT INTO inquiries (id, kind, seq, status, account, title, "
+                "agentsession_audience) VALUES ($1, 'AgentSession', "
+                "nextval('seq_agentsession'), 'active', 'a@example.com', 't', 'open')",
+                owner,
+            )
+        for owner, idx, vector in (
+            (asked, 0, "[1,0]"),
+            (asked, 1, "[0,1]"),
+            (far, 0, "[1,0]"),
+            (near, 0, "[0.1,0.9]"),
+        ):
+            await conn.execute(
+                "INSERT INTO embedding.vectors (owner_id, idx, field, text_md5, "
+                "settings, embedding) VALUES ($1, $2, 'content', '', $3, $4::halfvec)",
+                owner,
+                idx,
+                _SETTINGS.key,
+                vector,
+            )
+
+    def but_the_asked(params: list[object]) -> str:
+        params.append(asked)
+        return f"v.owner_id <> ${len(params)}"
+
+    arm = _loaded()
+    found = await arm.nearest(
+        store.engine,
+        query=asked,
+        kept=_everything,
+        filtered=False,
+        limit=5,
+    )
+    hidden = await arm.nearest(
+        store.engine,
+        query=asked,
+        kept=but_the_asked,
+        filtered=False,
+        limit=5,
+    )
+
+    assert [(hit.owner_id, hit.idx) for hit in found or []] == [(near, 0), (far, 0)]
+    assert hidden == []
+
+
+@pytest.mark.asyncio
+async def test_the_vector_arm_sets_statement_timeout_on_owner_lookup() -> None:
+    """Near-owner lookup also bounds its query with ``SET LOCAL statement_timeout``."""
+    conn = make_conn()
+    conn.fetchval.return_value = None
+
+    hits = await _loaded().nearest(
+        _engine(conn),
+        query=UUID(int=9),
+        kept=_first_records,
+        filtered=False,
+        limit=7,
+    )
+
+    assert hits == []
+    assert executed_sql(conn)[:2] == ["BEGIN", _TIMEOUT]
+    assert executed_sql(conn)[-1] == "COMMIT"
 
 
 class _Counting(HashEmbedder):
@@ -341,6 +498,12 @@ def _first_records(params: list[object]) -> str:
     """Keep the units of each part's first record."""
     params.append(0)
     return f"v.idx = ${len(params)}"
+
+
+def _everything(params: list[object]) -> str:
+    """Keep every unit."""
+    del params
+    return "TRUE"
 
 
 async def _query_text() -> str:

@@ -277,12 +277,51 @@ class TestSchema:
             "schema.079.sql",
             "schema.080.sql",
             "schema.081.sql",
+            "schema.082.sql",
+            "schema.083.sql",
+            "schema.084.sql",
+            "schema.085.sql",
+            "schema.086.sql",
         ]
 
     def test_the_pin_check_spells_the_wire_shape(self) -> None:
         """The baseline and 040 check the shape ``wire/audience.py`` accepts."""
         for sql in (load_sql("schema"), load_sql("schema.040")):
             assert f"CHECK (open_into ~ '{AUDIENCE_SHAPE}')" in sql
+
+    def test_migration_082_and_baseline_declare_chat_session_and_share_indexes(
+        self,
+    ) -> None:
+        """The baseline and 082 both define the partial CLI/chat and share-email indexes."""
+        for sql in (load_sql("schema"), load_sql("schema.082")):
+            assert "idx_inquiries_agentsession_cli_session_id" in sql
+            assert "idx_inquiries_science_chat_sessions" in sql
+            assert "idx_science_chat_shares_email" in sql
+
+    def test_migration_083_and_baseline_declare_worked_on_index_and_changelog_autovacuum(
+        self,
+    ) -> None:
+        """The baseline and 083 both define the worked_on partial index and autovacuum options."""
+        for sql in (load_sql("schema"), load_sql("schema.083")):
+            assert "idx_change_log_work_key_created" in sql
+            assert "autovacuum_analyze_threshold = 50000" in sql
+        assert "idx_change_log_work_key_created" not in load_sql("schema.082")
+
+    def test_migration_085_keeps_write_for_existing_shares_and_new_ones_read(
+        self,
+    ) -> None:
+        """085 fills every existing share with write, then new shares read only."""
+        statements = [
+            line for line in load_sql("schema.085").splitlines() if line[:2] != "--"
+        ]
+        assert [line for line in statements if line] == [
+            (
+                "ALTER TABLE science_chat_shares ADD COLUMN IF NOT EXISTS writes BOOLEAN "
+                "NOT NULL DEFAULT TRUE;"
+            ),
+            "ALTER TABLE science_chat_shares ALTER COLUMN writes SET DEFAULT FALSE;",
+        ]
+        assert "writes          BOOLEAN NOT NULL DEFAULT FALSE," in load_sql("schema")
 
     def test_the_session_audience_column_spells_the_wire_shape(self) -> None:
         """``types`` cannot import ``wire``, so the two spellings are compared here."""

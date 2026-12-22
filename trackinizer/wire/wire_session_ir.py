@@ -12,7 +12,7 @@ cannot decide what its own transcript matches.
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -27,13 +27,17 @@ __all__ = [
     "MAX_RECORD_BATCH",
     "AppendRecordsRequest",
     "AppendRecordsResponse",
+    "HistoryOf",
     "ManifestBody",
     "PartBody",
+    "ReadHistoryResponse",
     "ReadPartsResponse",
     "ReadRecentTurnsResponse",
     "ReadRecordsResponse",
     "RecentTurnBody",
+    "RecordAt",
     "RecordBody",
+    "session_download_path",
     "session_parts_path",
     "session_records_path",
 ]
@@ -69,7 +73,7 @@ class RecordBody(BaseModel):
     ``BashResult`` (``session_records.record_kind``)."""
 
     context_id: int | None = Field(default=None, ge=0)
-    """The ``idx`` of the applying ``TurnContext``, within the same part. May
+    """The ``idx`` of the applying ``SessionContext``, within the same part. May
     EQUAL ``idx``: a claude context is appended at its own index and names
     itself."""
 
@@ -91,6 +95,13 @@ class RecordBody(BaseModel):
     Carried beside the payload rather than inside it: the server stores it in
     ``session_ciphertext`` under this record's own key, so retention can drop
     every session's ciphertext without rewriting a single record.
+    """
+
+    names: dict[str, str] = Field(default_factory=dict)
+    """The account name of each person the record's stamps name as whose line it is,
+    by the email as stamped; only those who read the session themselves.
+
+    Served, never stored: a read fills it, and an append's is ignored.
     """
 
     @classmethod
@@ -154,7 +165,7 @@ class ManifestBody(BaseModel):
     host must resolve to the same part."""
 
     metadata: JSON = Field(default_factory=dict)
-    """The ``TurnContext.encoding`` in force for the prefix read so far."""
+    """The ``SessionContext.encoding`` in force for the prefix read so far."""
 
     ir_id: UUID
     """The id the capturing client minted for this file."""
@@ -183,7 +194,7 @@ class PartBody(BaseModel):
     """What the source file declared, which a REWRITE needs verbatim.
 
     Not decoration: claude's ascii-escaping convention rides on the
-    ``TurnContext`` in force, and rewriting without it escapes different
+    ``SessionContext`` in force, and rewriting without it escapes different
     characters -- so the file differs from the captured one while every record
     matches. A resume hands the file back to the provider, which is entitled
     to reject a transcript it did not write.
@@ -251,6 +262,39 @@ class ReadRecordsResponse(BaseModel):
     records: list[RecordBody] = Field(default_factory=list)
 
 
+type HistoryOf = Literal["lines", "tasks"]
+"""What a history read pages through (``GET .../history``).
+
+Values:
+  lines: Each ``UserMessage``, ``AgentMessage`` and ``AssistantMessage``: the
+    people's lines, the agents' messages and the answers.
+  tasks: Each call a ``pending`` stub answered, but a wait for one, with its call,
+    its stub, its waits and their answers, and what ended it.
+"""
+
+
+class RecordAt(BaseModel):
+    """Where a record is in its session: its part, and its position in that part."""
+
+    part: int
+    idx: int = Field(ge=0)
+
+
+class ReadHistoryResponse(BaseModel):
+    """One page of a session's lines or tasks, newest first across its parts.
+
+    Paged as a chat scrolls back: the first page holds the newest, and each page
+    names where the one before it ends.
+    """
+
+    parts: list[ReadRecordsResponse] = Field(default_factory=list)
+    """The page's records, by part in ``part`` order, each in ``idx`` order."""
+
+    before: RecordAt | None = None
+    """What to pass as ``before_part`` and ``before_idx`` for the page before this
+    one; ``None`` when this page holds the oldest."""
+
+
 class RecentTurnBody(BaseModel):
     """One visible user or assistant message in its capture order."""
 
@@ -274,3 +318,8 @@ def session_records_path(session_id: UUID) -> str:
 def session_parts_path(session_id: UUID) -> str:
     """Return the path listing one session's parts."""
     return f"/api/sessions/{session_id}/parts"
+
+
+def session_download_path(session_id: UUID) -> str:
+    """Return the path of one session's every record, as one file."""
+    return f"/api/sessions/{session_id}/download"

@@ -31,13 +31,13 @@ import time
 import uuid
 
 from trackinizer.client.client import Client
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     AssistantMessage,
     BashResult,
+    SessionContext,
     Thinking,
     ToolCall,
-    ToolResult,
-    TurnContext,
+    ToolMessage,
     UserMessage,
 )
 from trackinizer.types.session_records import SessionRecordRow
@@ -137,11 +137,7 @@ def _seed(client: Client) -> uuid.UUID:
         ),
         (
             "Belief",
-            {
-                "title": _BELIEF_TITLE,
-                "judgement": "unproven",
-                "confidence": 0.9,
-            },
+            {"title": _BELIEF_TITLE, "judgement": "unproven", "confidence": 0.9},
         ),
         (
             "Paper",
@@ -223,11 +219,11 @@ def _seed_transcript(client: Client) -> None:
         ),
     )
     turns = (
-        TurnContext(model="claude-opus-5-5", extra={"cwd": "/work"}),
+        SessionContext(model="claude-opus-5-5", extra={"cwd": "/work"}),
         UserMessage(content="What does **Issue#1** ask for?"),
         Thinking(content="Reading the seeded root first."),
         ToolCall(call_id="c1", name="Bash", arguments={"command": "trax issue 1"}),
-        ToolResult(
+        ToolMessage(
             call_id="c1",
             state="done",
             stdout=("Issue#1 [active]\n",),
@@ -305,8 +301,7 @@ def _issue(
 
 def _write_forever(client: Client, root: uuid.UUID, *, interval: float) -> None:
     for n in itertools.count():
-        # Writes on the requested interval to seed a live view.
-        time.sleep(interval)  # house-ignore[sleep] -- See above.
+        time.sleep(interval)  # house-ignore[sleep] -- Seeds a live view at a rate.
         rows = client.list_kind(
             "Issue",
             limit=50,

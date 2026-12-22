@@ -51,14 +51,8 @@ from trackinizer.wire.refs import SeqRef, UuidRef
 
 _CWD: Final[Path] = Path(__file__).resolve().parent
 
-_EXAMPLE_PATTERN = re.compile(
-    r"^```trax\n(.*?)^```$",
-    re.MULTILINE | re.DOTALL,
-)
-_SEQUENCE_PATTERN = re.compile(
-    r"^```trax-seq\n(.*?)^```$",
-    re.MULTILINE | re.DOTALL,
-)
+_EXAMPLE_PATTERN = re.compile(r"^```trax\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+_SEQUENCE_PATTERN = re.compile(r"^```trax-seq\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 _COUNTEREXAMPLE_PATTERN = re.compile(
     r"^```trax!\s+(E\d+)\n(.*?)^```$",
     re.MULTILINE | re.DOTALL,

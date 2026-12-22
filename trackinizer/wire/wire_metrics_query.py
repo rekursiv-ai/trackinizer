@@ -55,11 +55,7 @@ type MetricAxis = Literal["key", "step", "value"]
 """A grid axis a mask clause constrains: the metric name, the step ordinal, or
 the stored value."""
 
-METRIC_AXES: Final[tuple[MetricAxis, ...]] = (
-    "key",
-    "step",
-    "value",
-)
+METRIC_AXES: Final[tuple[MetricAxis, ...]] = ("key", "step", "value")
 """Runtime tuple of every grid axis, for validation and iteration."""
 
 

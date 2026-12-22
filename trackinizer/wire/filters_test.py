@@ -7,11 +7,7 @@ import re
 
 import pytest
 
-from trackinizer.types.columns import (
-    column_specs,
-    flat_column_specs,
-    storage_name,
-)
+from trackinizer.types.columns import column_specs, flat_column_specs, storage_name
 from trackinizer.types.inquiries import (
     KIND_TO_CLASS,
     AgentSession,

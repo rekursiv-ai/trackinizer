@@ -1,8 +1,8 @@
 """Authenticated WebSockets for tool clients and each host's shared daemon mux.
 
-A writer's or admin's key opens a tool connection to a host of its own account;
-the configured assistant may act for an attested writer or admin who owns the host.
-A writer or admin may also open one from this server's own pages. The host must
+A writer's or admin's key opens a tool connection to a host of its own account, and no
+other: no key names another person to act for. A writer or admin may also open one
+from this server's own pages. The host must
 report ``tools: true`` and have a connected tools mux. Each sweep asks the
 ``tool_access`` rule again.
 
@@ -30,17 +30,19 @@ from fastapi import APIRouter, HTTPException, WebSocket
 from trackinizer.server import auth
 from trackinizer.server.api._deps import (
     auth_is_disabled,
-    get_assistant,
+    get_host_changes,
     get_tool_line_bytes,
     get_tool_relay,
 )
 from trackinizer.server.api._origin import is_strictly_same_origin
 from trackinizer.server.api._routes_shared import request_engine, require_instance
+from trackinizer.server.api.daemon_routes import daemon_left
+from trackinizer.server.api.session_identity import still_signed_in
 from trackinizer.server.api.terminal_routes import StarletteSocket
 from trackinizer.server.api.tool_access import tool_access
 from trackinizer.server.host_auth import request_host
 from trackinizer.server.terminals import SocketClosedError
-from trackinizer.server.tool_lines import GatedCall, ToolLines, authorize
+from trackinizer.server.tool_lines import GatedCall, ToolLines, Verdict, authorize
 from trackinizer.server.tool_relay import (
     Inbound,
     ToolConnection,
@@ -53,11 +55,7 @@ from trackinizer.server.tool_relay import (
 from trackinizer.types.errors import NotFoundError
 from trackinizer.wire import wire_terminals
 from trackinizer.wire.wire_service_accounts import is_service_address
-from trackinizer.wire.wire_tools import (
-    HOST_TOOLS_MUX_PATH,
-    TOOLS_WS_PATH,
-    ToolMux,
-)
+from trackinizer.wire.wire_tools import HOST_TOOLS_MUX_PATH, TOOLS_WS_PATH, ToolMux
 
 
 if TYPE_CHECKING:
@@ -66,11 +64,7 @@ if TYPE_CHECKING:
     from trackinizer.server.api.tool_access import Check
 
 
-__all__ = [
-    "router",
-    "tools_agent_socket",
-    "tools_daemon_mux",
-]
+__all__ = ["router", "tools_agent_socket", "tools_daemon_mux"]
 
 router = APIRouter()
 
@@ -78,19 +72,13 @@ _logger = logging.getLogger(__name__)
 
 
 @router.websocket(TOOLS_WS_PATH)
-async def tools_agent_socket(
-    websocket: WebSocket,
-    name: str,
-    asker: str | None = None,
-) -> None:
-    """Relay an agent's tool calls to the asker's host, until either socket drops.
+async def tools_agent_socket(websocket: WebSocket, name: str) -> None:
+    """Relay an agent's tool calls to its account's host, until either socket drops.
 
-    A writer's or admin's key opens this for a host of its own account; the
-    configured assistant's names an attested writer or admin ``asker`` who owns the
-    host. A person's own browser opens it for a host of their own: signed in, from
-    this server's pages, as no service account, naming no other ``asker``. The host
-    must not be revoked, be confirmed by its owner, report ``tools: true``, and
-    have a connected daemon mux.
+    A writer's or admin's key opens this for a host of its own account. A person's own
+    browser opens it for a host of their own: signed in, from this server's pages, as
+    no service account. The host must not be revoked, be confirmed by its owner,
+    report ``tools: true``, and have a connected daemon mux.
 
     Each ``Call`` the agent sends is logged as the gate judges it, before it is
     forwarded; a line that cannot be read ends the tool connection.
@@ -99,8 +87,6 @@ async def tools_agent_socket(
       websocket: The agent's socket; it carries the key as a bearer, or a browser's
         session cookie and ``Origin``.
       name: The host's name.
-      asker: The person the assistant acts for; any other key is its own, and a
-        browser names its own or none.
 
     """
     await websocket.accept()
@@ -119,7 +105,6 @@ async def tools_agent_socket(
     if identity.api_key_id is None and not _own_browser(
         websocket,
         email=identity.email,
-        asker=asker,
     ):
         await _refuse(
             socket,
@@ -129,13 +114,10 @@ async def tools_agent_socket(
             host=name,
         )
         return
-    assistant = get_assistant(websocket)
-    # A key that names nobody acts for its own account, as a browser does.
-    owner = (identity.email if asker is None else asker).lower()
+    owner = identity.email.lower()
     async with request_engine(websocket).acquire() as conn:
         access = await tool_access(
             conn,
-            assistant=assistant,
             api_key_id="browser"
             if identity.api_key_id is None
             else identity.api_key_id,
@@ -167,15 +149,14 @@ async def tools_agent_socket(
                 host=name,
                 line_bytes=get_tool_line_bytes(websocket),
                 relay=relay,
+                browser=api_key_id is None,
             ),
         )
     except ToolConnectionUnavailableError:
         await _refuse(
             socket,
             wire_terminals.CLOSE_DAEMON_LOST,
-            close_reason(
-                f"{name} has no connected tools daemon; connect or upgrade its host",
-            ),
+            close_reason(f"Reconnect {name} to use its tools."),
             socket_name="agent",
             host=name,
         )
@@ -184,33 +165,30 @@ async def tools_agent_socket(
         await _refuse(
             socket,
             wire_terminals.CLOSE_REFUSED,
-            f"{name} holds its {busy.limit} tool clients",
+            f"{name} has reached its limit of {busy.limit} tool connections.",
             socket_name="agent",
             host=name,
         )
         return
     if api_key_id is None:
         # Before the first await: the sweep may ask it from then on.
-        connection.signed_in = partial(_still_signed_in, websocket, asker=owner)
+        connection.signed_in = partial(still_signed_in, websocket, identity=identity)
     _logger.info(
-        "tool connection opened: connection=%s host=%s host_id=%s asker=%s key=%s assistant=%s",
+        "tool connection opened: connection=%s host=%s host_id=%s asker=%s key=%s",
         connection.id,
         name,
         host_id,
         owner,
         "browser" if api_key_id is None else api_key_id,
-        "-" if assistant is None else assistant.actor,
     )
     await relay.serve_agent(connection, partial(_read_bytes, socket))
 
 
 @router.websocket(HOST_TOOLS_MUX_PATH)
-async def tools_daemon_mux(
-    websocket: WebSocket,
-    host_id: UUID,
-    instance: UUID,
-) -> None:
+async def tools_daemon_mux(websocket: WebSocket, host_id: UUID, instance: UUID) -> None:
     """Serve the current daemon's shared tools socket.
+
+    Its closing lets the host go, as a release does, unless another instance holds it.
 
     Args:
       websocket: The outbound link, authenticated by its host bearer.
@@ -248,6 +226,13 @@ async def tools_daemon_mux(
         await refuse(wire_terminals.CLOSE_REFUSED, "invalid daemon tool frame")
     else:
         if served:
+            # Not when the server stops: that cancels the serve, which returns nothing.
+            await daemon_left(
+                request_engine(websocket),
+                get_host_changes(websocket),
+                host_id,
+                instance=instance,
+            )
             await socket.close(wire_terminals.CLOSE_ENDED)
         else:
             await refuse(
@@ -256,19 +241,26 @@ async def tools_daemon_mux(
             )
 
 
-# The assistant is trusted to say whom it acts for, as for a chat's settings, and the
-# server reads that person's role itself. Any other key, and a browser, acts for its own
-# account alone: a tool runs as the host's user, which only that user's key or browser, or
-# the assistant acting for them, may ask for, as only they may open a terminal there. A
-# refusal of who is asking says no more than the forbidden one; one of the host says
-# what to do about it.
-_FORBIDDEN: Final = "tools are not available here"
+# A key, and a browser, acts for its own account alone: a tool runs as the host's user,
+# which only that user's own key or browser may ask for, as only they may open a
+# terminal there. A refusal of who is asking says no more than the forbidden one; one of
+# the host says what to do about it.
+_FORBIDDEN: Final = "Tools are unavailable."
 _REFUSED: Final[Mapping[Check, str]] = {
-    "host": "no host {name} of yours",
-    "credential": "host {name} is revoked; connect it again",
-    "confirmed": "host {name} is not confirmed; confirm it first",
-    "tools": "{name} serves no tools: update its host, or drop --no-exec",
+    "host": "Host {name} not found.",
+    "credential": "Reconnect {name} to restore access.",
+    "confirmed": "Open Hosts and allow {name}.",
+    "tools": "{name} serves no tools. Update its host or reconnect without --no-exec.",
 }
+
+
+def _authorize(call: GatedCall, *, browser: bool) -> Verdict:
+    if call.tool == "Media" and not browser:
+        return Verdict(
+            outcome="deny",
+            reason="Media previews require a signed-in browser.",
+        )
+    return authorize(call)
 
 
 # Never a line's text: an argument may hold a secret, and a log is read more widely
@@ -281,12 +273,13 @@ def _gated(
     host: str,
     line_bytes: int,
     relay: ToolRelay,
+    browser: bool,
 ) -> Inbound:
     """Return the check of one tool connection's agent socket: read, log each call, then let through."""
     lines = ToolLines(
         asker=asker,
         host=host,
-        authorize=authorize,
+        authorize=partial(_authorize, browser=browser),
         line_bytes=line_bytes,
     )
 
@@ -390,28 +383,11 @@ def _close_reason(error: HTTPException | NotFoundError) -> str:
 
 # A browser sends its session cookie with every page's socket, so only this server's own
 # pages may open one, as for a terminal; with authentication off every caller is one admin.
-# A key may name another asker, which the rule checks; a browser names its own or none.
 # Whether its account may write is the rule's ``asker`` check, read fresh from the users.
-def _own_browser(websocket: WebSocket, *, email: str, asker: str | None) -> bool:
+def _own_browser(websocket: WebSocket, *, email: str) -> bool:
     """Whether a caller with no key is a person's browser, from this server's pages."""
     return (
         not auth_is_disabled(websocket)
         and is_strictly_same_origin(websocket)
         and not is_service_address(email)
-        and (asker is None or asker.lower() == email.lower())
-    )
-
-
-# Asked by each sweep of a browser's tool connection, as a key's is asked whether the key
-# still lives: its cookie, read again, may have expired or be another person's now.
-async def _still_signed_in(websocket: WebSocket, *, asker: str) -> bool:
-    """Whether the socket's browser, authenticated again, is still the asker's own."""
-    try:
-        identity = await auth.request_user(websocket)
-    except HTTPException:
-        return False
-    return identity.api_key_id is None and _own_browser(
-        websocket,
-        email=identity.email,
-        asker=asker,
     )

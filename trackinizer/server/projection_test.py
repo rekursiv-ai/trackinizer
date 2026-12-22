@@ -118,12 +118,7 @@ class TestProjection:
             ],
             # INBOUND: a narrower child decomposes it; a requirer waits on it.
             [
-                _edge(
-                    "narrows",
-                    from_id=narrower_id,
-                    from_kind="Issue",
-                    priority=20,
-                ),
+                _edge("narrows", from_id=narrower_id, from_kind="Issue", priority=20),
                 _edge("requires", from_id=requirer_id, from_kind="Issue"),
             ],
         )
@@ -146,12 +141,7 @@ class TestProjection:
             inquiries.Paper(),
             [
                 _edge("proves", to_id=proved_id, to_kind="Belief", valence=0.8),
-                _edge(
-                    "favors",
-                    to_id=favored_id,
-                    to_kind="Experiment",
-                    valence=-0.5,
-                ),
+                _edge("favors", to_id=favored_id, to_kind="Experiment", valence=-0.5),
             ],
             [],
         )
@@ -171,12 +161,7 @@ class TestProjection:
             Belief(),
             [],
             [
-                _edge(
-                    "proves",
-                    from_id=prover_id,
-                    from_kind="Experiment",
-                    valence=0.9,
-                ),
+                _edge("proves", from_id=prover_id, from_kind="Experiment", valence=0.9),
                 _edge("favors", from_id=favorer_id, from_kind="Paper"),
             ],
         )
@@ -323,10 +308,7 @@ class TestFetchEdgesBulk:
         conn = make_conn()
         conn.fetch.side_effect = [[out_one, out_two], [in_one]]
 
-        outbound, inbound = await fetch_edges_bulk(
-            cast(Conn, conn),
-            [one, two, quiet],
-        )
+        outbound, inbound = await fetch_edges_bulk(cast(Conn, conn), [one, two, quiet])
 
         assert outbound == {one: [out_one], two: [out_two], quiet: []}
         assert inbound == {one: [in_one], two: [], quiet: []}

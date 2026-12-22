@@ -38,12 +38,7 @@ def test_the_shim_takes_the_umask_not_mktemps_owner_only_mode(tmp_path: Path) ->
     assert oct(shim.resolve().stat().st_mode & 0o777) == "0o770"
 
 
-@pytest.mark.parametrize(
-    "layout",
-    [
-        "trackinizer/web",
-    ],
-)
+@pytest.mark.parametrize("layout", ["trackinizer/web"])
 def test_uv_finds_the_project_from_the_web_directory(
     tmp_path: Path,
     layout: str,

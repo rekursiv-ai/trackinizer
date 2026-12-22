@@ -27,17 +27,17 @@ from treekle import from_plain, json_loads
 
 import pytest
 
-from trackinizer.sagent.scripts.convert_session import claude, codex
-from trackinizer.sagent.scripts.convert_session.udiff import render_udiff
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     EditResult,
     ReadResult,
     SessionRecord,
     Splice,
     ToolCall,
-    ToolResult,
+    ToolMessage,
     WriteResult,
 )
+from trackinizer.sagent.scripts.convert_session import claude, codex
+from trackinizer.sagent.scripts.convert_session.udiff import render_udiff
 
 
 if TYPE_CHECKING:
@@ -182,20 +182,20 @@ def _codex_native(command: str, stdout: str) -> str:
     )
 
 
-def _lifted(records: Sequence[SessionRecord]) -> ToolResult | None:
+def _lifted(records: Sequence[SessionRecord]) -> ToolMessage | None:
     """Return the one file result a session carries."""
     found = [
         record
         for record in records
-        if isinstance(record, ToolResult)
+        if isinstance(record, ToolMessage)
         and isinstance(record.result, ReadResult | WriteResult | EditResult)
     ]
     return found[0] if len(found) == 1 else None
 
 
 def _with_file_result(
-    result: ToolResult | None,
-) -> tuple[ToolResult, ReadResult | WriteResult | EditResult]:
+    result: ToolMessage | None,
+) -> tuple[ToolMessage, ReadResult | WriteResult | EditResult]:
     """Return ``result`` and its ``result`` field, asserted to be a file result."""
     assert result is not None
     tool_result = result.result
@@ -320,9 +320,7 @@ def _replayed_command(native: str) -> str:
                         block.get("input"),
                         dict[str, object],
                         default=dict[str, object](),
-                    ).get(
-                        "command",
-                    ),
+                    ).get("command"),
                     str,
                     default="",
                 )

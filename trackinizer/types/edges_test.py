@@ -58,9 +58,7 @@ def test_from_row_reads_missing_annotations_as_null() -> None:
 
 
 def test_from_row_reads_annotations() -> None:
-    edge = Edge.from_row(
-        _row(priority=2, note="why", valence=0.5, labels=["a", "b"]),
-    )
+    edge = Edge.from_row(_row(priority=2, note="why", valence=0.5, labels=["a", "b"]))
     assert (edge.priority, edge.note, edge.valence, edge.labels) == (
         2,
         "why",
@@ -81,7 +79,7 @@ def test_from_row_refuses_mistyped_annotations(
     over: dict[str, object],
     message: str,
 ) -> None:
-    with pytest.raises(ValueError, match=f"Expected {message} is None"):
+    with pytest.raises(ValueError, match=f"^Edge {message} must be "):
         Edge.from_row(_row(**over))
 
 

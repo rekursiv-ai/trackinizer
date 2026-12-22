@@ -126,8 +126,8 @@ MAX_LABEL_CHARS: Final = 80
 MAX_GPUS: Final = 8
 """The most GPUs one job may ask for: one whole node, since a job cannot span nodes."""
 
-MAX_MINUTES: Final = 360
-"""The longest wall-clock limit one job may ask for."""
+MAX_MINUTES: Final = 48 * 60
+"""The longest wall-clock limit one job may ask for: two days."""
 
 type JobState = Literal[
     "requested",

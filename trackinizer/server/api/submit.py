@@ -7,23 +7,16 @@ dispatch over many items in one all-or-nothing transaction.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.locks import referenced_ids, require_writable
-from trackinizer.server.api.session_access import (
-    granted_audience,
-    require_attributable,
-)
+from trackinizer.server.api.session_access import granted_audience, require_attributable
 from trackinizer.server.api.session_identity import request_principal
-from trackinizer.server.auth import (
-    AuthIdentity,
-    assert_account_active,
-    require_role,
-)
+from trackinizer.server.auth import AuthIdentity, assert_account_active, require_role
 from trackinizer.wire.bodies import (
     SubmitAccessGroup,
     SubmitAgentSession,
@@ -51,10 +44,10 @@ if TYPE_CHECKING:
 
 router = APIRouter()
 
-# Each body class keyed by its PascalCase kind discriminator, read off an
-# unvalidated instance: the ``kind`` literal is the one declaration of it.
+# Each body class keyed by its PascalCase kind discriminator, read off the
+# ``kind`` field's default: the ``kind`` literal is the one declaration of it.
 _BODY_BY_KIND: dict[str, type[SubmitBase]] = {
-    body.model_construct().kind: body
+    cast(str, body.model_fields["kind"].default): body
     for body in (
         SubmitIssue,
         SubmitArtifact,
@@ -134,6 +127,7 @@ async def submit_batch_route(
         actor=req.actor or identity.email,
         session_audience=session_audience,
         principal=await request_principal(request, identity),
+        producer_session=identity.process.session_id if identity.process else None,
     )
     body: MutableJSON = {"ids": [str(row_id) for row_id in ids]}
     return body
@@ -198,10 +192,7 @@ async def submit_route(
 def _require_admin_to_set_modified(identity: AuthIdentity, *bodies: SubmitBase) -> None:
     """Refuse ``modified`` from any caller but an admin, with 403."""
     if identity.role != "admin" and any(body.modified is not None for body in bodies):
-        raise HTTPException(
-            status_code=403,
-            detail="Only an admin may set modified.",
-        )
+        raise HTTPException(status_code=403, detail="Only an admin may set modified.")
 
 
 # The default is the authenticated ``identity.email`` -- never the spoofable ``actor``

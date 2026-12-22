@@ -16,14 +16,8 @@ import pytest
 
 from trackinizer.server import web
 from trackinizer.server.access_policy import DefaultPolicy
-from trackinizer.server.api import (
-    metrics_routes,
-    query,
-)
-from trackinizer.server.api.conftest import (
-    TEST_USER_EMAIL,
-    make_test_identity,
-)
+from trackinizer.server.api import metrics_routes, query
+from trackinizer.server.api.conftest import TEST_USER_EMAIL, make_test_identity
 from trackinizer.server.auth import (
     BOOTSTRAP_ADMIN_ENV,
     BOOTSTRAP_TOKEN_FILE_ENV,
@@ -34,10 +28,7 @@ from trackinizer.server.auth import (
 )
 from trackinizer.server.config import Config
 from trackinizer.server.primitives import insert_inquiry
-from trackinizer.server.store.store_test_support import (
-    fetch_value,
-    seed_active_user,
-)
+from trackinizer.server.store.store_test_support import fetch_value, seed_active_user
 from trackinizer.wire.bodies import (
     SubmitAgentSession,
     SubmitBelief,
@@ -212,9 +203,7 @@ class TestIntegrationEndToEnd:
                     "skipped": 0,
                 }
 
-                metrics_response = await http.get(
-                    f"/api/experiments/{eid}/metrics",
-                )
+                metrics_response = await http.get(f"/api/experiments/{eid}/metrics")
                 assert metrics_response.status_code == 200, metrics_response.text
                 pts = from_plain(
                     from_plain(metrics_response.json(), dict[str, object])["points"],
@@ -227,11 +216,7 @@ class TestIntegrationEndToEnd:
                         from_plain(from_plain(p, dict[str, object])["value"], float),
                     )
                     for p in pts
-                ] == [
-                    ("acc", 0, 0.4),
-                    ("loss", 0, 0.9),
-                    ("loss", 1, 0.5),
-                ]
+                ] == [("acc", 0, 0.4), ("loss", 0, 0.9), ("loss", 1, 0.5)]
 
                 # ``config`` surfaces on the SPA detail view verbatim.
                 detail = await http.get(f"/api/web/get/{eid}")
@@ -449,10 +434,7 @@ class TestIntegrationEndToEnd:
                     params=[
                         ("kind", "Issue"),
                         ("limit", "5"),
-                        (
-                            "filter",
-                            _filter_param("title", "re", "needle:with:colons"),
-                        ),
+                        ("filter", _filter_param("title", "re", "needle:with:colons")),
                     ],
                 )
                 assert r.status_code == 200, r.text
@@ -609,9 +591,7 @@ class TestIntegrationEndToEnd:
                 assert [
                     from_plain(from_plain(p, dict[str, object])["id"], str)
                     for p in proves
-                ] == [
-                    str(belief_id),
-                ]
+                ] == [str(belief_id)]
                 assert (
                     from_plain(
                         from_plain(proves[0], dict[str, object])["judgement"],

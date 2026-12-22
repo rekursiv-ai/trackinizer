@@ -298,7 +298,7 @@ class Terminal:
             raise FileNotFoundError(self._argv[0])
         bash = shutil.which("bash")
         if bash is None:
-            raise ValueError("Expected bash is not None.")
+            raise ValueError("No bash on PATH to start the child with.")
         self._master_fd, slave_fd = os.openpty()
         # Geometry and line discipline are set on the pty before the child
         # exists, so its first ``ioctl`` already sees them.
@@ -445,14 +445,9 @@ class Terminal:
             async with self._write_lock:
                 if not await self._write(encode_paste(text)):
                     return False
-            # Its own write, after the delay: folded into the paste burst, the
-            # Enter is suppressed and the line never submits. The delay is
-            # deliberately OUTSIDE ``_write_lock`` -- holding that across the
-            # sleep stalls every peer keystroke for the full delay.
-            # The child's paste-burst window is a duration, not an event.
             await asyncio.sleep(
                 self._enter_delay_sec,
-            )  # house-ignore[sleep] -- See above.
+            )  # house-ignore[sleep] -- Paste-burst window is a duration.
             async with self._write_lock:
                 _ = await self._write(SUBMIT)
             self._submitted += 1
@@ -527,7 +522,7 @@ class Terminal:
             # A cooperative child is gone within a millisecond of TERM; the
             # tick is the floor on every teardown.
             # Reaping would end the wait but frees the group id this KILL needs.
-            await asyncio.sleep(0.001)  # house-ignore[sleep] -- See above.
+            await asyncio.sleep(0.001)  # house-ignore[sleep] -- TERM's grace period.
         # The whole group received TERM; once its leader is gone, the rest are
         # stragglers with no reason to outlive it.
         if self._signal(signal.SIGKILL):
@@ -603,7 +598,7 @@ class Terminal:
         # ``waitpid`` would either steal the status we just took or fault on a
         # recycled pid; recording it here is what tells it the child is gone.
         if self._proc is None:
-            raise ValueError("Expected self._proc is not None.")
+            raise ValueError("The child has a pid but no Popen.")
         self._proc.returncode = code
         return code
 

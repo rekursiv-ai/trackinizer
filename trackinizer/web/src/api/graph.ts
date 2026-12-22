@@ -1,4 +1,5 @@
 import { type CallOptions, client, send, TIMEOUT_MS } from "./client";
+import { PAGE_ACCOUNT_HEADER } from "./signedIn";
 
 /** One inquiry in the graph: `_graph_node`'s light projection in `server/web.py`. */
 export type GraphNode = {
@@ -42,10 +43,14 @@ export const ALL_NODES = 2_147_483_647;
  */
 export async function getGraph(
   limit: number,
-  { signal }: CallOptions = {},
+  { signal, account }: CallOptions = {},
 ): Promise<Graph> {
   const graph = await send(TIMEOUT_MS.read, signal, (signal) =>
-    client.GET("/api/web/graph", { params: { query: { limit } }, signal }),
+    client.GET("/api/web/graph", {
+      params: { query: { limit } },
+      headers: { [PAGE_ACCOUNT_HEADER]: account },
+      signal,
+    }),
   );
   return graph as Graph;
 }

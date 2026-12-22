@@ -47,6 +47,14 @@ export function pageAccount(): string | null {
 }
 
 /**
+ * The account this browser was signed in as when a tab last said, which a read started before the profile names
+ * (`app/prefetch.ts`); null once it signed out, where no tab has said, or without storage.
+ */
+export function savedAccount(): string | null {
+  return stored() || null;
+}
+
+/**
  * `url` naming the user this page was read as, for a request that cannot carry the header (a stream): Trackinizer
  * refuses it, 409, once the browser is signed in as another. Unchanged before the profile was read.
  */
@@ -60,6 +68,19 @@ export function pageUrl(url: string): string {
 /** Say every other tab's page is not the browser's now: it signed out here. */
 export function signedOut(): void {
   write("");
+  sessionEnded();
+}
+
+/**
+ * The browser's session ended, signed out here or refused with a 401: what another app on this origin keeps in this
+ * browser for an account goes (`OTHER_APPS_KEYS`), whoever's it was. This app's own is kept by account already.
+ */
+export function sessionEnded(): void {
+  try {
+    for (const key of OTHER_APPS_KEYS) localStorage.removeItem(key);
+  } catch {
+    /* Storage is unavailable: then it kept nothing either. */
+  }
 }
 
 /**
@@ -90,6 +111,9 @@ export function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
+
+/** What another app served on this origin keeps in `localStorage` for the account signed in, by key. */
+const OTHER_APPS_KEYS: readonly string[] = [];
 
 let page: string | null = null;
 let pageUser: string | null = null;

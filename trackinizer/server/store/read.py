@@ -14,6 +14,7 @@ from uuid import UUID
 
 from treekle import from_plain
 
+from trackinizer.sagent.journal.types import stored_names
 from trackinizer.server.access_policy import inquiry_read_filter
 from trackinizer.server.audience import (
     NOBODY,
@@ -22,11 +23,7 @@ from trackinizer.server.audience import (
     visible_sql,
 )
 from trackinizer.server.notify import tx
-from trackinizer.server.projection import (
-    fetch_edges,
-    fetch_edges_bulk,
-    materialize,
-)
+from trackinizer.server.projection import fetch_edges, fetch_edges_bulk, materialize
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
 from trackinizer.server.sql_fragments import (
     COST_SUBTREE_SQL,
@@ -45,11 +42,7 @@ from trackinizer.types.inquiries import Inquiry, Issue
 from trackinizer.wire.column_shapes import sql_template
 from trackinizer.wire.filters import canonical_filter_field
 from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
-from trackinizer.wire.row_filter import (
-    RowFilter,
-    match_filter,
-    reject_inadmissible,
-)
+from trackinizer.wire.row_filter import RowFilter, match_filter, reject_inadmissible
 from trackinizer.wire.session_record_fields import column_record_kind
 
 
@@ -62,12 +55,7 @@ if TYPE_CHECKING:
     from trackinizer.wire.seq_ranges import SeqRange
 
 
-__all__ = [
-    "Ancestor",
-    "_ReadMixin",
-    "seq_range_clause",
-    "unprotected_history",
-]
+__all__ = ["Ancestor", "_ReadMixin", "seq_range_clause", "unprotected_history"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -189,11 +177,7 @@ class _ReadMixin(_StoreShared):
                 policy=self.access_policy,
                 principal=principal,
             )
-        return materialize(
-            row,
-            {target_id: outbound},
-            {target_id: inbound},
-        )
+        return materialize(row, {target_id: outbound}, {target_id: inbound})
 
     async def inquiry_id(
         self,
@@ -484,11 +468,7 @@ class _ReadMixin(_StoreShared):
                 policy=self.access_policy,
                 principal=principal,
             )
-        issue = materialize(
-            row,
-            {rid: outbound},
-            {rid: inbound},
-        )
+        issue = materialize(row, {rid: outbound}, {rid: inbound})
         assert isinstance(issue, Issue)
         return issue
 
@@ -644,11 +624,7 @@ class _ReadMixin(_StoreShared):
         if conn is not None:
             return await self._confidence_walk(conn, belief_id, principal=principal)
         async with self.engine.acquire() as new_conn:
-            return await self._confidence_walk(
-                new_conn,
-                belief_id,
-                principal=principal,
-            )
+            return await self._confidence_walk(new_conn, belief_id, principal=principal)
 
     # Confidence is defined only for the kinds a ``proves`` edge can target
     # (Belief/Experiment). For any other kind the proves graph is always empty, so
@@ -819,7 +795,7 @@ class _ReadMixin(_StoreShared):
         # comparison with a min-UUID sentinel on page one mirrors the
         # next-page semantics exactly minus the tie.
         cursor_id = after_id if after_id is not None else UUID(int=0)
-        # pragma: no mutate[case-insensitive] start
+        # pragma: no mutate[case-insensitive] start -- Postgres reads these keywords and unquoted names ignoring case.
         async with self.engine.acquire() as conn:
             rows = await conn.fetch(
                 vetted_sql(
@@ -1161,16 +1137,26 @@ async def _record_texts(
         kind = record["kind"]
         assert isinstance(kind, str)
         values = record["texts"]
-        texts.setdefault(session_id, {})[kinds[kind]] = values
+        held = texts.setdefault(session_id, {})
+        field = kinds[kind]
+        # A renamed class's rows are stored under two kinds: one field reads both.
+        held[field] = (
+            [*from_plain(held[field], list[object]), *from_plain(values, list[object])]
+            if field in held
+            else values
+        )
     return texts
 
 
+# A renamed class's rows keep their former kind until they are rewritten, so its
+# field selects each kind the class is stored under.
 def _record_kinds(filters: Sequence[RowFilter]) -> dict[str, str]:
-    """Return the record kind each record field named in ``filters`` selects."""
+    """Return the field each stored record kind feeds, for the record fields ``filters`` name."""
     return {
-        kind: field
+        name: field
         for field in {canonical_filter_field(f.field) for f in filters}
         if (kind := column_record_kind(field)) is not None
+        for name in stored_names(kind)
     }
 
 

@@ -31,7 +31,7 @@ from typing import Final, TextIO, override
 import queue
 import threading
 
-from trackinizer.sagent.session.types import TurnContext
+from trackinizer.sagent.journal.types import SessionContext
 
 
 __all__ = ["Tail"]
@@ -142,7 +142,7 @@ class Tail[R]:
     def _restart(self) -> None:
         """Drop the dead reader and the queues it shared, ready to rebuild."""
         if self._reader is None:
-            raise ValueError("Expected self._reader is not None.")
+            raise ValueError("No reader thread to restart.")
         self._reader.join()
         self._reader = None
         self._lines = queue.SimpleQueue()
@@ -202,17 +202,17 @@ class Tail[R]:
                 raise item.error
             if item is _ENDED:
                 if self._reader is None:
-                    raise ValueError("Expected self._reader is not None.")
+                    raise ValueError("Reader ended, but no reader thread was started.")
                 self._reader.join()
                 self._ended = True
                 return out
             if isinstance(item, _Signal):
-                raise TypeError("Expected not isinstance(item, _Signal).")
+                raise TypeError(f"Unknown reader signal {item!r}.")
             out.append(self._remembered(item))
 
     def _remembered(self, record: R) -> R:
         """Keep the whole-file properties a rewrite needs, as they are stated."""
-        if isinstance(record, TurnContext) and record.encoding:
+        if isinstance(record, SessionContext) and record.encoding:
             self._encoding = dict(record.encoding)
         return record
 
@@ -234,7 +234,7 @@ class _Pulled[R](StringIO):
         super().__init__()
         self._lines = lines
         self._produced = produced
-        self._asked = False  # pragma: no mutate[truthiness]
+        self._asked = False  # pragma: no mutate[truthiness] -- Only `if self._asked:` reads it, as a truth value.
 
     @override
     def __next__(self) -> str:

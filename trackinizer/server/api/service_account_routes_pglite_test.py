@@ -9,8 +9,10 @@ disabling or deleting an account ends every token it holds.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
+from urllib.parse import urlencode
 
+import asyncio
 import uuid
 
 from fastapi import Response
@@ -18,14 +20,19 @@ from treekle import from_plain
 
 import pytest
 
+from trackinizer.server.api.app import app
 from trackinizer.server.api.conftest import clear_identity_override, patch_state
 from trackinizer.server.auth import TOKEN_PREFIX_LEN, create_api_key
-from trackinizer.server.config import Config
+from trackinizer.server.config import Assistant, Config
 from trackinizer.server.session import SESSION_COOKIE_NAME, set_session_cookie
+from trackinizer.wire import wire_terminals
+from trackinizer.wire.wire_tools import TOOLS_WS_PATH
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from starlette.types import Message
 
     import httpx2
 
@@ -41,12 +48,6 @@ pytestmark = [
 ]
 
 _ACCOUNTS = "/api/admin/service-accounts"
-
-
-@pytest.fixture
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hash secrets at the smallest accepted cost so a test pays no scrypt round."""
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, *staff: str, session: str = "") -> None:
@@ -253,6 +254,31 @@ async def _attempts(
     ]
 
 
+# Through the whole app, not the route function, so its query is read as a server reads it.
+async def _socket_closed(path: str, *, secret: str) -> tuple[int, str]:
+    """Open a WebSocket with ``secret``; return the code and reason it is closed with."""
+    route, _, query = path.partition("?")
+    received: asyncio.Queue[Message] = asyncio.Queue()
+    received.put_nowait({"type": "websocket.connect"})
+    sent: asyncio.Queue[Message] = asyncio.Queue()
+    scope = {
+        "type": "websocket",
+        "path": route,
+        "query_string": query.encode(),
+        "headers": [
+            (b"host", b"testserver"),
+            (b"authorization", f"Bearer {secret}".encode()),
+        ],
+    }
+    await asyncio.wait_for(app(scope, received.get, sent.put), 5)
+    (closed,) = (
+        message
+        for message in (sent.get_nowait() for _ in range(sent.qsize()))
+        if message["type"] == "websocket.close"
+    )
+    return cast(int, closed["code"]), cast(str, closed["reason"])
+
+
 async def test_p1_no_caller_below_admin_can_create_a_service_account_or_mint_its_tokens(
     pglite_route_client: _Client,
     monkeypatch: pytest.MonkeyPatch,
@@ -316,11 +342,7 @@ async def test_p2_a_service_account_never_holds_or_mints_admin(
     assert [r.status_code for r in (by_token_role, above_viewer)] == [403, 403]
     assert await _snapshot(store) == before
     assert (
-        await _scalar(
-            store,
-            "SELECT role FROM users WHERE id = $1",
-            writer_account,
-        )
+        await _scalar(store, "SELECT role FROM users WHERE id = $1", writer_account)
         == "writer"
     )
     # Each of the two roles a service account may hold still mints within it.
@@ -384,11 +406,7 @@ async def test_p4_a_service_key_cannot_mint_re_role_or_revoke_tokens(
     ]
     assert await _snapshot(store) == before
     assert (
-        await _scalar(
-            store,
-            "SELECT role FROM api_keys WHERE id = $1",
-            host_id,
-        )
+        await _scalar(store, "SELECT role FROM api_keys WHERE id = $1", host_id)
         == "writer"
     )
     # Both keys still work, and the service key still reads its own profile and keys.
@@ -500,11 +518,7 @@ async def test_p5_a_domain_pattern_never_gives_a_service_account_staff(
         ["open", "private"],
     )
     assert (
-        await _scalar(
-            store,
-            "SELECT hosted_domain FROM users WHERE id = $1",
-            campaign,
-        )
+        await _scalar(store, "SELECT hosted_domain FROM users WHERE id = $1", campaign)
         is None
     )
 
@@ -589,6 +603,56 @@ async def test_p5_an_admin_cannot_create_an_account_that_holds_more_than_it_does
 
     assert (refused.status_code, open_only.status_code) == (403, 201)
     assert allowed["staff"] is True
+
+
+async def test_p5_an_admin_minted_assistant_key_reaches_no_other_persons_host(
+    pglite_route_client: _Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An admin mints the assistant's key; naming vic, it lists and reaches none of his."""
+    client, store = pglite_route_client
+    patch_state(
+        monkeypatch,
+        "config",
+        Config(
+            staff=("*@example.com",),
+            assistant=Assistant(actor="helper", email="helper@service.invalid"),
+        ),
+    )
+    _, boss = await _admin(store)
+    await _person(store, "vic@other.org")
+    async with store.engine.acquire() as conn:
+        host_id = await conn.fetchval(
+            "INSERT INTO hosts (name, updated_by, owner, role, confirmed_at, facts) "
+            "VALUES ('vicbox', $1, $1, 'personal', now(), $2) RETURNING id",
+            "vic@other.org",
+            {"tools": True},
+        )
+        await conn.execute(
+            "INSERT INTO host_credentials (id, host_id, secret_sha256) "
+            "VALUES ($1, $2, $3)",
+            uuid.uuid4(),
+            host_id,
+            bytes(32),
+        )
+    minted = await _token(client, boss, await _service(client, boss, "helper"))
+    vic = urlencode({"owner": "vic@other.org"})
+
+    listed = await _call(
+        client,
+        "GET",
+        f"{wire_terminals.TERMINAL_HOSTS_PATH}?{vic}",
+        secret=minted,
+    )
+    tools = await _socket_closed(
+        f"{TOOLS_WS_PATH.format(name='vicbox')}?{urlencode({'asker': 'vic@other.org'})}",
+        secret=minted,
+    )
+
+    assert (_json(listed, 200)["hosts"], tools) == (
+        [],
+        (wire_terminals.CLOSE_REFUSED, "Host vicbox not found."),
+    )
 
 
 async def test_p6_disable_stops_every_token_at_once_and_delete_removes_them(

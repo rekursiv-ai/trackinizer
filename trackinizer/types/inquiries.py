@@ -112,12 +112,7 @@ import sys
 
 from treekle import from_plain
 
-from trackinizer.types.columns import (
-    ColumnSpec,
-    Row,
-    column_specs,
-    storage_name,
-)
+from trackinizer.types.columns import ColumnSpec, Row, column_specs, storage_name
 from trackinizer.types.cost import Cost
 
 
@@ -269,10 +264,7 @@ class Inquiry:
     )
     """Where the row sits in its lifecycle; see :data:`Inquiry.Status`."""
 
-    title: str = field(
-        default="",
-        metadata=ColumnSpec(sql_type="TEXT", required=True),
-    )
+    title: str = field(default="", metadata=ColumnSpec(sql_type="TEXT", required=True))
     """The one-line statement of what this inquiry is. Required.
 
     Edited through ``Store.set_title``, which re-embeds inside the same
@@ -280,12 +272,7 @@ class Inquiry:
     emits the change_log mirror columns and populated-iff CHECKs.
     """
 
-    description: str | None = field(
-        default=None,
-        metadata=ColumnSpec(
-            sql_type="TEXT",
-        ),
-    )
+    description: str | None = field(default=None, metadata=ColumnSpec(sql_type="TEXT"))
     """Optional long-form detail; empty when the title says enough."""
 
     labels: tuple[str, ...] | None = field(
@@ -296,10 +283,7 @@ class Inquiry:
 
     marginal_cost: Cost = field(
         default_factory=Cost,
-        metadata=ColumnSpec(
-            flatten=Cost,
-            flatten_prefix="marginal_cost_",
-        ),
+        metadata=ColumnSpec(flatten=Cost, flatten_prefix="marginal_cost_"),
     )
     """The running USD total of every ``Change`` against this row. It never
     rolls up through hierarchy, provenance, or citation edges; the Store's
@@ -312,10 +296,7 @@ class Inquiry:
 
     subscribers: tuple[Actor, ...] | None = field(
         default=None,
-        metadata=ColumnSpec(
-            sql_type="TEXT[]",
-            list_verb_stem="subscriber",
-        ),
+        metadata=ColumnSpec(sql_type="TEXT[]", list_verb_stem="subscriber"),
     )
     """Actors notified on every change to this row. This column is the only
     storage -- there is no separate subscriptions table, and no open/close
@@ -607,12 +588,7 @@ class Issue(Inquiry):
     inherited :attr:`Inquiry.labels`.
     """
 
-    type Kind = Literal[
-        "feature",
-        "bug",
-        "task",
-        "question",
-    ]
+    type Kind = Literal["feature", "bug", "task", "question"]
     """The structured issue categories Trackinizer understands."""
 
     type Priority = int

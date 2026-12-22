@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { availableParallelism } from "node:os";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vitest/config";
 import { APP_BASE } from "./src/base";
@@ -27,13 +27,19 @@ const identity = TRACKINIZER;
 // (src/debug/details.ts) and dist/version.json for the deploy: read at run time,
 // version.json could already name a newer build than the one the tab loaded.
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {
-  cwd: fileURLToPath(new URL(".", import.meta.url)),
+  cwd: import.meta.dirname,
   encoding: "utf8",
 }).trim();
 
 export default defineConfig({
   base: APP_BASE,
-  plugins: [react(), versionJson(), appIdentity(), preloadFirstLoad()],
+  plugins: [
+    react(),
+    versionJson(),
+    appIdentity(),
+    preloadFirstLoad(),
+    capTestWorkers(),
+  ],
   define: { __COMMIT__: JSON.stringify(commit) },
   build: {
     // dist/.vite/manifest.json, from which scripts/bundle-size.ts reads what a
@@ -51,6 +57,7 @@ export default defineConfig({
     // A worker runs many test files; src/testSetup.ts gives each what a fresh
     // worker would.
     isolate: false,
+    // No maxWorkers: capTestWorkers sets it once vitest knows whether it watches.
     // Every test that runs by itself takes under 100 ms warm on x86. One that
     // cannot is tagged `manual`, which skips it unless `npm run test:manual` sets
     // TRACKINIZER_WEB_MANUAL_TESTS and picks the manual tests out; only that run
@@ -88,6 +95,32 @@ export default defineConfig({
     ],
   },
 });
+
+/**
+ * Caps vitest's own worker count at 8, once vitest has resolved whether it watches:
+ * the config file cannot tell, and a count given on the command line stays.
+ */
+export function capTestWorkers(): Plugin {
+  return {
+    name: "trackinizer-cap-test-workers",
+    configureVitest({ vitest }) {
+      vitest.config.maxWorkers ||= testWorkers(availableParallelism(), {
+        watch: vitest.config.watch,
+      });
+    },
+  };
+}
+
+/**
+ * Vitest's own worker count on `cpus` CPUs, at most 8. Its default
+ * (resolveMaxWorkers, which it does not export) is all CPUs but one for a run and
+ * half of them in watch mode: 123 forks and 18.8 GiB on a 124-thread host, against
+ * 3.5 GiB at 8 and no slower. A cap only lowers it: a flat 8 on a 2-vCPU CI runner
+ * timed tests out.
+ */
+export function testWorkers(cpus: number, { watch }: { watch: boolean }): number {
+  return Math.min(8, watch ? Math.max(Math.floor(cpus / 2), 1) : Math.max(cpus - 1, 1));
+}
 
 /** The identity in the page: its name in index.html, and the install manifest, emitted by a build and served by the dev server. */
 function appIdentity(): Plugin {

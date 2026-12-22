@@ -280,7 +280,7 @@ def _sign(valence: object) -> int:
 
 def _rows(value: object, *, width: int) -> list[list[int]]:
     """Return ``value``'s rows, each ``width`` ints, or raise ``ValueError``."""
-    rows = [from_plain(row, list[int]) for row in from_plain(value, list[object])]
+    rows = from_plain(value, list[list[int]])
     for row in rows:
         if len(row) != width:
             raise ValueError(f"row {row} is not {width} ints")

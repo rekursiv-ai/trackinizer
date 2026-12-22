@@ -34,11 +34,7 @@ class TestPureFunctions:
 
 class TestModels:
     def testcanonical_strs_strip_dedup_preserve_order(self) -> None:
-        assert canonical_strs(["a", "b", "a", "  c  ", "b", ""]) == (
-            "a",
-            "b",
-            "c",
-        )
+        assert canonical_strs(["a", "b", "a", "  c  ", "b", ""]) == ("a", "b", "c")
         assert canonical_strs([]) == ()
         assert canonical_strs(["   "]) == ()
 
@@ -54,9 +50,7 @@ class TestModels:
         assert byline_strs([]) == ()
         assert byline_strs(["   "]) == ()
 
-    def test_an_empty_string_or_sequence_is_none_and_anything_else_passes(
-        self,
-    ) -> None:
+    def test_an_empty_string_or_sequence_is_none_and_anything_else_passes(self) -> None:
         assert [empty_optional_to_none(v) for v in ("", "  \n", (), list[str]())] == [
             None,
         ] * 4

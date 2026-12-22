@@ -95,6 +95,11 @@
       "title": "Reason",
       "type": "string"
      },
+     "remote": {
+      "default": false,
+      "title": "Remote",
+      "type": "boolean"
+     },
      "session_id": {
       "format": "uuid",
       "title": "Session Id",
@@ -155,6 +160,14 @@
       "title": "Line",
       "type": "string"
      },
+     "lost": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Lost",
+      "type": "array"
+     },
      "pending": {
       "default": [],
       "items": {
@@ -195,7 +208,7 @@
       "title": "Turn Ended"
      },
      "working": {
-      "description": "Whether anything of the session works: the root, a job, or a child agent.\n\nA process too old to name its jobs and agents works while its root does.",
+      "description": "Whether anything of the session works: the root, a job, or a child agent.\n\nA job that runs until it is stopped is none: it would hold the session\nworking for as long as it lives. A process too old to name its jobs and\nagents works while its root does.",
       "readOnly": true,
       "title": "Working",
       "type": "boolean"
@@ -774,6 +787,11 @@
       "title": "Call Id",
       "type": "string"
      },
+     "runs_until_stopped": {
+      "default": false,
+      "title": "Runs Until Stopped",
+      "type": "boolean"
+     },
      "started": {
       "format": "date-time",
       "title": "Started",
@@ -1000,7 +1018,7 @@
    },
    "ChatView": {
     "additionalProperties": false,
-    "description": "How Chat draws a chat: which view, and what each view shows of it.\n\nA write replaces the whole object, as it does any top-level key.",
+    "description": "How Chat draws a chat: which view, and what each view shows of it.\n\nA write replaces the whole object, as it does any top-level key, and keeps only\nthe options that differ from their defaults.",
     "properties": {
      "density": {
       "default": "auto",
@@ -1012,6 +1030,11 @@
       ],
       "title": "Density",
       "type": "string"
+     },
+     "nested": {
+      "default": false,
+      "title": "Nested",
+      "type": "boolean"
      },
      "output_lines": {
       "anyOf": [
@@ -1044,6 +1067,24 @@
       "default": false,
       "title": "Times",
       "type": "boolean"
+     },
+     "tool_groups": {
+      "default": "folded",
+      "enum": [
+       "open",
+       "folded"
+      ],
+      "title": "Tool Groups",
+      "type": "string"
+     },
+     "tool_label": {
+      "default": "command",
+      "enum": [
+       "command",
+       "description"
+      ],
+      "title": "Tool Label",
+      "type": "string"
      },
      "view": {
       "default": "chat",
@@ -2040,18 +2081,6 @@
     "additionalProperties": false,
     "description": "Enroll a host: the name the daemon will join as.",
     "properties": {
-     "asker": {
-      "anyOf": [
-       {
-        "maxLength": 254,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Asker"
-     },
      "name": {
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
       "title": "Name",
@@ -4153,7 +4182,7 @@
    "InputKind": {
     "enum": [
      "UserMessage",
-     "Halt",
+     "ModelHalt",
      "Command"
     ],
     "type": "string"
@@ -5046,7 +5075,7 @@
    },
    "NewInput": {
     "additionalProperties": false,
-    "description": "What a person posts for the session's root agent.",
+    "description": "What a person posts for the session's root agent or one agent of it, or a stop for every agent.",
     "properties": {
      "id": {
       "format": "uuid",
@@ -5058,6 +5087,12 @@
      },
      "payload": {
       "$ref": "#/components/schemas/JSON-Input"
+     },
+     "recipient": {
+      "default": "",
+      "pattern": "^[A-Za-z0-9_-]{0,64}$",
+      "title": "Recipient",
+      "type": "string"
      }
     },
     "required": [
@@ -5272,7 +5307,7 @@
      },
      "app_bar": {
       "default": "top",
-      "description": "Where the app bar stands: along the top, or down the left side, where it resizes and folds to its icons. A phone keeps it along the top.",
+      "description": "Place the app bar at the top or on the left. On phones it stays at the top.",
       "enum": [
        "top",
        "left"
@@ -5289,7 +5324,7 @@
      },
      "app_bar_pinned": {
       "default": true,
-      "description": "Keep the app bar along the top shown; off, it hides until the pointer nears the top edge.",
+      "description": "Keep the top app bar visible. When this is off, move the pointer to the top edge to show it.",
       "title": "App Bar Pinned",
       "type": "boolean",
       "x-setting": true
@@ -5305,35 +5340,46 @@
      "assistant_prompt": {
       "$ref": "#/components/schemas/AssistantPrompt",
       "default": "sagent",
-      "description": "The native sagent prompt and canvas environment for science chats. Hosted assistant code ignores this legacy-compatible field.",
+      "description": "Prompt for science chats. Hosted assistants ignore this setting.",
       "x-setting": true
      },
      "autofix": {
       "default": true,
-      "description": "Auto-fix the pull requests your agents open or push: when one's checks fail, its run tells the agent to fix them and push. Chat switches it for each pull request.",
+      "description": "Ask agents to fix failing checks and push updates on pull requests they open or update. You can change Auto-fix for each pull request in Chat.",
       "title": "Autofix",
       "type": "boolean",
       "x-setting": true
      },
      "automerge": {
       "default": false,
-      "description": "Turn on GitHub's auto-merge for each pull request your agents open or push: GitHub merges it once its required checks pass and its reviews allow, a draft once it is marked ready. Chat switches it for each pull request.",
+      "description": "Enable GitHub auto-merge for pull requests your agents open or update. GitHub waits for required checks, approvals and drafts marked ready. You can change Auto-merge for each pull request in Chat.",
       "title": "Automerge",
       "type": "boolean",
       "x-setting": true
      },
      "canvas_text_size": {
       "default": 14,
-      "description": "The canvas area's text size in px, every pane beside Chat, 11 to 20, on every display without its own; terminals keep terminal_font_size.",
+      "description": "Canvas text size in pixels (11 to 20). Terminals use terminal_font_size.",
       "maximum": 20.0,
       "minimum": 11.0,
       "title": "Canvas Text Size",
       "type": "integer",
       "x-setting": true
      },
+     "chat_align": {
+      "default": "center",
+      "description": "Where Chat's messages and box stand in a Chat wider than they are: centred, or at its left edge.",
+      "enum": [
+       "center",
+       "left"
+      ],
+      "title": "Chat Align",
+      "type": "string",
+      "x-setting": true
+     },
      "chat_side": {
       "default": "left",
-      "description": "The side of the workbench Chat stands on; the sidebar takes the other.",
+      "description": "Place Chat on the left or right. The sidebar moves to the opposite side.",
       "enum": [
        "left",
        "right"
@@ -5344,7 +5390,7 @@
      },
      "chat_text_size": {
       "default": 13,
-      "description": "Chat's text size in px, its messages and its box, 10 to 24, on every display without its own.",
+      "description": "Text size for Chat messages and the message box in pixels (10 to 24).",
       "maximum": 24.0,
       "minimum": 10.0,
       "title": "Chat Text Size",
@@ -5355,17 +5401,29 @@
       "$ref": "#/components/schemas/ChatView",
       "default": {
        "density": "auto",
+       "nested": false,
        "output_lines": "tool",
        "thinking": false,
        "times": false,
+       "tool_groups": "folded",
+       "tool_label": "command",
        "view": "chat"
       },
-      "description": "How Chat draws a chat: its own lines or the terminal's rows (view), how much of the tool calls shows (density), whether reasoning shows (thinking), how much of a tool's output shows (output_lines), and when each line was written (times).",
+      "description": "Choose Chat or Terminal (view), tool call detail (density), output length (output_lines), whether groups start collapsed (tool_groups) and whether a call's line shows its command or the agent's description (tool_label). Show reasoning summaries (thinking), timestamps (times) and nested chats (nested).",
+      "x-setting": true
+     },
+     "chat_width": {
+      "default": 52,
+      "description": "How wide Chat's messages and box run at most, in characters of Chat's text, 40 to 96.",
+      "maximum": 96.0,
+      "minimum": 40.0,
+      "title": "Chat Width",
+      "type": "integer",
       "x-setting": true
      },
      "cli_folder": {
       "default": "",
-      "description": "The folder Chat's agent starts in on a host of yours, whose skills and AGENTS.md it loads: ~/... under your home, or a full path. Empty for your home directory. Our cloud starts in its own home directory.",
+      "description": "Your agent starts here on your host and loads the folder's skills and AGENTS.md. Use a full path or ~/folder. Leave blank for your home directory. Cloud agents use their own home directory.",
       "maxLength": 1024,
       "pattern": "^([/~][^\\x00-\\x1f\\x7f]*)?$",
       "title": "Cli Folder",
@@ -5403,6 +5461,14 @@
        }
       ],
       "description": "The inquiry you started on the create form and have not created."
+     },
+     "default_host": {
+      "default": "",
+      "description": "Host for the file explorer and paths opened from Chat. Leave blank to use the first host you can browse.",
+      "pattern": "^$|^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Default Host",
+      "type": "string",
+      "x-setting": true
      },
      "dismissed": {
       "default": [],
@@ -5443,7 +5509,7 @@
      "font": {
       "$ref": "#/components/schemas/Font",
       "default": "system",
-      "description": "The app's text face: system, inter, ibm_plex_sans, manrope, source_sans_3, geist, dm_sans, work_sans, public_sans, lato or nunito_sans. Code and terminals keep their monospace; a fixed skin keeps its own face.",
+      "description": "Choose system, inter, ibm_plex_sans, manrope, source_sans_3, geist, dm_sans, work_sans, public_sans, lato or nunito_sans. Code, terminals and fixed skins keep their own fonts.",
       "x-setting": true
      },
      "hide_closed_pulls": {
@@ -5454,14 +5520,14 @@
      },
      "highlight_mentions": {
       "default": true,
-      "description": "Light up the rows the assistant's answers mention.",
+      "description": "Highlight rows the assistant mentions.",
       "title": "Highlight Mentions",
       "type": "boolean",
       "x-setting": true
      },
      "home": {
       "default": "graph",
-      "description": "What a new workspace's canvas opens on: the graph of what is relevant, or an empty tab.",
+      "description": "Open new workspaces with the graph or an empty tab.",
       "enum": [
        "graph",
        "empty"
@@ -5472,11 +5538,25 @@
      },
      "interface_text_size": {
       "default": 14,
-      "description": "The app's text size in px, 11 to 20, on every display without its own.",
+      "description": "App bar text size in pixels (11 to 20).",
       "maximum": 20.0,
       "minimum": 11.0,
       "title": "Interface Text Size",
       "type": "integer",
+      "x-setting": true
+     },
+     "keys_ctrl_c_interrupts": {
+      "default": false,
+      "description": "Press Ctrl+C to interrupt the agent, even on Mac. Ctrl+C still copies selected text and keeps its usual behavior in menus, dialogs and terminals and on links and buttons. \u2318C always copies.",
+      "title": "Keys Ctrl C Interrupts",
+      "type": "boolean",
+      "x-setting": true
+     },
+     "keys_ctrl_p": {
+      "default": true,
+      "description": "Use \u2318P on Mac or Ctrl+P elsewhere for Go to file\u2026 instead of Print. In sent message search (Ctrl+R), Ctrl+P always moves to the next match.",
+      "title": "Keys Ctrl P",
+      "type": "boolean",
       "x-setting": true
      },
      "lens": {
@@ -5509,9 +5589,16 @@
       "$ref": "#/components/schemas/ReadState",
       "description": "The notifications you have read: a boundary time, and changes marked one by one after it."
      },
+     "reduce_motion": {
+      "default": false,
+      "description": "Reduce motion: no slides, fades or animations. Off, the device's own reduce-motion setting still applies.",
+      "title": "Reduce Motion",
+      "type": "boolean",
+      "x-setting": true
+     },
      "scanlines": {
       "default": true,
-      "description": "The Hacker skin's scanlines and glow, as a CRT draws them; off, its text is crisp.",
+      "description": "Show scanlines and glow in the Hacker skin where supported.",
       "title": "Scanlines",
       "type": "boolean",
       "x-setting": true
@@ -5531,7 +5618,7 @@
      },
      "skin": {
       "default": "default",
-      "description": "The app's look: default, or one of the fixed skins, which ignore theme.",
+      "description": "In Trackinizer, choose default to follow the theme or a fixed skin to use its own colors.",
       "enum": [
        "default",
        "retro",
@@ -5559,36 +5646,20 @@
       "type": "array"
      },
      "terminal_colors": {
-      "$ref": "#/components/schemas/TerminalColors",
-      "default": {
-       "background": "#000000",
-       "bold_is_bright": true,
-       "palette": [
-        "#171421",
-        "#c01c28",
-        "#26a269",
-        "#a2734c",
-        "#12488b",
-        "#a347ba",
-        "#2aa1b3",
-        "#d0cfcc",
-        "#5e5c64",
-        "#f66151",
-        "#33d17a",
-        "#e9ad0c",
-        "#2a7bde",
-        "#c061cb",
-        "#33c7de",
-        "#ffffff"
-       ],
-       "text": "#00ff00"
-      },
-      "description": "The browser terminal's colours, which the Hacker skin draws in too: text, background and bold, the 16-colour palette (ANSI 0 to 15), and whether bold text in colours 0 to 7 shows in 8 to 15. GNOME Terminal's Green on black over its GNOME palette until changed.",
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/TerminalColors"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Set text, background, bold and 16 ANSI colors for the browser terminal and Chat's Terminal view. Use null to follow the theme. Light mode replaces dark backgrounds and text colors with GNOME light.",
       "x-setting": true
      },
      "terminal_font_size": {
       "default": "13px",
-      "description": "The browser terminal's font size, in px or pt: 13px, or 16pt.",
+      "description": "Terminal font size in px or pt, for example 13px or 16pt.",
       "pattern": "^[1-9][0-9]?(\\.[0-9])?(px|pt)$",
       "title": "Terminal Font Size",
       "type": "string",
@@ -5596,14 +5667,14 @@
      },
      "terminal_tab_chords": {
       "default": false,
-      "description": "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal tabs instead of reaching the shell (Ctrl+Shift+T, Ctrl+Shift+W and Ctrl+Shift+PageUp/PageDown always do).",
+      "description": "Use Ctrl+T, Ctrl+W and Ctrl+Tab to open, close and switch terminal tabs instead of sending them to the shell. The Shift shortcuts work either way in the installed app.",
       "title": "Terminal Tab Chords",
       "type": "boolean",
       "x-setting": true
      },
      "theme": {
       "default": "dark",
-      "description": "The app's colours: dark, light, or whichever the system uses.",
+      "description": "Choose dark, light or system to match your device.",
       "enum": [
        "dark",
        "light",
@@ -5611,6 +5682,18 @@
       ],
       "title": "Theme",
       "type": "string",
+      "x-setting": true
+     },
+     "theme_colors": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ThemeColors"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Use ground to tint backgrounds, borders and gray text, and accent for buttons, links and selections. Both modes keep the theme's lightness. Use null for theme colors.",
       "x-setting": true
      },
      "unread_tabs": {
@@ -5624,6 +5707,17 @@
       "title": "Unread Tabs",
       "type": "array"
      },
+     "viewed_tabs": {
+      "default": [],
+      "description": "Other people's canvases you opened, by canvas id: each keeps a tab in your bar, on every device, until you close it.",
+      "items": {
+       "maxLength": 100,
+       "type": "string"
+      },
+      "maxItems": 500,
+      "title": "Viewed Tabs",
+      "type": "array"
+     },
      "views": {
       "default": [],
       "description": "Your saved views: a name and the list query each one shows.",
@@ -5633,6 +5727,13 @@
       "maxItems": 200,
       "title": "Views",
       "type": "array"
+     },
+     "watcher": {
+      "default": true,
+      "description": "Use a second agent on the same model to check that your cloud agent follows your instructions. Changes apply the next time a chat starts.",
+      "title": "Watcher",
+      "type": "boolean",
+      "x-setting": true
      },
      "workspaces": {
       "$ref": "#/components/schemas/WorkspacesPreference",
@@ -5829,6 +5930,30 @@
     "title": "RankFilter",
     "type": "object"
    },
+   "ReadHistoryResponse": {
+    "description": "One page of a session's lines or tasks, newest first across its parts.\n\nPaged as a chat scrolls back: the first page holds the newest, and each page\nnames where the one before it ends.",
+    "properties": {
+     "before": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RecordAt"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/ReadRecordsResponse"
+      },
+      "title": "Parts",
+      "type": "array"
+     }
+    },
+    "title": "ReadHistoryResponse",
+    "type": "object"
+   },
    "ReadMetricsResponse": {
     "description": "One page of an experiment's metric points, in ``(key, step)`` order.\n\nPaginated (``limit`` / ``offset`` / ``key``) so a caller never pulls an\narbitrarily large run into memory at once. ``key`` narrows to one metric.",
     "properties": {
@@ -5958,6 +6083,26 @@
     "title": "RecentTurnBody",
     "type": "object"
    },
+   "RecordAt": {
+    "description": "Where a record is in its session: its part, and its position in that part.",
+    "properties": {
+     "idx": {
+      "minimum": 0.0,
+      "title": "Idx",
+      "type": "integer"
+     },
+     "part": {
+      "title": "Part",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "part",
+     "idx"
+    ],
+    "title": "RecordAt",
+    "type": "object"
+   },
    "RecordBody-Input": {
     "description": "One stored IR record, as the wire carries it.\n\n``idx`` is DERIVED from the record's position in its file's normalized\nstream, never counted by the sender: that is what makes a re-fed file\nidempotent rather than duplicated.",
     "properties": {
@@ -6004,6 +6149,13 @@
        }
       ],
       "title": "Model"
+     },
+     "names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "object"
      },
      "payload": {
       "$ref": "#/components/schemas/JSON-Input"
@@ -6079,6 +6231,13 @@
        }
       ],
       "title": "Model"
+     },
+     "names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Names",
+      "type": "object"
      },
      "payload": {
       "$ref": "#/components/schemas/JSON-Output"
@@ -6237,22 +6396,20 @@
       ],
       "title": "Actor"
      },
-     "asker": {
-      "anyOf": [
-       {
-        "maxLength": 254,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Asker"
-     },
      "booked": {
       "anyOf": [
        {
         "$ref": "#/components/schemas/MessageKind"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "extra": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JSON-Input"
        },
        {
         "type": "null"
@@ -9823,6 +9980,18 @@
       "title": "Daemon Outdated",
       "type": "boolean"
      },
+     "last_seen": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Last Seen"
+     },
      "name": {
       "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
       "title": "Name",
@@ -9999,6 +10168,38 @@
      "cols"
     ],
     "title": "TerminalWait",
+    "type": "object"
+   },
+   "ThemeColors": {
+    "additionalProperties": false,
+    "description": "The person's own colours over the theme; one left None is the theme's.",
+    "properties": {
+     "accent": {
+      "anyOf": [
+       {
+        "pattern": "^#[0-9a-f]{6}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Accent"
+     },
+     "ground": {
+      "anyOf": [
+       {
+        "pattern": "^#[0-9a-f]{6}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ground"
+     }
+    },
+    "title": "ThemeColors",
     "type": "object"
    },
    "TokenRole": {
@@ -11612,7 +11813,7 @@
   },
   "/api/artifacts/{artifact_id}/html": {
    "get": {
-    "description": "Serve one HTML Artifact revision as a page: the link an agent shares.\n\nv2 embeds this same URL in its Artifact frame. The ``sandbox`` directive\ngives the page an opaque origin even when opened directly, so its scripts\ncannot read Trackinizer cookies or storage, nor call the API.\n\nAn Artifact the caller may not read answers 404, as a missing one does.\n\nArgs:\n  artifact_id: Canonical Artifact identity for the revision.\n  request: Request carrying the graph Store.\n  identity: Authenticated teammate.\n\nReturns:\n  page: The stored HTML, with the script that answers the canvas's request for\n    a picture, under the sandbox Content Security Policy.",
+    "description": "Serve one HTML Artifact revision as a page: the link an agent shares.\n\nv2 embeds this same URL in its Artifact frame. The ``sandbox`` directive\ngives the page an opaque origin even when opened directly, so its scripts\ncannot read Trackinizer cookies or storage, nor call the API.\n\nAn Artifact the caller may not read answers 404, as a missing one does.\n\nArgs:\n  artifact_id: Canonical Artifact identity for the revision.\n  request: Request carrying the graph Store.\n  identity: Authenticated teammate.\n\nReturns:\n  page: The stored HTML, with the app's scrollbar and the script that answers\n    the canvas's request for a picture, under the sandbox Content Security\n    Policy.",
     "operationId": "read_artifact_html_route_api_artifacts__artifact_id__html_get",
     "parameters": [
      {
@@ -12010,7 +12211,7 @@
   },
   "/api/change_log/stream": {
    "get": {
-    "description": "Stream change ids over SSE.\n\nShares ``iter_sse_events`` with ``/api/web/subscribe`` so both emit\none wire shape; offline catch-up uses ``GET /api/change_log``. A record\nwritten to a session's transcript is streamed only to a caller who reads\nthat session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user identity, viewer-role-gated.\n\nReturns:\n  result: Server-sent events stream emitting change ids.",
+    "description": "Stream change ids over SSE.\n\nShares ``iter_sse_events`` with ``/api/web/subscribe`` so both emit\none wire shape; offline catch-up uses ``GET /api/change_log``. A row's id\nis streamed only to a caller who reads the row, and a record written to a\nsession's transcript only to a caller who reads that session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user identity, viewer-role-gated.\n\nReturns:\n  result: Server-sent events stream emitting change ids.",
     "operationId": "change_log_stream_route_api_change_log_stream_get",
     "responses": {
      "200": {
@@ -14048,7 +14249,7 @@
   },
   "/api/hosts/enroll": {
    "post": {
-    "description": "Register the host if it is new and issue a one-use enrollment token.\n\nA new token supersedes any open one for the same host. An admin enrolls a\nhost that is new, unowned or already theirs, and confirms it; one another person\nowns answers 409 ``host_owned``, naming the owner. A writer may enroll a host\nthat is new, which becomes theirs with the role ``personal`` and stays unconfirmed\nuntil they confirm it in the web app, or one that is already theirs. A remote\nagent service the configuration names, by its name and its account, is confirmed\nas it enrolls: a service account has no web app to confirm it in.\n\nThe configured assistant may name an ``asker``, a writer or admin it answers. The\nhost is then the asker's: personal, confirmed, and theirs to open a terminal on,\nand the token joins only for them. The assistant owns nothing it enrolls.\n\nArgs:\n  body: The host's name, and the asker when the assistant enrolls for one.\n  request: Request carrying the database engine.\n  response: Response, marked ``no-store`` because it carries a secret.\n  identity: Writer principal, recorded as who enrolled the host.\n\nReturns:\n  enrolled: The token, shown once, when it expires, and the host's owner.\n\nRaises:\n  ValidationError: The name is reserved.\n  HostOwnedError: An admin names a host another person owns.\n  HTTPException: 403 when a writer names a host that is not theirs, or anyone\n    but the assistant names an asker, or the asker is no active writer.",
+    "description": "Register the host if it is new and issue a one-use enrollment token.\n\nA new token supersedes any open one for the same host. An admin enrolls a\nhost that is new, unowned or already theirs, and confirms it; one another person\nowns answers 409 ``host_owned``, naming the owner. A writer may enroll a host\nthat is new, which becomes theirs with the role ``personal`` and stays unconfirmed\nuntil they confirm it in the web app, or one that is already theirs. A remote\nagent service the configuration names, by its name and its account, is confirmed\nas it enrolls: a service account has no web app to confirm it in. No caller\nenrolls a host for another person.\n\nArgs:\n  body: The host's name.\n  request: Request carrying the database engine.\n  response: Response, marked ``no-store`` because it carries a secret.\n  identity: Writer principal, recorded as who enrolled the host.\n\nReturns:\n  enrolled: The token, shown once, when it expires, and the host's owner.\n\nRaises:\n  ValidationError: The name is reserved.\n  HostOwnedError: An admin names a host another person owns.\n  HTTPException: 403 when a writer names a host that is not theirs.",
     "operationId": "enroll_host_route_api_hosts_enroll_post",
     "requestBody": {
      "content": {
@@ -14177,7 +14378,7 @@
   },
   "/api/hosts/{host_id}/terminals/wait": {
    "get": {
-    "description": "Hold until the host has a terminal to open, then return it; else ``null``.\n\nThe host's own credential authenticates, as for a heartbeat. The wait is held at\nmost 25 seconds, and its arrival tells the server that the daemon serves terminals.\n\nArgs:\n  host_id: The host.\n  request: Request carrying the database engine and the terminal relay.\n  instance: The daemon instance, which must be the host's current one.\n  wait_sec: How long to hold, clamped to 25 seconds.\n\nReturns:\n  terminal: The next terminal to open, or ``None`` when none came in time.",
+    "description": "Hold until the host has a terminal to open, then return it; else ``null``.\n\nThe host's own credential authenticates, as for a heartbeat. The wait is held at\nmost 25 seconds, and its arrival tells the server that the daemon serves terminals;\none that finds the host not ready moves its owner's host-list version.\n\nArgs:\n  host_id: The host.\n  request: Request carrying the database engine and the terminal relay.\n  instance: The daemon instance, which must be the host's current one.\n  wait_sec: How long to hold, clamped to 25 seconds.\n\nReturns:\n  terminal: The next terminal to open, or ``None`` when none came in time.",
     "operationId": "terminal_wait_route_api_hosts__host_id__terminals_wait_get",
     "parameters": [
      {
@@ -16930,7 +17131,7 @@
   },
   "/api/messages": {
    "post": {
-    "description": "Send a message to one agent of a session, or to the live sessions of a name.\n\nThe front door of ``trax send`` and of AgentSend across sessions. The target is\n``to``, one agent of one session by the session's number or UUID, or ``actor``\n(optionally scoped to ``room``), a routing name the server resolves to the live\nsessions that match. Each live session is sent the text through the agent process\nserving it, which holds it while it starts. Delivery is drop-if-absent -- the\nresponse lists the sessions sent to; an empty list means no agent process serves\na live session the target names now. A send none took and a process refused, as\nlarger than a frame or past what it holds unread, is 409 ``input_refused``.\n\nThe sender is written by the route, never read from the body: the caller's email,\nor ``label#number`` for an agent of another session. A body that names\n``from_session`` must come with a key that session's attached agent process holds\nits socket with, else 403 ``not_its_process``; the session's number then follows\n``from_label``. A key minted for an agent process must name it, and is 403\n``not_its_process`` without. An unknown number or UUID in ``to`` is 404\n``no_session``.\n\nPolicy: only the session's account or opening key may send input; a science\nchat takes a message from whoever may post a line into it, as\n``POST .../inputs`` does. The configured\nassistant may relay for a writer ``asker`` whose account holds the session, on\nthat user's rights alone. Reading a session, sharing an organisation or being\nan admin grants no input rights. Same-account cross-agent messaging remains.\nWhen any live session the target resolves to is one the sender may not message,\nthe whole send is 403 ``session_audience`` and nothing is sent, so a send never\nreports a delivery that did not happen; one to a remote agent the agent policy\nrefuses is answered as it says, the same way.\n\nA browser reaches a science chat through its canvas, so its send to one is refused\nwith 409 (\"Open its canvas to talk to this chat\"); a key's send reaches the chat's\nagent process as it reaches any session's.\n\nA bare ``actor`` (no ``room``) is rejected when the matched session belongs\nto more than one room: a single PTY interleaves every room's messages, so\nthe caller must name the room (``@actor:room``) to give the agent context.\nRetries that reuse the request's ``Idempotency-Key`` return the original\nreceipt without sending again (the send path writes no ``change_log`` row to\ndedup against), but only a delivery that reached at least one live session\nis recorded: an empty send leaves the key unrecorded so a later retry --\nonce the session is live -- still delivers instead of replaying nothing.\n\nArgs:\n  body: The target, the text, the user the assistant sends it for, and an\n    agent's own session, label and booking.\n  request: Starlette request object.\n  identity: Authenticated user (sender is attested, not from body).\n\nReturns:\n  response: The ids of the sessions sent to (empty if none takes messages).",
+    "description": "Send a message to one agent of a session, or to the live sessions of a name.\n\nThe front door of ``trax send`` and of AgentSend across sessions. The target is\n``to``, one agent of one session by the session's number or UUID, or ``actor``\n(optionally scoped to ``room``), a routing name the server resolves to the live\nsessions that match. Each live session is sent the text through the agent process\nserving it, which holds it while it starts. Delivery is drop-if-absent -- the\nresponse lists the sessions sent to; an empty list means no agent process serves\na live session the target names now. A send none took and a process refused, as\nlarger than a frame or past what it holds unread, is 409 ``input_refused``.\n\nThe sender is written by the route, never read from the body: the caller's email,\nor ``label#number`` for an agent of another session. A body that names\n``from_session`` must come with a key that session's attached agent process holds\nits socket with, else 403 ``not_its_process``; the session's number then follows\n``from_label``. A key minted for an agent process must name it, and is 403\n``not_its_process`` without. An unknown number or UUID in ``to`` is 404\n``no_session``. Its ``extra`` reaches the process as a Chat line's does, what it\nnames for the session's own account alone (``handed_input``).\n\nPolicy: only the session's account or opening key may send input; a science\nchat takes a message from whoever may post a line into it, as\n``POST .../inputs`` does. No sender relays for another person. Reading a\nsession, sharing an organisation or being an admin grants no input rights.\nSame-account cross-agent messaging remains.\nWhen any live session the target resolves to is one the sender may not message,\nthe whole send is 403 ``session_audience`` and nothing is sent, so a send never\nreports a delivery that did not happen; one to a remote agent the agent policy\nrefuses is answered as it says, the same way.\n\nA browser reaches a science chat through its canvas, so its send to one is refused\nwith 409 (\"Open its canvas to talk to this chat\"); a key's send reaches the chat's\nagent process as it reaches any session's.\n\nA bare ``actor`` (no ``room``) is rejected when the matched session belongs\nto more than one room: a single PTY interleaves every room's messages, so\nthe caller must name the room (``@actor:room``) to give the agent context.\nRetries that reuse the request's ``Idempotency-Key`` return the original\nreceipt without sending again (the send path writes no ``change_log`` row to\ndedup against), but only a delivery that reached at least one live session\nis recorded: an empty send leaves the key unrecorded so a later retry --\nonce the session is live -- still delivers instead of replaying nothing.\n\nArgs:\n  body: The target, the text, and an agent's own session, label and booking.\n  request: Starlette request object.\n  identity: Authenticated user (sender is attested, not from body).\n\nReturns:\n  response: The ids of the sessions sent to (empty if none takes messages).",
     "operationId": "send_message_route_api_messages_post",
     "requestBody": {
      "content": {
@@ -18078,7 +18279,7 @@
   },
   "/api/sessions/start": {
    "post": {
-    "description": "Open a session: mint an ``AgentSession`` row and return its server id.\n\nThe session ``owner`` doubles as the routing name (``--as``). It is made\nunique among live sessions (suffix on collision); the granted name is the\nowner stamped on the row and is echoed in the response so the run\nadopts whatever it was given.\n\nThe session opens into the audience the caller's key is pinned to, else\n``open``, or ``private`` when ``private`` asks; a pin the caller no longer holds\nis 403 ``audience_not_held``, and so is ``private`` under a pin to ``staff``. A\nresume asked to be ``private`` hides the ``open`` session it re-attaches, as the\nkey that opened it may, and is 409, leaving it as it was, for a ``staff`` one;\nwith ``keep_audience`` it leaves the session in the audience it has, so ``private``\nhides only a session the start mints. A session under the id of a science chat that is not ``open`` takes the chat's\naudience instead, so a chat stays ``private`` or ``staff`` whichever key opens\nits next session; a chat's first session takes ``private`` when the canvas that\nholds the chat chose it (its ``opens_as``). A ``cli_session_id`` of a deleted\nscience chat (``chat:<id>``) is 410 ``chat_deleted``. A science chat's session is\ntitled ``Science chat`` whatever ``title`` says, since every key reads the row and\nonly the chat's members read its lines, and labelled ``science-chat``, so a run that\nstarts under a new ``chat:`` id begins that chat as Chat's own start does.\n\n``attach`` re-opens that session by its id instead: it is live again if it had\nended, its ``cli_session_id`` stays, and the run's file becomes its next part. The\nresponse names it as a fresh start's would. A caller who may not write the\nsession is 403, and so is one a science chat takes no run from: only its opening\nkey, the assistant's or its starter's attach to a chat. An unknown id is 404.\n\n``spawned_by`` names the session whose agent spawned this one, which the caller\nmust write (403 else; 404 for no session). The start re-opens the session already\n``produced_by`` it under ``cli_session_id``, whichever key opened that, else opens\none in its audience; either way it links this one ``produced_by`` it, ``note``\nthe edge's note. An agent process's key starts only such a session, spawned by a\nsession it acts for (``auth.process_reaches``).\n\nArgs:\n  body: Session metadata (title, cli, cli_session_id, attach, started, rooms,\n    account, idempotency_key, private, keep_audience).\n  request: Starlette request object.\n  identity: Authenticated user (email, api_key_id, role).\n\nReturns:\n  response: SessionStartResponse with session id, next event seq (0 for\n    new, or max(seq)+1 for resumed), cli_session_id, granted actor name and\n    audience.",
+    "description": "Open a session: mint an ``AgentSession`` row and return its server id.\n\nThe session ``owner`` doubles as the routing name (``--as``). It is made\nunique among live sessions (suffix on collision); the granted name is the\nowner stamped on the row and is echoed in the response so the run\nadopts whatever it was given.\n\nThe session opens into the audience the caller's key is pinned to, else\n``open``, or ``private`` when ``private`` asks; a pin the caller no longer holds\nis 403 ``audience_not_held``, and so is ``private`` under a pin to ``staff``. A\nresume asked to be ``private`` hides the ``open`` session it re-attaches, as the\nkey that opened it may, and is 409, leaving it as it was, for a ``staff`` one;\nwith ``keep_audience`` it leaves the session in the audience it has, so ``private``\nhides only a session the start mints. A session under the id of a science chat that is not ``open`` takes the chat's\naudience instead, so a chat stays ``private`` or ``staff`` whichever key opens\nits next session; a chat's first session takes ``private`` when the canvas that\nholds the chat chose it (its ``opens_as``). A ``cli_session_id`` of a deleted\nscience chat (``chat:<id>``) is 410 ``chat_deleted``. A science chat's session is\ntitled ``Science chat`` whatever ``title`` says, since every key reads the row and\nonly the chat's members read its lines, and labelled ``science-chat``, so a run that\nstarts under a new ``chat:`` id begins that chat as Chat's own start does.\n\n``attach`` re-opens that session by its id instead: it is live again if it had\nended, its ``cli_session_id`` stays, and the run's file becomes its next part. The\nresponse names it as a fresh start's would. A caller who may not write the\nsession is 403, and so is one a science chat takes no run from: only its opening\nkey, the assistant's or its starter's attach to a chat. An unknown id is 404.\n\n``spawned_by`` names the session whose agent spawned this one, which the caller\nmust write, and, a science chat, may run or serve as its process (403 else; 404\nfor no session). The start re-opens the session already\n``produced_by`` it under ``cli_session_id``, whichever key opened that, else opens\none in its audience; either way it links this one ``produced_by`` it, ``note``\nthe edge's note. A session it mints so takes a tab, opening nothing, in Chat on\neach canvas of the chat it works for, unless it is a chat of its own (a\n``chat:`` id); one it re-opens takes none. An agent process's key starts only\nsuch a session, spawned by a session it acts for (``auth.process_reaches``).\n\nArgs:\n  body: Session metadata (title, cli, cli_session_id, attach, started, rooms,\n    account, idempotency_key, private, keep_audience).\n  request: Starlette request object.\n  identity: Authenticated user (email, api_key_id, role).\n\nReturns:\n  response: SessionStartResponse with session id, next event seq (0 for\n    new, or max(seq)+1 for resumed), cli_session_id, granted actor name and\n    audience.",
     "operationId": "session_start_route_api_sessions_start_post",
     "requestBody": {
      "content": {
@@ -18166,6 +18367,78 @@
     "summary": "Set Session Audience Route"
    }
   },
+  "/api/sessions/{session_id}/download": {
+   "get": {
+    "description": "Answer every part's records as one JSON-lines file, for a person to keep.\n\nThe first line names the session and its parts; each later line is one record\nas ``GET .../records`` serves it, with its ``part``. Bodies are read as a replay\nreads them, so an offloaded body comes back whole; the ciphertext is left out,\nsince no person can use it.\n\nArgs:\n  session_id: AgentSession ID to download.\n  request: FastAPI request (carries auth and store).\n  identity: Authenticated reader.\n  asker: The account the configured assistant reads for.\n  chat: The conversation the configured assistant reads into.\n\nReturns:\n  response: The file, as an attachment named for the session's number.",
+    "operationId": "download_session_route_api_sessions__session_id__download_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Session Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "asker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Asker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "chat",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "uuid",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Chat"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Download Session Route"
+   }
+  },
   "/api/sessions/{session_id}/end": {
    "post": {
     "description": "Close a session atomically, and stop the agent process serving it.\n\n``end_session`` stamps ``ended`` + ``status`` (and backfills\n``cli_session_id`` when given) in one transaction, so a partial\nfailure can never leave a zombie session -- ``ended`` set yet\n``status`` non-terminal. Then its agent process, if one serves it, is stopped as\n``DELETE .../process`` stops one: its socket closes and its key is revoked a\nminute later, so an ended session keeps no agent, tools or key. A process that\nattaches to it again reopens it. A second end on an already-closed session is a 409. A\nsession the caller neither opened nor holds the account of is 403\n``session_audience``. A science chat is closed by a key that may run on it: its\nopening key, the assistant's or its starter's (403 otherwise); its starter may also\nclose it from a browser, which has no key.\n\nArgs:\n  session_id: UUID of the session to close.\n  body: When the session ended, an optional cli_session_id backfill and the\n    audit actor.\n  request: Starlette request object.\n  identity: Authenticated user (audit actor for the change).\n\nReturns:\n  response: SessionEndResponse with session id and committed ended\n    timestamp (original value on idempotent replay).",
@@ -18215,6 +18488,135 @@
      }
     },
     "summary": "Session End Route"
+   }
+  },
+  "/api/sessions/{session_id}/history": {
+   "get": {
+    "description": "Read one page of a session's lines or tasks, newest first across its parts.\n\nWhat a reader holding only a chat's newest records needs of its whole history:\nthe people's lines and answers before them, or its tasks, each with what ended\nit. Served as ``plaintext_only``.\n\nArgs:\n  session_id: AgentSession ID to read from.\n  request: FastAPI request (carries auth and store).\n  identity: Authenticated reader.\n  of: What the page holds (``HistoryOf``).\n  before_part: The part of the record the page ends before, as the newer\n    page's ``before`` names it; with ``before_idx``, or neither for the newest.\n  before_idx: That record's position in its part.\n  limit: How many lines or tasks the page holds, from 1 through 100.\n  asker: The account the configured assistant reads for.\n  chat: The conversation the configured assistant reads into.\n\nReturns:\n  result: The page's records by part, and where the page before it ends.",
+    "operationId": "read_session_history_route_api_sessions__session_id__history_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Session Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "of",
+      "required": true,
+      "schema": {
+       "enum": [
+        "lines",
+        "tasks"
+       ],
+       "title": "Of",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before_part",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Part"
+      }
+     },
+     {
+      "in": "query",
+      "name": "before_idx",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Idx"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "asker",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Asker"
+      }
+     },
+     {
+      "in": "query",
+      "name": "chat",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "uuid",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Chat"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReadHistoryResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Read Session History Route"
    }
   },
   "/api/sessions/{session_id}/inputs": {
@@ -18642,7 +19044,7 @@
     "summary": "Read Session Records Route"
    },
    "post": {
-    "description": "Append one file's records, resolving its part server-side.\n\nThe manifest and the records are stored in one transaction, the manifest\nfirst: it assigns the part number the records are keyed by, and it bounds\nevery reader (``idx < records``). Once it commits, each record it wrote is\npushed to the session's open viewers, as ``GET .../records`` returns it.\n\nA ``sagent`` journal is written only to the session's newest part or a new\none: another process continued the session in a newer part, and an older one\nis refused with 409 ``stale_part``.\n\nArgs:\n  session_id: AgentSession ID to append to.\n  request: FastAPI request (carries auth and store).\n  body: Records and manifest to append.\n  identity: Authenticated writer or viewer who opened this session.\n\nReturns:\n  result: AppendRecordsResponse with row counts.",
+    "description": "Append one file's records, resolving its part server-side.\n\nThe manifest and the records are stored in one transaction, the manifest\nfirst: it assigns the part number the records are keyed by, and it bounds\nevery reader (``idx < records``). Once it commits, each record it wrote is\npushed to the session's open viewers, as ``GET .../records`` returns it.\n\nA ``sagent`` journal is written only to the session's newest part or a new\none: another process continued the session in a newer part, and an older one\nis refused with 409 ``stale_part``. So is a new part from an agent process\nonce one started later for its session has opened the newest: stopped while it\nstill restored the session, it would end the one started in its place.\n\nArgs:\n  session_id: AgentSession ID to append to.\n  request: FastAPI request (carries auth and store).\n  body: Records and manifest to append.\n  identity: Authenticated writer or viewer who opened this session.\n\nReturns:\n  result: AppendRecordsResponse with row counts.",
     "operationId": "append_session_records_route_api_sessions__session_id__records_post",
     "parameters": [
      {
@@ -18890,7 +19292,7 @@
   },
   "/api/terminals/hosts": {
    "get": {
-    "description": "List the caller's own hosts, and their live terminals for a canvas.\n\nA browser or a writer's key lists its own account's hosts. The configured\nassistant names the person it answers as ``owner`` and lists that person's hosts,\nso it offers a terminal only on one they have. It opens none: only the person's\nown browser does.\n\nArgs:\n  request: Request carrying the store and the terminal relay.\n  identity: The owner, by a browser or a key, or the assistant's agent key.\n  canvas: The canvas whose live terminals to list.\n  owner: The person the assistant lists for, a writer or admin; only the\n    assistant may name one.\n\nReturns:\n  hosts: The owner's hosts, newest first, each with whether it can take a\n    terminal now; and ``terminals``, the owner's live terminals opened from\n    ``canvas``.\n\nRaises:\n  HTTPException: 403 ``terminal_forbidden`` for anyone but the assistant naming\n    an ``owner``, an owner who is not a writer, and a server with authentication\n    off.",
+    "description": "List the caller's own hosts, and their live terminals for a canvas.\n\nA browser or a writer's key lists its own account's hosts, and no one else's.\n\nArgs:\n  request: Request carrying the store and the terminal relay.\n  identity: The owner, by a browser or a key.\n  canvas: The canvas whose live terminals to list.\n\nReturns:\n  hosts: The owner's hosts, newest first, each with whether it can take a\n    terminal now; and ``terminals``, the owner's live terminals opened from\n    ``canvas``.\n\nRaises:\n  HTTPException: 403 ``terminal_forbidden`` on a server with authentication off.",
     "operationId": "list_terminal_hosts_route_api_terminals_hosts_get",
     "parameters": [
      {
@@ -18908,22 +19310,6 @@
         }
        ],
        "title": "Canvas"
-      }
-     },
-     {
-      "in": "query",
-      "name": "owner",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "title": "Owner"
       }
      }
     ],
@@ -19082,7 +19468,7 @@
   },
   "/api/variables/{name}": {
    "delete": {
-    "description": "Delete one org-layer variable and, for a secret, its stored value.\n\nArgs:\n  name: The environment-variable name.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal.\n\nReturns:\n  empty: 204 with no body.\n\nRaises:\n  ValidationError: The URL's last segment is not the name.\n  NotFoundError: No such variable.\n  HTTPException: 503 when it is a secret and no secret store is configured.",
+    "description": "Delete one org-layer variable and, for a secret, its stored value.\n\nArgs:\n  name: The environment-variable name.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal.\n\nReturns:\n  empty: 204 with no body.\n\nRaises:\n  NotFoundError: No such variable.\n  HTTPException: 503 when it is a secret and no secret store is configured.",
     "operationId": "delete_variable_route_api_variables__name__delete",
     "parameters": [
      {
@@ -19114,7 +19500,7 @@
     "summary": "Delete Variable Route"
    },
    "put": {
-    "description": "Set one org-layer variable.\n\nA name stored as a secret stays secret: a plain value is refused until the\nvariable is deleted. A plain name may become a secret.\n\nArgs:\n  name: The environment-variable name.\n  body: The value and whether it is secret.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal, recorded as who set it.\n\nReturns:\n  empty: 204 with no body, so a secret is never echoed.\n\nRaises:\n  ValidationError: The URL's last segment is not the name, or the value is\n    too long in UTF-8 or holds a NUL.\n  ConflictError: A plain value for a name stored as a secret.\n  HTTPException: 503 when a secret is sent and no secret store is configured.",
+    "description": "Set one org-layer variable.\n\nA name stored as a secret stays secret: a plain value is refused until the\nvariable is deleted. A plain name may become a secret.\n\nArgs:\n  name: The environment-variable name.\n  body: The value and whether it is secret.\n  request: Request carrying the database engine and secret backend.\n  identity: Admin principal, recorded as who set it.\n\nReturns:\n  empty: 204 with no body, so a secret is never echoed.\n\nRaises:\n  ValidationError: The value is too long in UTF-8 or holds a NUL.\n  ConflictError: A plain value for a name stored as a secret.\n  HTTPException: 503 when a secret is sent and no secret store is configured.",
     "operationId": "put_variable_route_api_variables__name__put",
     "parameters": [
      {
@@ -20289,15 +20675,43 @@
   },
   "/api/web/search_sessions": {
    "get": {
-    "description": "Hybrid session search: the deployment's vector arm + scoped tsvector, RRF-merged.\n\n``mode`` picks the arms: ``fused`` (the default) runs both, ``keyword`` the\nfull-text arm alone, ``vector`` the vector arm alone. The vector arm runs only\nwhen the deployment has one whose model is loaded. Without it the route answers\nwith what is left rather than fail -- a search never loads a model -- and flags\nthe degrade in the response (``degraded: true``, ``semantic: false``).\n\nArgs:\n  request: FastAPI request object for middleware access.\n  q: The search query. Full-text terms feed ``websearch_to_tsquery``.\n  identity: Authenticated user, validated to have viewer role.\n  mode: The arms to run.\n  limit: Maximum merged hits, 1-200.\n  whose: Whose sessions to search, as the feed's ``whose`` says. Unnamed, a\n    person searches their own, as the console opens on them, and the\n    configured assistant every one it reads, since it holds none of the\n    sessions it is asked about.\n  hidden: Search the ``private`` sessions the caller reads too.\n\nReturns:\n  body: ``{\"hits\": [...], \"semantic\": bool, \"degraded\": bool}`` -- each hit\n    carries ``session_id``/``part``/``idx`` (where the console opens),\n    ``title``, ``field``/``chunk``, ``score``, ``source``, ``snippet``. A session\n    whose transcript the caller does not read has no hit.",
+    "description": "Hybrid session search: the deployment's vector arm + scoped tsvector, RRF-merged.\n\n``mode`` picks the arms: ``fused`` (the default) runs both, ``keyword`` the\nfull-text arm alone, ``vector`` the vector arm alone. The vector arm runs only\nwhen the deployment has one whose model is loaded. Without it the route answers\nwith what is left rather than fail -- a search never loads a model -- and flags\nthe degrade in the response (``degraded: true``, ``semantic: false``).\n\nA search takes words (``q``) or a session (``near``), never both. Near a\nsession, the query is the vector of what that session last said: the hits are\nthe records of other sessions nearest it, by the vector arm alone. A session\nthe caller does not read, or one with no vector yet, has no hits. With\n``spawned``, the session is the one ``near`` spawned, at any depth, under that\nCLI session id: an agent names another agent of its run so, knowing its own\nsession's id and the other's CLI id alone. With none such there are no hits.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n  q: The search query. Full-text terms feed ``websearch_to_tsquery``.\n  near: The session to search near, in place of ``q``.\n  spawned: The CLI session id of the session ``near`` spawned, to search\n    near in its place.\n  mode: The arms to run.\n  limit: Maximum merged hits, 1-200.\n  whose: Whose sessions to search, as the feed's ``whose`` says. Unnamed, a\n    person searches their own, as the console opens on them, and the\n    configured assistant every one it reads, since it holds none of the\n    sessions it is asked about.\n  hidden: Search the ``private`` sessions the caller reads too.\n\nReturns:\n  body: ``{\"hits\": [...], \"semantic\": bool, \"degraded\": bool}`` -- each hit\n    carries ``session_id``/``part``/``idx`` (where the console opens),\n    ``title``, ``field``/``chunk``, ``score``, ``source``, ``snippet``. A session\n    whose transcript the caller does not read has no hit.",
     "operationId": "web_search_sessions_api_web_search_sessions_get",
     "parameters": [
      {
       "in": "query",
       "name": "q",
-      "required": true,
+      "required": false,
       "schema": {
+       "default": "",
        "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "near",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "uuid",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Near"
+      }
+     },
+     {
+      "in": "query",
+      "name": "spawned",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Spawned",
        "type": "string"
       }
      },
@@ -20380,7 +20794,7 @@
   },
   "/api/web/subscribe": {
    "get": {
-    "description": "SSE relay of mutated inquiry ids for the SPA.\n\nForwards every ``NOTIFY_CHANNEL`` payload as ``{\"id\": \"<uuid>\"}``\nvia :func:`iter_sse_events` -- shared with ``/api/change_log/stream``\nso both routes emit one wire shape. Gated at ``viewer`` like every\nread route (see the Auth section of ``docs/design.md``). Every subscriber\nsees every mutated id and the SPA decides what to fetch, except that a\nrecord written to a session's transcript is relayed only to a subscriber\nwho reads that session.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n\nReturns:\n  stream: Server-sent events of mutated node ids.",
+    "description": "SSE relay of mutated inquiry ids for the SPA.\n\nForwards every ``NOTIFY_CHANNEL`` payload as ``{\"id\": \"<uuid>\"}``\nvia :func:`iter_sse_events` -- shared with ``/api/change_log/stream``\nso both routes emit one wire shape. Gated at ``viewer`` like every\nread route (see the Auth section of ``docs/design.md``). A subscriber sees\nthe id of every mutated row it reads and the SPA decides what to fetch; a\nrecord written to a session's transcript is relayed only to a subscriber\nwho reads that session. A named ``hosts`` event, its data ``t`` alone, says the\ncaller's own host list changed.\n\nArgs:\n  request: FastAPI request object for middleware access.\n  identity: Authenticated user, validated to have viewer role.\n\nReturns:\n  stream: Server-sent events of mutated node ids.",
     "operationId": "web_subscribe_api_web_subscribe_get",
     "responses": {
      "200": {

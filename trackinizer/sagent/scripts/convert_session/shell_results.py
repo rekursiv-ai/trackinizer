@@ -84,16 +84,16 @@ import shlex
 
 from treekle import from_plain, immutable, mutable
 
-from trackinizer.sagent.scripts.convert_session.udiff import parse_udiff
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     BashResult,
     EditResult,
     LineSpan,
     ReadResult,
     Splice,
-    ToolResult,
+    ToolMessage,
     WriteResult,
 )
+from trackinizer.sagent.scripts.convert_session.udiff import parse_udiff
 
 
 if TYPE_CHECKING:
@@ -189,11 +189,11 @@ class _BashNode(Protocol):
 
 
 def lift_shell_result(
-    result: ToolResult[BashResult, object, object],
+    result: ToolMessage[BashResult, object, object],
     *,
     command: str | None = None,
     succeeded: bool | None = None,
-) -> ToolResult[FileResult, object, object] | None:
+) -> ToolMessage[FileResult, object, object] | None:
     """Return the most-specific file result proved by a shell execution.
 
     Args:
@@ -239,7 +239,7 @@ def lift_shell_result(
     extra["$shell"] = replay
     extra_frozen = immutable(extra)
     if kind == "read":
-        return ToolResult(
+        return ToolMessage(
             context_id=result.context_id,
             timestamp=result.timestamp,
             call_id=result.call_id,
@@ -257,7 +257,7 @@ def lift_shell_result(
         # the file and holds no ``Splice`` rather than claiming content nobody
         # captured. The command that did it rides in ``$shell``, which is what a
         # replay puts back.
-        return ToolResult(
+        return ToolMessage(
             context_id=result.context_id,
             timestamp=result.timestamp,
             call_id=result.call_id,
@@ -270,7 +270,7 @@ def lift_shell_result(
         # The one edit whose new bytes the transcript holds, so it renders as
         # the one-sided diff it is. The file BEFORE the append was never
         # recorded, and a two-sided diff would invent that half.
-        return ToolResult(
+        return ToolMessage(
             context_id=result.context_id,
             timestamp=result.timestamp,
             call_id=result.call_id,
@@ -298,7 +298,7 @@ def lift_shell_result(
         )
     if kind == "patched":
         # The diff arrived inline, so the record states the change itself.
-        return ToolResult(
+        return ToolMessage(
             context_id=result.context_id,
             timestamp=result.timestamp,
             call_id=result.call_id,
@@ -307,7 +307,7 @@ def lift_shell_result(
             result=EditResult(path=path),
             extra=extra_frozen,
         )
-    return ToolResult(
+    return ToolMessage(
         context_id=result.context_id,
         timestamp=result.timestamp,
         call_id=result.call_id,
@@ -318,7 +318,7 @@ def lift_shell_result(
     )
 
 
-def shell_result_for_replay(result: ToolResult) -> ToolResult[BashResult] | None:
+def shell_result_for_replay(result: ToolMessage) -> ToolMessage[BashResult] | None:
     """Recover a lifted shell execution for provider-native replay.
 
     Args:
@@ -352,7 +352,7 @@ def shell_result_for_replay(result: ToolResult) -> ToolResult[BashResult] | None
     )
     stderr = replay.get("stderr")
     exit_code = replay.get("exit_code")
-    return ToolResult(
+    return ToolMessage(
         context_id=result.context_id,
         timestamp=result.timestamp,
         call_id=result.call_id,
@@ -607,11 +607,7 @@ def _quoted_heredoc(script: str) -> tuple[str, str, int] | None:
     # raw lines: ``<<-`` stripped tabs from ``lines``, not from the source.
     raw = script[match.end() :].split("\n")
     end = match.end() + sum(len(line) + 1 for line in raw[:at]) + len(raw[at])
-    return (
-        f"{script[: match.start()]}<< {delimiter}\n{body}{delimiter}\n",
-        body,
-        end,
-    )
+    return (f"{script[: match.start()]}<< {delimiter}\n{body}{delimiter}\n", body, end)
 
 
 # Agents author files this way constantly; 4.6% of 1351 captured claude commands carry a
@@ -637,7 +633,7 @@ def _heredoc_write(parts: Sequence[_BashNode], *, literal: bool) -> MatchedRow |
     operation, path, span = target
     output = documents[0].output
     if isinstance(output, int | str):
-        raise TypeError("Expected not isinstance(output, int | str).")
+        raise TypeError("Redirect operand must be a word, not a descriptor.")
     delimiter = _static_word(output)
     body = documents[0].heredoc
     content = body.value if body is not None else None
@@ -743,7 +739,7 @@ def _single_output(
         return None
     output = redirect.output
     if isinstance(output, int | str):
-        raise TypeError("Expected not isinstance(output, int | str).")
+        raise TypeError("Redirect operand must be a word, not a descriptor.")
     path = _static_word(output)
     return (act, path, output.pos) if path is not None else None
 

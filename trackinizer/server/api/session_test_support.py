@@ -228,11 +228,7 @@ async def seed_session(
             },
         )
     if polled:
-        await store.record_session_seen(
-            session_id,
-            at=datetime.now(UTC),
-            polled=True,
-        )
+        await store.record_session_seen(session_id, at=datetime.now(UTC), polled=True)
     return session_id
 
 
@@ -310,6 +306,7 @@ async def attached_process(
             socket,
             Hello(process_id=uuid.uuid4(), version="test", host=host),
             host_id=None,
+            remote=False,
             allowed=_always,
             key=key,
         ),

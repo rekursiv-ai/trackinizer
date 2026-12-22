@@ -52,24 +52,41 @@ Note: we opted to not use the third-party ``platformdirs`` because we only need
 a very tiny surface: four base directories on Linux, macOS, and Windows.
 """
 
-# house-ignore[xdg-literal] -- This module IS the one place that derives the XDG layout.
+# house-ignore[xdg-literal] -- This module IS the one place for the XDG layout and for browser_caches' vendor paths.
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 import os
+import re
 import sys
 
 
+if TYPE_CHECKING:
+    from collections.abc import Collection
+
+
 __all__ = [
+    "RUNTIME_DIR_VARIABLE",
+    "BaseDir",
     "base_dir_variables",
+    "browser_caches",
     "cache_dir",
+    "chrome_for_testing",
     "config_dir",
     "data_dir",
+    "relocated_base_dir_variables",
     "runtime_dir_variables",
     "state_dir",
 ]
+
+RUNTIME_DIR_VARIABLE: Final = "XDG_RUNTIME_DIR"
+"""The variable naming a login session's runtime folder, which ends with it."""
+
+type BaseDir = Literal["data", "config", "cache", "state"]
+"""A base directory, by the name of the function that resolves it, less ``_dir``."""
 
 
 def data_dir(*, platform: str | None = None) -> Path:
@@ -98,12 +115,12 @@ def data_dir(*, platform: str | None = None) -> Path:
     """
     platform = platform or sys.platform
     if platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")  # noqa: TID251 -- this module IS the userdirs layout.
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
     if xdg_data_home := _env("XDG_DATA_HOME"):
         return Path(xdg_data_home)
     if platform == "darwin":
-        return Path.home() / "Library" / "Application Support"  # noqa: TID251 -- this module IS the userdirs layout.
-    return Path.home() / ".local" / "share"  # noqa: TID251 -- this module IS the userdirs layout.
+        return Path.home() / "Library" / "Application Support"
+    return Path.home() / ".local" / "share"
 
 
 def config_dir(*, platform: str | None = None) -> Path:
@@ -136,7 +153,7 @@ def config_dir(*, platform: str | None = None) -> Path:
         return Path(xdg_config_home)
     if platform == "darwin":
         return data_dir(platform=platform)
-    return Path.home() / ".config"  # noqa: TID251 -- this module IS the userdirs layout.
+    return Path.home() / ".config"
 
 
 def cache_dir(*, platform: str | None = None) -> Path:
@@ -169,8 +186,8 @@ def cache_dir(*, platform: str | None = None) -> Path:
     if xdg_cache_home := _env("XDG_CACHE_HOME"):
         return Path(xdg_cache_home)
     if platform == "darwin":
-        return Path.home() / "Library" / "Caches"  # noqa: TID251 -- this module IS the userdirs layout.
-    return Path.home() / ".cache"  # noqa: TID251 -- this module IS the userdirs layout.
+        return Path.home() / "Library" / "Caches"
+    return Path.home() / ".cache"
 
 
 def state_dir(*, platform: str | None = None) -> Path:
@@ -205,7 +222,84 @@ def state_dir(*, platform: str | None = None) -> Path:
         return Path(xdg_state_home)
     if platform == "darwin":
         return data_dir(platform=platform)
-    return Path.home() / ".local" / "state"  # noqa: TID251 -- this module IS the userdirs layout.
+    return Path.home() / ".local" / "state"
+
+
+# Vendors' rules, not ours: Playwright keeps ``~/Library/Caches`` on macOS whatever
+# ``XDG_CACHE_HOME`` says, so ``cache_dir`` there would look in the wrong place.
+def browser_caches(*, platform: str | None = None) -> dict[str, Path]:
+    """Return where Puppeteer and Playwright keep the browsers they download.
+
+    Args:
+      platform: ``sys.platform`` string; ``None`` reads it at call time.
+
+    Returns:
+      caches: ``PUPPETEER_CACHE_DIR`` and ``PLAYWRIGHT_BROWSERS_PATH``, each the
+        variable's value, else its vendor's default. A child given them finds the
+        same browsers. Not followed, deliberately: Playwright's npm settings
+        ``npm_config_playwright_browsers_path`` and
+        ``npm_package_config_playwright_browsers_path``, and Puppeteer's
+        config-file ``cacheDirectory``. ``PLAYWRIGHT_BROWSERS_PATH=0`` (browsers
+        inside the playwright package) reads as the relative path ``0``.
+
+    References:
+      https://github.com/puppeteer/puppeteer/blob/231e17c901/packages/puppeteer/src/getConfiguration.ts#L162-L165
+      https://github.com/microsoft/playwright/blob/09928942e7/packages/playwright-core/src/server/registry/index.ts#L377-L415
+
+    """
+    platform = platform or sys.platform
+    playwright = (
+        # Playwright's fixed macOS path, not ours.
+        Path.home() / "Library" / "Caches"
+        if platform == "darwin"
+        else cache_dir(platform=platform)
+    )
+    return {
+        # Puppeteer's ``??`` would keep an empty value (the working directory); an
+        # empty variable reads as unset here, as every other one in this module.
+        "PUPPETEER_CACHE_DIR": Path(
+            # Puppeteer's fixed path on every platform, not ours.
+            _env("PUPPETEER_CACHE_DIR") or Path.home() / ".cache" / "puppeteer",
+        ),
+        "PLAYWRIGHT_BROWSERS_PATH": Path(
+            _env("PLAYWRIGHT_BROWSERS_PATH") or playwright / "ms-playwright",
+        ),
+    }
+
+
+def chrome_for_testing(
+    *,
+    platform: str | None = None,
+    machine: str = "",
+) -> Path | None:
+    """Return the newest Chrome for Testing Puppeteer or Playwright downloaded.
+
+    Args:
+      platform: ``sys.platform`` string; ``None`` reads it at call time.
+      machine: The CPU, as ``os.uname().machine`` names it; empty reads the host's.
+
+    Returns:
+      chrome: Its executable, Puppeteer's before Playwright's; ``None`` when there
+        is none, or on Windows.
+
+    """
+    platform = platform or sys.platform
+    caches = browser_caches(platform=platform)
+    for root in (
+        caches["PUPPETEER_CACHE_DIR"] / "chrome",
+        caches["PLAYWRIGHT_BROWSERS_PATH"],
+    ):
+        if not root.is_dir():
+            continue
+        for build in sorted(root.iterdir(), key=_build_order, reverse=True):
+            for chrome in _download_executables(
+                build,
+                platform=platform,
+                machine=machine,
+            ):
+                if chrome.is_file():
+                    return chrome
+    return None
 
 
 def base_dir_variables() -> dict[str, str]:
@@ -235,6 +329,43 @@ def base_dir_variables() -> dict[str, str]:
     }
 
 
+def relocated_base_dir_variables(
+    folder: Path,
+    *,
+    bases: Collection[BaseDir] = ("data", "config", "cache", "state"),
+) -> dict[str, str]:
+    """Return the variables that lay out each of ``bases`` under ``folder``.
+
+    A child process given them keeps its own files in ``folder`` while its ``HOME``
+    stays another's: one that signs in with a login a vendor keeps under ``~``
+    (``~/.codex``), say. Each lies where a ``HOME`` of ``folder`` puts it, and apart
+    from the others, so deleting the cache loses no data or state. Moving some
+    alone keeps the rest the parent's: its own state -- a daemon, its peers --
+    beside the parent's config, data and logins.
+
+    Args:
+      folder: The folder that stands in for ``HOME``.
+      bases: Which base directories move; every one by default.
+
+    Returns:
+      variables: An ``XDG_*_HOME`` per base, as on Linux; and ``LOCALAPPDATA``, as
+        on Windows, when all four move, since Windows reads every one from it.
+
+    """
+    placed: dict[BaseDir, tuple[str, Path]] = {
+        "data": ("XDG_DATA_HOME", folder / ".local" / "share"),
+        "config": ("XDG_CONFIG_HOME", folder / ".config"),
+        "cache": ("XDG_CACHE_HOME", folder / ".cache"),
+        "state": ("XDG_STATE_HOME", folder / ".local" / "state"),
+    }
+    variables = {
+        name: str(path) for base, (name, path) in placed.items() if base in bases
+    }
+    if set(placed) <= set(bases):
+        variables["LOCALAPPDATA"] = str(folder / "AppData" / "Local")
+    return variables
+
+
 def runtime_dir_variables(*, logind: Path = Path("/run/user")) -> dict[str, str]:
     """Return ``XDG_RUNTIME_DIR`` as set now, else the runtime folder logind keeps.
 
@@ -250,14 +381,44 @@ def runtime_dir_variables(*, logind: Path = Path("/run/user")) -> dict[str, str]
         found, as on macOS and Windows.
 
     """
-    if value := _env("XDG_RUNTIME_DIR"):
-        return {"XDG_RUNTIME_DIR": value}
+    if value := _env(RUNTIME_DIR_VARIABLE):
+        return {RUNTIME_DIR_VARIABLE: value}
     if sys.platform in {"darwin", "win32"}:
         return {}
     found = logind / str(os.getuid())
-    return {"XDG_RUNTIME_DIR": str(found)} if found.is_dir() else {}
+    return {RUNTIME_DIR_VARIABLE: str(found)} if found.is_dir() else {}
+
+
+def _download_executables(build: Path, *, platform: str, machine: str) -> list[Path]:
+    """Where a download keeps its executable on ``platform``, likeliest first."""
+    if platform == "darwin":
+        arches = ["chrome-mac-arm64", "chrome-mac-x64"]
+    elif platform.startswith("linux"):
+        arches = ["chrome-linux-arm64", "chrome-linux64"]
+    else:
+        return []
+    # The host's own first; the other still runs on Apple silicon, under Rosetta.
+    if (machine or os.uname().machine) not in {"arm64", "aarch64"}:
+        arches.reverse()
+    if platform == "darwin":
+        # Chromium.app: Playwright's builds from before it shipped Chrome for Testing.
+        return [
+            build / arch / f"{app}.app" / "Contents" / "MacOS" / app
+            for arch in arches
+            for app in ("Google Chrome for Testing", "Chromium")
+        ]
+    return [build / arch / "chrome" for arch in arches]
+
+
+def _build_order(build: Path) -> tuple[list[int], str]:
+    """Order builds by their numbers: as text, version 99 ranks above 100."""
+    # ``re.findall`` returns ``list[Any]``; one group-free pattern finds strings.
+    numbers = cast(list[str], re.findall(r"\d+", build.name))
+    return [int(number) for number in numbers], build.name
 
 
 def _env(name: str) -> str:
     """Return ``name``'s value, or empty when unset: both read as unset, per spec."""
-    return os.environ.get(name, "")  # pragma: no mutate[truthiness]
+    # pragma: no mutate[truthiness] start -- Only truth is read.
+    return os.environ.get(name, "")
+    # pragma: no mutate end

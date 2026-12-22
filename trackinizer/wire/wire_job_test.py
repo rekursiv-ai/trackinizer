@@ -128,7 +128,7 @@ def test_a_submit_holds_a_clean_key_and_the_command() -> None:
         {"gpus": 0},
         {"gpus": 9},
         {"minutes": 0},
-        {"minutes": 361},
+        {"minutes": MAX_MINUTES + 1},
         {"argv": []},
         {"argv": ["a\x00b"]},
         {"label": "x" * 81},
@@ -169,8 +169,8 @@ def test_a_submit_names_its_campaign_by_its_brief_or_none() -> None:
             _submit(campaign=campaign)
 
 
-def test_a_submit_may_ask_for_a_whole_node_for_six_hours_and_no_more() -> None:
-    assert (MAX_GPUS, MAX_MINUTES) == (8, 360)
+def test_a_submit_may_ask_for_a_whole_node_for_two_days_and_no_more() -> None:
+    assert (MAX_GPUS, MAX_MINUTES) == (8, 48 * 60)
     body = _submit(gpus=MAX_GPUS, minutes=MAX_MINUTES)
 
     assert (body.gpus, body.minutes) == (MAX_GPUS, MAX_MINUTES)
@@ -195,10 +195,7 @@ def test_a_node_name_is_a_lowercase_label(name: str) -> None:
     assert _node(name=name).name == name
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["", "-a", "A", "a_b", "a.b", "a" * 64, "a b", "a\n"],
-)
+@pytest.mark.parametrize("name", ["", "-a", "A", "a_b", "a.b", "a" * 64, "a b", "a\n"])
 def test_a_node_name_outside_the_pattern_is_refused(name: str) -> None:
     assert re.fullmatch(NODE_PATTERN, name) is None
     with pytest.raises(pydantic.ValidationError):

@@ -37,13 +37,23 @@ operation. Either way the raw httpx2 exception never escapes the
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Literal, NamedTuple, Self, cast
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from typing import (
+    TYPE_CHECKING,
+    Literal,
+    NamedTuple,
+    Protocol,
+    Self,
+    cast,
+    runtime_checkable,
+)
 from urllib.parse import quote, urlparse
 
 import ipaddress
 import json
 import logging
+import socket
 import threading
 import time
 import uuid
@@ -85,6 +95,7 @@ if TYPE_CHECKING:
         wire_job,
         wire_metrics,
         wire_metrics_query,
+        wire_science_chat,
         wire_session_ir,
         wire_session_relay,
         wire_sessions,
@@ -93,6 +104,7 @@ if TYPE_CHECKING:
         wire_variables,
     )
     from trackinizer.wire.filters import Filter
+    from trackinizer.wire.json_types import JSON
     from trackinizer.wire.wire_capture import CaptureImage
     from trackinizer.wire.wire_code import CodeSnapshot, CodeSnapshotHead
     from trackinizer.wire.wire_daemon import (
@@ -110,13 +122,7 @@ if TYPE_CHECKING:
         ReadReply,
         WorkOffer,
     )
-    from trackinizer.wire.wire_hosts import (
-        Facts,
-        Host,
-        HostDetail,
-        HostLogout,
-        HostRun,
-    )
+    from trackinizer.wire.wire_hosts import Facts, Host, HostDetail, HostLogout, HostRun
     from trackinizer.wire.wire_job import (
         GrantStatus,
         GrantTicket,
@@ -127,14 +133,8 @@ if TYPE_CHECKING:
         StartBody,
         SubmitBody,
     )
-    from trackinizer.wire.wire_metrics import (
-        LogMetricsResponse,
-        MetricPoint,
-    )
-    from trackinizer.wire.wire_metrics_query import (
-        MetricMaskClause,
-        MetricRankRow,
-    )
+    from trackinizer.wire.wire_metrics import LogMetricsResponse, MetricPoint
+    from trackinizer.wire.wire_metrics_query import MetricMaskClause, MetricRankRow
     from trackinizer.wire.wire_session_ir import (
         AppendRecordsResponse,
         ManifestBody,
@@ -194,6 +194,8 @@ else:
     wire_variables = lazy_import("trackinizer.wire.wire_variables")
     # Same lazy-bind for ``wire_capture``: only ``capture_canvas`` touches it.
     wire_capture = lazy_import("trackinizer.wire.wire_capture")
+    # Same lazy-bind for ``wire_science_chat``: only ``share_chat`` touches it.
+    wire_science_chat = lazy_import("trackinizer.wire.wire_science_chat")
     # Same lazy-bind for ``wire_code``: only the code-store methods touch it.
     wire_code = lazy_import("trackinizer.wire.wire_code")
     # Same lazy-bind for ``wire_job``: only the ``job_*`` methods touch it.
@@ -328,12 +330,7 @@ class Client:
         # connection-pool starvation.
         self._http: httpx2.Client = httpx2.Client(
             base_url=self.base_url,
-            timeout=httpx2.Timeout(
-                connect=5.0,
-                read=timeout_sec,
-                write=10.0,
-                pool=5.0,
-            ),
+            timeout=httpx2.Timeout(connect=5.0, read=timeout_sec, write=10.0, pool=5.0),
             # Idle-socket lifetime in the pool. Kept below the smallest upstream
             # idle timeout in the path (Cloudflare's ~100s, Caddy's 2m) so the
             # client is the one that decides when to evict.
@@ -715,32 +712,58 @@ class Client:
           line: One JSON object, without its trailing newline.
 
         """
-        self._check_route("GET", EXPORT_API_PATH)
-        params = {
-            EXPORT_FILTER_PARAM: [
-                json.dumps(
-                    {"field": filt.field, "op": filt.op, "value": filt.value},
-                    separators=(",", ":"),
-                )
-                for filt in selector
-            ],
-        }
+        yield from self._stream_lines(
+            EXPORT_API_PATH,
+            params={
+                EXPORT_FILTER_PARAM: [
+                    json.dumps(
+                        {"field": filt.field, "op": filt.op, "value": filt.value},
+                        separators=(",", ":"),
+                    )
+                    for filt in selector
+                ],
+            },
+        )
+
+    def download_session(self, session_id: uuid.UUID) -> Iterator[str]:
+        """Stream one session's every record as one file, one line at a time.
+
+        Args:
+          session_id: The AgentSession to download.
+
+        Yields:
+          line: The file's header, then one record per line, each without its
+            trailing newline.
+
+        """
+        yield from self._stream_lines(wire_session_ir.session_download_path(session_id))
+
+    # Not retried, unlike :meth:`_request`: a failure part-way would restart the
+    # stream and hand the caller its first lines twice.
+    def _stream_lines(
+        self,
+        path: str,
+        *,
+        params: Mapping[str, list[str]] | None = None,
+    ) -> Iterator[str]:
+        """Yield each non-empty line ``GET path`` answers, as it arrives."""
+        self._check_route("GET", path)
         try:
             with self._http.stream(
-                "GET",
-                EXPORT_API_PATH,
+                "GET",  # pragma: no mutate[case-insensitive] -- Methods are uppercased.
+                path,
                 params=params,
             ) as response:
                 if response.status_code >= 400:
                     _ = response.read()
                     raise ClientError(
-                        f"GET {EXPORT_API_PATH} -> {response.status_code}: "
+                        f"GET {path} -> {response.status_code}: "
                         f"{_truncate(response.text)}",
                         status_code=response.status_code,
                     )
-                yield from (line for line in response.iter_lines() if line)
+                yield from (line for line in _lines(response) if line)
         except httpx2.TransportError as err:
-            raise ClientError(f"GET {EXPORT_API_PATH} failed: {err}") from err
+            raise ClientError(f"GET {path} failed: {err}") from err
 
     def wait_until_ready(
         self,
@@ -811,15 +834,19 @@ class Client:
 
     def search_sessions(
         self,
-        query: str,
+        query: str | uuid.UUID,
         *,
+        spawned: str = "",
         mode: SearchMode = "fused",
         limit: int = 20,
     ) -> dict[str, PlainTree]:
         """Search captured sessions: embeddings + full text, RRF-merged.
 
         Args:
-          query: The search query text.
+          query: The search query text. Or a session: the records of other
+            sessions nearest what it last said, by the vector arm alone.
+          spawned: The CLI session id of a session the ``query`` session spawned,
+            at any depth, to search near in its place.
           mode: ``fused`` runs both arms; ``keyword`` or ``vector`` one alone.
             The server degrades to keyword hits when its vector arm is absent or
             its model not loaded.
@@ -837,7 +864,12 @@ class Client:
                 self.get(
                     where,
                     params={
-                        "q": query,
+                        **(
+                            {"q": query}
+                            if isinstance(query, str)
+                            else {"near": str(query)}
+                        ),
+                        "spawned": spawned,
                         "mode": mode,
                         "limit": limit,
                     },
@@ -1017,10 +1049,7 @@ class Client:
                 payload["idempotency_key"] = str(uuid.uuid4())
             item_bodies.append(payload)
         where = "/api/inquiries/batch"
-        batch_body: dict[str, object] = {
-            "items": item_bodies,
-            "edges": list(edges),
-        }
+        batch_body: dict[str, object] = {"items": item_bodies, "edges": list(edges)}
         if actor is not None:
             batch_body["actor"] = actor
         response = self._request("POST", where, body=batch_body)
@@ -1208,7 +1237,7 @@ class Client:
 
         """
         base = f"/api/edges/{from_id}/{edge_kind}/{to_id}"
-        for field, value in (
+        for annotation, value in (
             ("priority", priority),
             ("note", note),
             ("valence", valence),
@@ -1217,7 +1246,7 @@ class Client:
             if isinstance(value, Absent):
                 continue
             sent = list(value) if isinstance(value, (list, tuple)) else value
-            self.put(f"{base}/{field}", body={"value": sent, "actor": actor})
+            self.put(f"{base}/{annotation}", body={"value": sent, "actor": actor})
 
     def remove_edge(
         self,
@@ -1228,10 +1257,7 @@ class Client:
         actor: Inquiry.Actor,
     ) -> None:
         """Remove edge."""
-        self.delete(
-            f"/api/edges/{from_id}/{edge_kind}/{to_id}",
-            body={"actor": actor},
-        )
+        self.delete(f"/api/edges/{from_id}/{edge_kind}/{to_id}", body={"actor": actor})
 
     def add_subscriber(
         self,
@@ -1930,6 +1956,7 @@ class Client:
         from_label: str = "",
         booked: wire_sessions.MessageKind | None = None,
         key: uuid.UUID | None = None,
+        extra: JSON | None = None,
     ) -> list[uuid.UUID]:
         """Send ``text`` to one agent of a session: ``label#412``, as AgentSend names it.
 
@@ -1943,6 +1970,9 @@ class Client:
           booked: How the sending agent's team booked it.
           key: The ``Idempotency-Key``: a send repeated under it is sent once and
             answered as the first was; a fresh one when ``None``.
+          extra: What a Chat line's ``extra`` holds: the canvas it comes from, which
+            the agent's canvas tools then act on, and app threads' action tokens;
+            the process is handed them from the session's own account alone.
 
         Returns:
           delivered: The session's id when it took the message; empty when nothing
@@ -1960,7 +1990,12 @@ class Client:
         )
         return self._posted_message(
             wire_sessions.SendMessage.model_validate(
-                {"to": to, "text": text, **sender},
+                {
+                    "to": to,
+                    "text": text,
+                    **sender,
+                    **({} if extra is None else {"extra": extra}),
+                },
             ),
             key=key,
         )
@@ -2077,12 +2112,7 @@ class Client:
             )
         return dict(_require_mapping(applied, where))
 
-    def navigate(
-        self,
-        canvas_id: uuid.UUID,
-        *,
-        route: str,
-    ) -> dict[str, PlainTree]:
+    def navigate(self, canvas_id: uuid.UUID, *, route: str) -> dict[str, PlainTree]:
         """Move a canvas's page to ``route``; it is an event, so no revision is read.
 
         Args:
@@ -2171,12 +2201,36 @@ class Client:
         where = f"/api/canvases/{canvas_id}/operations"
         windowed = self.post(
             where,
-            body={
-                "revision": 0,
-                "operation": {"kind": "chat", "hidden": hidden},
-            },
+            body={"revision": 0, "operation": {"kind": "chat", "hidden": hidden}},
         )
         return dict(_require_mapping(windowed, where))
+
+    def share_chat(
+        self,
+        conversation_id: uuid.UUID,
+        email: str,
+        *,
+        writes: bool,
+    ) -> list[str]:
+        """Share a chat this key's account began with ``email``, who writes if ``writes``.
+
+        Only a service account's own key shares by key; any other is refused 403.
+
+        Args:
+          conversation_id: The chat.
+          email: The person.
+          writes: Whether they post into the chat; False reads only.
+
+        Returns:
+          shared_with: The chat's shares after, oldest first.
+
+        """
+        where = wire_science_chat.CHAT_SHARE_PATH.format(
+            conversation_id=conversation_id,
+            email=email,
+        )
+        answer = self._request("PUT", where, params={"writes": writes})
+        return [str(each) for each in _require_list(answer, where)]
 
     def capture_canvas(self, canvas_id: uuid.UUID) -> CaptureImage:
         """Ask the canvas owner's open page for a picture of the canvas.
@@ -2297,10 +2351,7 @@ class Client:
 
     def delete_host(self, name: str) -> None:
         """Unregister a host; the server answers 404 when it is absent."""
-        self._request(
-            "DELETE",
-            wire_hosts.HOST_PATH.format(name=quote(name, safe="")),
-        )
+        self._request("DELETE", wire_hosts.HOST_PATH.format(name=quote(name, safe="")))
 
     def enroll_host(self, name: str) -> EnrollResponse:
         """Register a host if new and issue a one-use enrollment token.
@@ -2428,29 +2479,18 @@ class Client:
             decode=lambda response: (
                 None
                 if response is None
-                else _validate_model(
-                    wire_terminals.TerminalWait,
-                    response,
-                    where,
-                )
+                else _validate_model(wire_terminals.TerminalWait, response, where)
             ),
         )
 
-    def terminal_hosts(
-        self,
-        *,
-        canvas: uuid.UUID | None = None,
-        owner: str | None = None,
-    ) -> TerminalHosts:
+    def terminal_hosts(self, *, canvas: uuid.UUID | None = None) -> TerminalHosts:
         """List the caller's hosts, and the live terminals of one canvas.
 
-        The server answers for the signed-in owner only: an API key is refused,
-        unless it is the configured assistant's, which names the ``owner``.
+        The server answers for the caller's own account alone, by its browser or a
+        writer's key.
 
         Args:
           canvas: The canvas whose live terminals to list; ``None`` lists none.
-          owner: The person whose hosts the assistant lists; ``None`` for the
-            caller's own.
 
         Returns:
           hosts: The caller's hosts, each with whether it can take a terminal
@@ -2458,28 +2498,16 @@ class Client:
 
         """
         where = wire_terminals.TERMINAL_HOSTS_PATH
-        response = self._request(
-            "GET",
-            where,
-            params={"canvas": canvas, "owner": owner},
-        )
+        response = self._request("GET", where, params={"canvas": canvas})
         return _validate_model(wire_terminals.TerminalHosts, response, where)
 
-    def hosts_version(
-        self,
-        *,
-        since: int | None,
-        wait_sec: float,
-        owner: str | None = None,
-    ) -> HostsVersion:
+    def hosts_version(self, *, since: int | None, wait_sec: float) -> HostsVersion:
         """Hold up to ``wait_sec`` for the version of the host list to move.
 
         Args:
           since: The version held; ``None`` answers at once.
           wait_sec: How long the server may hold the request; the read timeout
             exceeds it, or the client would abort the very wait it asked for.
-          owner: The person whose hosts the assistant follows; ``None`` for the
-            caller's own.
 
         Returns:
           version: The version now; ``since`` only when the hold ran out.
@@ -2489,7 +2517,7 @@ class Client:
         response = self._request(
             "GET",
             where,
-            params={"owner": owner, "since": since, "wait_sec": wait_sec},
+            params={"since": since, "wait_sec": wait_sec},
             retry_attempts=1,
             timeout=wire_sessions.held_read_timeout(wait_sec),
         )
@@ -2672,24 +2700,35 @@ class Client:
         """
         where = wire_session_relay.SESSION_LINES_PATH.format(session_id=session_id)
         self._check_route("GET", where)
+        request = self._http.build_request(
+            "GET",  # pragma: no mutate[case-insensitive] -- Methods are uppercased.
+            where,
+            # The read outlasts the server's keep-alive, or a quiet session would end it.
+            timeout=2.5 * wire_session_relay.LINES_PING_SEC,
+            # Never pooled: ``_Shared.end`` shuts its socket down, which broke whatever
+            # request took the connection next once the stream was read to its end.
+            headers={"Connection": "close"},
+        )
         try:
-            with self._http.stream(
-                "GET",  # pragma: no mutate[case-insensitive]
-                where,
-                # The read outlasts the server's keep-alive, or a quiet session
-                # would end it.
-                timeout=2.5 * wire_session_relay.LINES_PING_SEC,
-            ) as response:
-                if response.status_code >= 400:
-                    _ = response.read()
-                    raise ClientError(
-                        f"GET {where} -> {response.status_code}: "
-                        f"{_truncate(response.text)}",
-                        status_code=response.status_code,
-                    )
-                yield _line_frames(response, where=where)
+            # Not ``stream()``, whose exit closes the response at once, under a read
+            # another thread may be in: ``_Shared.end`` closes it.
+            stream = _Shared(response=self._http.send(request, stream=True))
         except httpx2.TransportError as err:
             raise ClientError(f"GET {where} failed: {err}") from err
+        try:
+            response = stream.response
+            if response.status_code >= 400:
+                _ = response.read()
+                raise ClientError(
+                    f"GET {where} -> {response.status_code}: "
+                    f"{_truncate(response.text)}",
+                    status_code=response.status_code,
+                )
+            yield _line_frames(stream, where=where)
+        except httpx2.TransportError as err:
+            raise ClientError(f"GET {where} failed: {err}") from err
+        finally:
+            stream.end()
 
     def wait_session(
         self,
@@ -2790,19 +2829,13 @@ class Client:
         """
         self._request(
             "POST",
-            wire_exec.HOST_EXEC_RESULT_PATH.format(
-                host_id=host_id,
-                exec_id=exec_id,
-            ),
+            wire_exec.HOST_EXEC_RESULT_PATH.format(host_id=host_id, exec_id=exec_id),
             body=result.model_dump(mode="json"),
         )
 
     def revoke_host(self, name: str) -> None:
         """Take a host out of service (admin or owner); 404 when absent."""
-        self._request(
-            "POST",
-            wire_daemon.REVOKE_PATH.format(name=quote(name, safe="")),
-        )
+        self._request("POST", wire_daemon.REVOKE_PATH.format(name=quote(name, safe="")))
 
     def host_runs(self, name: str) -> list[HostRun]:
         """Return the agent processes on the caller's host; 404 for another's."""
@@ -3000,12 +3033,7 @@ class Client:
 
         """
         where = wire_job.JOB_GRANT_PATH.format(job_id=job_id)
-        response = self._request(
-            "GET",
-            where,
-            params={"wait": wait},
-            timeout=wait + 10,
-        )
+        response = self._request("GET", where, params={"wait": wait}, timeout=wait + 10)
         return _validate_secret_model(wire_job.GrantStatus, response, where)
 
     def job_read_grant(self, job_id: int, body: ReadGrantBody) -> GrantTicket:
@@ -3041,12 +3069,7 @@ class Client:
 
         """
         where = wire_job.JOB_GRANT_SERIAL_PATH.format(job_id=job_id, serial=serial)
-        response = self._request(
-            "GET",
-            where,
-            params={"wait": wait},
-            timeout=wait + 10,
-        )
+        response = self._request("GET", where, params={"wait": wait}, timeout=wait + 10)
         return _validate_secret_model(wire_job.GrantStatus, response, where)
 
     def job_start(self, job_id: int, body: StartBody) -> JobView:
@@ -3207,10 +3230,7 @@ class Client:
         """
         self._request(
             "POST",
-            wire_host_job.HOST_JOB_REPORT_PATH.format(
-                host_id=host_id,
-                job_id=job_id,
-            ),
+            wire_host_job.HOST_JOB_REPORT_PATH.format(host_id=host_id, job_id=job_id),
             body=report.model_dump(mode="json"),
         )
 
@@ -3230,10 +3250,7 @@ class Client:
         """
         self._request(
             "POST",
-            wire_host_job.HOST_READ_REPLY_PATH.format(
-                host_id=host_id,
-                read_id=read_id,
-            ),
+            wire_host_job.HOST_READ_REPLY_PATH.format(host_id=host_id, read_id=read_id),
             body=reply.model_dump(mode="json"),
         )
 
@@ -3291,8 +3308,7 @@ class Client:
             self._pending_reads.pop(pending, None)
         return result
 
-    # Only the fields it names: an older server forbids one it does not know, and this
-    # client never names an asker.
+    # Only the fields it names: an older server forbids one it does not know.
     def _posted_message(
         self,
         message: wire_sessions.SendMessage,
@@ -3371,7 +3387,7 @@ class Client:
                 )
                 if attempt == retry_attempts - 1:
                     raise ClientError(f"{method} {path} failed: {err}") from err
-                time.sleep(0.1 * (3.0 ** int(attempt)))  # pyrefly: ignore[unnecessary-type-conversion] -- The stub's type hides the runtime value (numpy/torch scalar or non-str key); the conversion is load-bearing.
+                time.sleep(0.1 * (3.0**attempt))
                 continue
             # Every other transport failure -- connect and write failures, a proxy
             # or protocol refusal -- is wrapped but not retried: a write may
@@ -3392,7 +3408,7 @@ class Client:
                 response.status_code in (500, 502, 503, 504)
                 and attempt < retry_attempts - 1
             ):
-                time.sleep(0.1 * (3.0 ** int(attempt)))  # pyrefly: ignore[unnecessary-type-conversion] -- The stub's type hides the runtime value (numpy/torch scalar or non-str key); the conversion is load-bearing.
+                time.sleep(0.1 * (3.0**attempt))
                 continue
             break
         else:
@@ -3519,10 +3535,74 @@ def _error_code(response: httpx2.Response) -> str:
     return code if isinstance(code, str) else ""
 
 
-def _line_frames(response: httpx2.Response, *, where: str) -> Iterator[ViewerFrame]:
+@dataclass(slots=True, kw_only=True)
+class _Shared:
+    """A response two threads share: a reader reads it, its owner ends it.
+
+    A socket closed under another thread's read frees its number to the next one
+    opened: glibc's netlink socket took it in production, and every name lookup after
+    hung. So whichever of the two is last out of a read closes the socket, and no read
+    starts once the owner ended the stream. The owner never waits on a read: one its
+    wake missed returns only at the read timeout, which each keep-alive restarts.
+    """
+
+    response: httpx2.Response
+    reading: threading.Lock = field(default_factory=threading.Lock)
+    """Held by the reader while it is in a read."""
+
+    ended: threading.Event = field(default_factory=threading.Event)
+    """Set once the owner ended the stream."""
+
+    # Marked ended first, so the read the wake breaks reads as the end it is, not a
+    # failure. The wake reaches the stream's own socket alone: it is never pooled
+    # (``Connection: close``), so no other request holds it.
+    def end(self) -> None:
+        """Close the stream now if no read is in it; else wake the read, which closes it."""
+        self.ended.set()
+        if self.reading.acquire(blocking=False):
+            try:
+                self.response.close()
+            finally:
+                self.reading.release()
+        else:
+            _wake_reader(self.response)
+
+    # A line at a time, a keep-alive's included: a read the wake missed then ends at
+    # the next keep-alive, where one frame's read went on past every keep-alive.
+    def lines(self) -> Iterator[str]:
+        """Yield the stream's lines, each read under ``reading``, until it ends.
+
+        Yields:
+          line: Each line of the stream, a keep-alive's included.
+
+        """
+        lines = _lines(self.response)
+        while True:
+            with self.reading:
+                line = None if self.ended.is_set() else self._next(lines)
+                if self.ended.is_set():
+                    self.response.close()
+            if line is None:
+                return
+            yield line
+
+    # The wake breaks the read it ends: a half-read chunk, or over TLS ``Broken pipe``,
+    # as the gateway logged for each stream it stopped watching.
+    def _next(self, lines: Iterator[str]) -> str | None:
+        """Return the next line; ``None`` at the end, or the end its owner asked for."""
+        try:
+            return next(lines, None)
+        except httpx2.TransportError:
+            if self.ended.is_set():
+                return None
+            raise
+
+
+def _line_frames(stream: _Shared, *, where: str) -> Iterator[ViewerFrame]:
+    """Yield the stream's frames until it ends; close it if its owner ended it mid-read."""
     frames = pydantic.TypeAdapter(wire_session_relay.ViewerFrame)
     try:
-        for data in _sse_data(response.iter_lines()):
+        for data in _sse_data(stream.lines()):
             yield frames.validate_json(data)
     except httpx2.TransportError as error:
         raise ClientError(f"GET {where} failed: {error}") from error
@@ -3530,15 +3610,53 @@ def _line_frames(response: httpx2.Response, *, where: str) -> Iterator[ViewerFra
         raise ClientError(f"{where} returned a malformed payload: {error}") from error
 
 
+@runtime_checkable
+class _NetworkStream(Protocol):
+    """The part of an httpcore network stream that names its socket."""
+
+    def get_extra_info(self, info: str) -> object:
+        """Return the stream's ``info``, such as its ``socket``."""
+        ...
+
+
+# Closing a socket does not wake a recv another thread is blocked in: a reader on a
+# worker thread waited out the 62.5 s read timeout, and its owner with it, joining
+# that reader. A shutdown wakes it with the end of the stream; a socket the stream
+# closed already refuses one.
+def _wake_reader(response: httpx2.Response) -> None:
+    """Shut down the socket under ``response`` so a read blocked on it returns."""
+    stream = response.extensions.get("network_stream")
+    sock = (
+        stream.get_extra_info("socket") if isinstance(stream, _NetworkStream) else None
+    )
+    if isinstance(sock, socket.socket):
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+
+# Not ``response.iter_lines()``: httpx2 2.18 caps a line at 1 MiB, and one record is
+# a line however long it is, so the nightly export failed (2026-12-17). Nor does it
+# split where ``str.splitlines`` would: the server writes JSON with ``ensure_ascii``
+# off, so a record's U+2028 or U+0085 arrives raw, and only ``\n`` ends a line.
+def _lines(response: httpx2.Response) -> Iterator[str]:
+    r"""Yield each line of ``response`` as it arrives, without its ``\n`` or ``\r\n``."""
+    pending = ""
+    for text in response.iter_text():
+        *done, pending = (pending + text).split("\n")
+        yield from (line.removesuffix("\r") for line in done)
+    if pending:
+        yield pending.removesuffix("\r")
+
+
 def _sse_data(lines: Iterator[str]) -> Iterator[str]:
     """Yield the data of each unnamed server-sent event in ``lines``."""
     # A named event is the keep-alive, which carries nothing; a comment has no field.
-    named = False  # pragma: no mutate[truthiness]
+    named = False  # pragma: no mutate[truthiness] -- Only truth matters.
     for line in lines:
         if line.startswith("event:"):
             named = True
         elif not line:
-            named = False  # pragma: no mutate[truthiness]
+            named = False  # pragma: no mutate[truthiness] -- Only truth matters.
         elif line.startswith("data:") and not named:
             yield line.removeprefix("data:").strip()
 

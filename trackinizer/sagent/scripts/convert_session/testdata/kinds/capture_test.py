@@ -49,9 +49,7 @@ def test_record_lines_keeps_only_order_and_payload_witnesses(tmp_path: Path) -> 
         {
             "type": "assistant",
             "uuid": "agent-call",
-            "message": {
-                "content": [None, {"type": "tool_use", "name": "Agent"}],
-            },
+            "message": {"content": [None, {"type": "tool_use", "name": "Agent"}]},
         },
         {
             "type": "user",
@@ -90,15 +88,9 @@ def test_record_lines_keeps_payload_tool_calls_and_results(
         {
             "type": "assistant",
             "uuid": "call",
-            "message": {
-                "content": [{"type": "tool_use", "name": name}],
-            },
+            "message": {"content": [{"type": "tool_use", "name": name}]},
         },
-        {
-            "type": "user",
-            "sourceToolAssistantUUID": "call",
-            "toolUseResult": {},
-        },
+        {"type": "user", "sourceToolAssistantUUID": "call", "toolUseResult": {}},
     ]
     source = tmp_path / "source.jsonl"
     source.write_text("".join(f"{json.dumps(record)}\n" for record in records))
@@ -265,12 +257,7 @@ def test_capture_claude_kinds_reuses_existing_output(
     written = capture_claude_kinds(root, out, turn_sec=1.5, timeout_sec=9)
 
     assert (
-        capture_claude_kinds(
-            tmp_path / "second-root",
-            out,
-            turn_sec=1.5,
-            timeout_sec=9,
-        )
+        capture_claude_kinds(tmp_path / "second-root", out, turn_sec=1.5, timeout_sec=9)
         == written
     )
 

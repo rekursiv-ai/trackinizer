@@ -22,12 +22,7 @@ from trackinizer.wire.wire_sessions import SessionAudienceChange
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("audience", ["open", "private"])
-@pytest.mark.parametrize(
-    "chat",
-    [
-        False,
-    ],
-)
+@pytest.mark.parametrize("chat", [False])
 async def test_owner_visibility_forwards_audit_and_chat_fanout(
     monkeypatch: pytest.MonkeyPatch,
     audience: Literal["open", "private"],
@@ -48,12 +43,7 @@ async def test_owner_visibility_forwards_audit_and_chat_fanout(
     request = Request(
         {
             "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(
-                    store=store,
-                    config=Config(),
-                ),
-            ),
+            "app": SimpleNamespace(state=SimpleNamespace(store=store, config=Config())),
             "state": {},
         },
     )
@@ -112,9 +102,7 @@ async def test_visibility_refuses_before_mutation(
     request = Request(
         {
             "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store, config=Config()),
-            ),
+            "app": SimpleNamespace(state=SimpleNamespace(store=store, config=Config())),
         },
     )
     monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
@@ -157,9 +145,7 @@ async def test_visibility_translates_store_refusals(
     request = Request(
         {
             "type": "http",
-            "app": SimpleNamespace(
-                state=SimpleNamespace(store=store, config=Config()),
-            ),
+            "app": SimpleNamespace(state=SimpleNamespace(store=store, config=Config())),
             "state": {},
         },
     )

@@ -204,10 +204,7 @@ async def _post(
     )
 
 
-async def _times(
-    store: Store,
-    row_id: uuid.UUID,
-) -> tuple[dt.datetime, dt.datetime]:
+async def _times(store: Store, row_id: uuid.UUID) -> tuple[dt.datetime, dt.datetime]:
     """Read back one row's ``created`` and ``modified``."""
     row = await store.get_inquiry(row_id)
     assert row is not None

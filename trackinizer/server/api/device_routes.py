@@ -27,6 +27,7 @@ from uuid import UUID
 
 import hashlib
 import os
+import re
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -35,10 +36,7 @@ from treekle import from_plain
 from trackinizer.server.api._deps import auth_is_disabled, hosts_changed
 from trackinizer.server.api._origin import is_strictly_same_origin
 from trackinizer.server.api._routes_shared import request_engine
-from trackinizer.server.api.daemon_routes import (
-    claim_host,
-    issue_enrollment,
-)
+from trackinizer.server.api.daemon_routes import claim_host, issue_enrollment
 from trackinizer.server.api.device_limits import (
     device_code_requests,
     device_wrong_entries,
@@ -157,7 +155,7 @@ async def device_code_route(
             "INSERT INTO device_logins "
             "(device_sha256, user_code, client, hostname, host, expires_at) "
             "VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
-            _digest(device_code),
+            hashlib.sha256(device_code.encode()).digest(),
             user_code,
             body.client,
             body.hostname,
@@ -210,7 +208,7 @@ async def device_token_route(
             "COALESCE(last_polled_at > now() - make_interval(secs => $2), false) "
             "AS too_soon FROM device_logins "
             "WHERE device_sha256 = $1 AND expires_at > now() FOR UPDATE",
-            _digest(body.device_code),
+            hashlib.sha256(body.device_code.encode()).digest(),
             DEVICE_POLL_SEC,
         )
         if row is None:
@@ -290,7 +288,8 @@ async def device_approve_route(
 
     Raises:
       HTTPException: As ``lookup``, and 403 ``device_host_needs_writer`` for a
-        viewer and 403 for a host that is not theirs.
+        viewer and 403 ``device_host_owned`` for a host that is not theirs, which
+        says how to connect under a name of their own.
 
     """
     _require_person(request, identity)
@@ -301,17 +300,25 @@ async def device_approve_route(
                 raise _refused(
                     403,
                     code="device_host_needs_writer",
-                    message="enrolling a host needs the writer role",
+                    message="You need the writer role to connect a host.",
                 )
-            await claim_host(
-                conn,
-                name=login.host,
-                email=identity.email,
-                admin=False,
-                # The person is at their browser and has seen the host's name: this
-                # is the confirmation a key could not give.
-                confirmed=True,
-            )
+            try:
+                await claim_host(
+                    conn,
+                    name=login.host,
+                    email=identity.email,
+                    admin=False,
+                    # The person is at their browser and has seen the host's name:
+                    # this is the confirmation a key could not give.
+                    confirmed=True,
+                )
+            # Its one refusal: the name is another person's host.
+            except HTTPException as refused:
+                raise _host_taken(
+                    login.host,
+                    hostname=login.hostname,
+                    email=identity.email,
+                ) from refused
         await _decide(conn, login=login, status="approved", identity=identity)
     if login.host is not None:
         hosts_changed(request, owner=identity.email)
@@ -340,11 +347,6 @@ async def device_deny_route(
         await _decide(conn, login=login, status="denied", identity=identity)
 
 
-def _digest(device_code: str) -> bytes:
-    """Return the SHA-256 the row keeps of a poll secret."""
-    return hashlib.sha256(device_code.encode()).digest()
-
-
 # Only a person's session decides. With authentication off every caller is a synthetic
 # admin, and a rebound web page would pass the origin check. The lock comes last, so a
 # refused caller learns nothing about the count. It counts the entry before the code is
@@ -361,13 +363,13 @@ def _require_person(request: Request, identity: AuthIdentity) -> None:
         raise _refused(
             403,
             code="device_forbidden",
-            message="a login is approved by a signed-in person in their own browser",
+            message="Sign in from your browser to approve this request.",
         )
     if not device_wrong_entries(request).reserve(identity.user_id):
         raise _refused(
             429,
             code="device_locked",
-            message="too many wrong codes; try again in ten minutes",
+            message="Too many attempts. Try again in 10 minutes.",
         )
 
 
@@ -389,7 +391,7 @@ async def _open_login(
         raise _refused(
             404,
             code="device_code_unknown",
-            message="that code is not open; check it, or start the login again",
+            message="This code is invalid or expired. Check it or request a new one.",
         )
     device_wrong_entries(request).forgive(identity.user_id)
     login = from_plain(dict(row), _Login)
@@ -397,7 +399,7 @@ async def _open_login(
         raise _refused(
             409,
             code="device_already_decided",
-            message="this login was already decided",
+            message="This request was already approved or denied.",
         )
     return login
 
@@ -444,23 +446,13 @@ async def _issue(conn: Conn, *, login: _Login) -> DeviceToken:
     await conn.execute("DELETE FROM device_logins WHERE id = $1", login.id)
     return DeviceToken(
         status="approved",
-        issued=IssuedKey(
-            api_key=secret,
-            role=role,
-            email=email,
-            host_token=host_token,
-        ),
+        issued=IssuedKey(api_key=secret, role=role, email=email, host_token=host_token),
     )
 
 
 # The approval made the host theirs; it is read again here because the token cannot
 # be stored, and a host deleted since is not enrolled again.
-async def _enrollment_token(
-    conn: Conn,
-    *,
-    host: str,
-    email: str,
-) -> tuple[str, UUID]:
+async def _enrollment_token(conn: Conn, *, host: str, email: str) -> tuple[str, UUID]:
     """Return a one-use token for the approver's host and its id, or refuse if it is gone."""
     host_id = await conn.fetchval(
         "SELECT id FROM hosts WHERE name = $1 AND owner = $2 FOR UPDATE",
@@ -516,6 +508,23 @@ class _Login:
 # A public route that inserts a row per request needs a ceiling. Codes live ten
 # minutes, so this bounds the table at a few thousand even under a flood.
 _MAX_OPEN_CODES: Final = 1_000
+
+
+def _host_taken(host: str, *, hostname: str, email: str) -> HTTPException:
+    """Return the refusal of a login whose host is another person's, saying what to do."""
+    # The person's login name on that computer is unknown here; their email's is not.
+    # The program that asked says the command itself once the login is denied.
+    local = re.sub(r"[^a-z0-9]+", "-", email.partition("@")[0].lower()).strip("-")
+    suggested = f"{host}-{local}"[:63].rstrip("-")
+    return _refused(
+        403,
+        code="device_host_owned",
+        message=(
+            f"Another account owns {host}. If it is yours, sign in with that "
+            "account and approve the request. Otherwise, reconnect "
+            f"{hostname or 'that computer'} with a different name, such as {suggested}."
+        ),
+    )
 
 
 def _refused(status_code: int, *, code: str, message: str) -> HTTPException:

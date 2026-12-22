@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import fields
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, call
 
@@ -15,14 +16,14 @@ from treekle import MutablePlainTree, json_loads
 import pytest
 
 from trackinizer.lib.userdirs import base_dir_variables
-from trackinizer.sagent.session import jsonl
-from trackinizer.sagent.session.jsonl import (
+from trackinizer.sagent.journal import jsonl
+from trackinizer.sagent.journal.jsonl import (
     JournalInUseError,
     JsonlJournal,
     read_record,
     record_line,
 )
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     AssistantMessage,
     BashResult,
     ContextClear,
@@ -30,7 +31,7 @@ from trackinizer.sagent.session.types import (
     ReadResult,
     Thinking,
     ToolCall,
-    ToolResult,
+    ToolMessage,
     UserMessage,
 )
 
@@ -53,7 +54,7 @@ async def test_a_record_is_stored_as_one_line_its_fields_in_order(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "s.jsonl"
-    record = UserMessage(timestamp="t", content="hi")
+    record = UserMessage(timestamp=datetime(2026, 11, 19, tzinfo=UTC), content="hi")
     async with JsonlJournal(path) as journal:
         journal.append(record)
     (line,) = path.read_bytes().splitlines(keepends=True)
@@ -68,10 +69,24 @@ async def test_a_record_is_stored_as_one_line_its_fields_in_order(
 def test_a_line_written_with_every_field_reads_the_same() -> None:
     """Journals written before defaults were left out still resume."""
     line = (
-        b'{"py/object": "UserMessage", "context_id": null, "timestamp": "t",'
+        b'{"py/object": "UserMessage", "context_id": null,'
+        b' "timestamp": "2026-11-19T00:00:00+00:00",'
         b' "content": "hi", "attachments": [], "extra": {}}'
     )
-    assert read_record(line) == UserMessage(timestamp="t", content="hi")
+    assert read_record(line) == UserMessage(
+        timestamp=datetime(2026, 11, 19, tzinfo=UTC),
+        content="hi",
+    )
+
+
+def test_a_line_s_time_is_written_back_as_the_line_spelled_it() -> None:
+    """A journal written before a time was a ``datetime`` is rewritten byte for byte."""
+    for spelled in ("2026-11-19T02:03:04-08:00", "2026-11-19T10:03:04.000Z", "soon"):
+        line = (
+            b'{"py/object": "UserMessage", "timestamp": "%b", "content": "hi",'
+            b' "extra": {}}\n' % spelled.encode()
+        )
+        assert record_line(read_record(line)) == line
 
 
 def test_a_line_naming_openai_s_reasoning_in_extra_reads_its_sealer() -> None:
@@ -343,10 +358,7 @@ async def test_a_record_with_a_field_this_sagent_lacks_is_kept_as_incomplete(
     with path.open("a") as file:
         file.write(newer + "\n")
     async with JsonlJournal(path) as journal:
-        assert list(journal) == [
-            UserMessage(content="a"),
-            IncompleteRecord(text=newer),
-        ]
+        assert list(journal) == [UserMessage(content="a"), IncompleteRecord(text=newer)]
 
 
 @pytest.mark.asyncio
@@ -388,9 +400,7 @@ def test_reversed_lines_join_chunk_seams_and_preserve_utf8() -> None:
     seeking = Mock(return_value=(1 << 20) + 3)
     stream = Mock(read=reading, seek=seeking)
     entering, leaving = Mock(return_value=stream), Mock(return_value=False)
-    opened = Mock(
-        return_value=MagicMock(__enter__=entering, __exit__=leaving),
-    )
+    opened = Mock(return_value=MagicMock(__enter__=entering, __exit__=leaving))
     path = Mock(spec=Path, open=opened)
 
     assert list(jsonl._reversed_lines(path)) == [b"b", "é".encode(), b"a"]
@@ -529,7 +539,7 @@ def test_a_journal_s_former_record_names_are_renamed_and_the_rest_kept_byte_for_
     path = tmp_path / "session.jsonl"
     # ``ReadResult`` is a result class now and was a record's name before: a line
     # that holds the result class is current and must be kept.
-    current = ToolResult(call_id="r", state="done", result=ReadResult(path="/a.py"))
+    current = ToolMessage(call_id="r", state="done", result=ReadResult(path="/a.py"))
     kept = record_line(UserMessage(content="hi")) + record_line(current)
     old = b'{"py/object": "ShellCommandResult", "call_id": "c", "stdout": "x"}\n'
     older = b'{"py/object": "FileReadResult", "call_id": "d", "path": "/a.py"}\n'
@@ -545,10 +555,10 @@ def test_a_journal_s_former_record_names_are_renamed_and_the_rest_kept_byte_for_
         kept
         + unread
         + record_line(
-            ToolResult(call_id="c", state="done", stdout=("x",), result=BashResult()),
+            ToolMessage(call_id="c", state="done", stdout=("x",), result=BashResult()),
         )
         + record_line(
-            ToolResult(call_id="d", state="done", result=ReadResult(path="/a.py")),
+            ToolMessage(call_id="d", state="done", result=ReadResult(path="/a.py")),
         )
         + b"torn\n"
     )

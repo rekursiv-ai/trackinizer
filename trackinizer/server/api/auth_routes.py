@@ -152,9 +152,7 @@ async def profile_route(
         "last_login": iso_format(last_login),
         "preferences": stored_preferences(
             None if row is None else row["preferences"],
-        ).model_dump(
-            mode="json",
-        ),
+        ).model_dump(mode="json"),
         "api_key_id": None if identity.api_key_id is None else str(identity.api_key_id),
         "host": from_plain(host, str, default=None),
         "read_audiences": _names(identity.read_audiences),
@@ -337,7 +335,7 @@ async def revoke_token_route(
             key_id=key_id,
         ) and await revoke_api_key(conn, key_id=key_id, user_id=identity.user_id)
     if not revoked:
-        raise HTTPException(status_code=404, detail="token not found")
+        raise HTTPException(status_code=404, detail="Token not found.")
     # The verified-bearer cache would otherwise keep honoring this key for up
     # to VERIFIED_BEARER_TTL_SEC, so a revoke would not take effect until the
     # entry expired. Keyed on the revoked key, not the caller: the caller's
@@ -393,7 +391,7 @@ async def set_token_role_route(
         except RoleCeilingError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not updated:
-        raise HTTPException(status_code=404, detail="token not found")
+        raise HTTPException(status_code=404, detail="Token not found.")
     # The cached entry carries the OLD role; without this a demotion would
     # not bind until the TTL expired.
     get_store(request).forget_bearer_identity_for_key(key_id)

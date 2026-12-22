@@ -79,16 +79,17 @@ async def test_a_process_runs_until_it_has_exited(
     ],
     ids=["proc", "kill"],
 )
-@pytest.mark.skipif(
-    sys.platform == "darwin" and sys.version_info < (3, 13),
-    reason="macOS has os.waitid only from Python 3.13",
-)
 def test_an_unreaped_zombie_runs_only_where_its_state_is_unreadable(
     proc: Path,
     counted: bool,
 ) -> None:
     """It only waits for its parent to collect it, which ``kill(pid, 0)`` cannot tell."""
-    pid = os.posix_spawn("/bin/true", ["/bin/true"], os.environ)
+    # In the body, not a skipif marker: ty narrows ``os.waitid`` only on this
+    # check, so a marker brings back its missing-attribute warning on macOS.
+    if sys.platform == "darwin" and sys.version_info < (3, 13):
+        pytest.skip("macOS has os.waitid only from Python 3.13")
+    # The interpreter, not ``/bin/true``: macOS has ``true`` only in ``/usr/bin``.
+    pid = os.posix_spawn(sys.executable, [sys.executable, "-c", ""], os.environ)
     try:
         _ = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
         assert running(pid, proc=proc) == counted
@@ -101,9 +102,11 @@ async def test_a_name_holding_a_parenthesis_does_not_hide_the_state(
     tmp_path: Path,
 ) -> None:
     """``/proc``'s ``stat`` puts the name in parentheses, and a name may hold ``) Z``."""
+    # Linux names a process after the file it ran. Not ``sleep``: a multicall
+    # coreutils (uutils) exits at once when run under another name.
     program = tmp_path / "x) Z"
-    program.symlink_to("/bin/sleep")
-    child = await asyncio.create_subprocess_exec(str(program), "60")
+    program.symlink_to(sys.executable)
+    child = await asyncio.create_subprocess_exec(str(program), "-c", _SLEEP)
     try:
         assert running(child.pid)
     finally:
@@ -242,10 +245,11 @@ async def test_a_pid_is_read_once_its_file_holds_one(
     reading = asyncio.create_task(written_pid(path))
     await polls.after(1)
     path.write_text("")
-    await polls.after(polls.count + 1)
+    await polls.after(len(polls.waited) + 1)
     assert not reading.done()
     path.write_text("4242\n")
     assert await asyncio.wait_for(reading, timeout=0.5) == 4242
+    assert set(polls.waited) == {0.01}
 
 
 @pytest.mark.asyncio
@@ -381,8 +385,7 @@ def test_a_process_on_a_terminal_names_it_and_a_daemon_has_none() -> None:
         deadline = time.monotonic() + 10
         while controlling_terminal(on_terminal.pid) is None:
             assert time.monotonic() < deadline
-            # The child's terminal is set by another process; nothing signals it.
-            time.sleep(0.01)  # house-ignore[sleep] -- See above.
+            time.sleep(0.01)  # house-ignore[sleep] -- No event marks the change.
         assert controlling_terminal(on_terminal.pid) == os.ttyname(follower)
     finally:
         for process in (daemon, on_terminal):
@@ -401,6 +404,19 @@ def test_a_terminal_its_input_does_not_name_is_given_by_device_number(
     tty = os.makedev(136, 5)
     (tmp_path / "42" / "stat").write_text(f"42 (a) b) S 1 42 42 {tty} 42 0\n")
     assert controlling_terminal(42, proc=tmp_path) == "tty 136:5"
+
+
+def test_a_process_with_no_terminal_has_none_and_one_named_on_its_input_is_that(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7" / "stat").write_text("7 (a) S 1 7 7 0 7 0\n")
+    assert controlling_terminal(7, proc=tmp_path) is None
+    (tmp_path / "8" / "fd").mkdir(parents=True)
+    tty = os.makedev(136, 5)
+    (tmp_path / "8" / "stat").write_text(f"8 (a) S 1 8 8 {tty} 8 0\n")
+    (tmp_path / "8" / "fd" / "0").symlink_to("/dev/pts/5")
+    assert controlling_terminal(8, proc=tmp_path) == "/dev/pts/5"
 
 
 def test_a_held_lock_is_locked_until_its_holder_lets_go(tmp_path: Path) -> None:
@@ -548,22 +564,21 @@ def _kill_noting(
 
 
 class _Polls:
-    """Stands in for ``pids``' wait between reads, counting each read that found nothing."""
+    """Stands in for ``pids``' wait between reads, noting each read that found nothing."""
 
     def __init__(self) -> None:
-        self.count = 0
+        self.waited: list[float] = []
         self._polled = asyncio.Event()
 
     async def sleep(self, seconds: float) -> None:
-        del seconds
-        self.count += 1
+        self.waited.append(seconds)
         self._polled.set()
         await asyncio.sleep(0)
 
     async def after(self, count: int) -> None:
         """Return once ``count`` reads have found nothing."""
         async with asyncio.timeout(5):
-            while self.count < count:
+            while len(self.waited) < count:
                 self._polled.clear()
                 _ = await self._polled.wait()
 

@@ -171,7 +171,7 @@ async def admin_set_user_role_route(
             body.role,
         )
         if not result.endswith(" 1"):
-            raise HTTPException(status_code=404, detail="user not found")
+            raise HTTPException(status_code=404, detail="User not found.")
         await get_store(request).access_policy.on_user(
             conn,
             email=email,
@@ -217,7 +217,7 @@ async def admin_disable_user_route(
             user_id,
         )
         if not result.endswith(" 1"):
-            raise HTTPException(status_code=404, detail="user not found")
+            raise HTTPException(status_code=404, detail="User not found.")
         await conn.execute(
             "UPDATE api_keys SET revoked_at = clock_timestamp() "
             "WHERE user_id = $1 AND revoked_at IS NULL",
@@ -257,7 +257,7 @@ async def admin_enable_user_route(
             user_id,
         )
     if not result.endswith(" 1"):
-        raise HTTPException(status_code=404, detail="user not found")
+        raise HTTPException(status_code=404, detail="User not found.")
     return {"ok": True, "status": "active"}
 
 
@@ -289,7 +289,7 @@ async def admin_reset_preferences_route(
             user_id,
         )
     if not result.endswith(" 1"):
-        raise HTTPException(status_code=404, detail="user not found")
+        raise HTTPException(status_code=404, detail="User not found.")
     return Response(status_code=204)
 
 
@@ -330,7 +330,7 @@ async def admin_remove_user_route(
         await _refuse_last_admin_loss(conn, user_id)
         result = await conn.execute("DELETE FROM users WHERE id = $1", user_id)
         if not result.endswith(" 1"):
-            raise HTTPException(status_code=404, detail="user not found")
+            raise HTTPException(status_code=404, detail="User not found.")
     # The FK cascade drops the api_keys rows, but a cached entry never
     # queries them; a deleted user would keep authenticating until the TTL.
     get_store(request).forget_bearer_identities(user_id)
@@ -389,10 +389,7 @@ async def admin_add_allowlist_route(
     if is_service_address(email_or_pattern):
         raise HTTPException(
             status_code=422,
-            detail=(
-                "A service account never signs in, so no allowlist entry may name "
-                "the service-account domain."
-            ),
+            detail="Service accounts cannot sign in. Use a different domain.",
         )
     engine = request_engine(request)
     async with engine.acquire() as conn:
@@ -403,11 +400,7 @@ async def admin_add_allowlist_route(
             body.role,
             identity.user_id,
         )
-    return {
-        "ok": True,
-        "email_or_pattern": email_or_pattern,
-        "role": body.role,
-    }
+    return {"ok": True, "email_or_pattern": email_or_pattern, "role": body.role}
 
 
 @router.put("/api/admin/allowlist/{email_or_pattern}/role")
@@ -442,7 +435,7 @@ async def admin_set_allowlist_role_route(
             body.role,
         )
     if not result.endswith(" 1"):
-        raise HTTPException(status_code=404, detail="allowlist entry not found")
+        raise HTTPException(status_code=404, detail="Allowlist entry not found.")
     return {"ok": True, "role": body.role}
 
 
@@ -475,7 +468,7 @@ async def admin_remove_allowlist_route(
             _canonical_allowlist_entry(email_or_pattern),
         )
     if not result.endswith(" 1"):
-        raise HTTPException(status_code=404, detail="allowlist entry not found")
+        raise HTTPException(status_code=404, detail="Allowlist entry not found.")
     return {"ok": True}
 
 
@@ -566,5 +559,8 @@ def _serialize_allowlist(row: dict[str, object]) -> MutableJSON:
 def _canonical_allowlist_entry(value: str) -> str:
     canonical = value.strip().lower()
     if not canonical:
-        raise HTTPException(status_code=422, detail="allowlist entry cannot be blank")
+        raise HTTPException(
+            status_code=422,
+            detail="Enter an email address or a domain pattern.",
+        )
     return canonical

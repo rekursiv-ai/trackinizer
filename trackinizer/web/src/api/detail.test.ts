@@ -57,3 +57,34 @@ test("a row that comes back without an id is an error, not an undefined id", asy
   stubFetch(() => Response.json({ kind: "Issue", seq: 7 }));
   await expect(findRef("Issue", 7)).rejects.toThrow("Issue#7 came back with no id");
 });
+
+test("a read started before the profile names the account it was pinned to, and a late refusal of it leaves the page as it was read", async () => {
+  // Fresh modules: `readAs` binds a page for good, so this test's page is its own.
+  vi.resetModules();
+  const signedIn = await import("./signedIn");
+  const detail = await import("./detail");
+  const ADA = "ada@example.com";
+  const SAM = "sam@example.com";
+  const sent = stubFetch((request) => {
+    // As Trackinizer answers a page that names another account than its session's (`auth.py`).
+    const named = request.headers.get("X-Page-Account");
+    if (named !== null && named !== ADA)
+      return Response.json(
+        { detail: { code: "other_account", message: `Read as ${named}.` } },
+        { status: 409 },
+      );
+    return new URL(request.url).pathname.startsWith("/api/inquiries/")
+      ? Response.json({ id: ID })
+      : Response.json({ self: { id: ID } });
+  });
+  expect(await detail.findRef("Issue", 7, { account: ADA })).toBe(ID);
+  expect(await detail.getDetail(ID, { account: ADA })).toEqual({ self: { id: ID } });
+  signedIn.readAs(ADA, "00000000-0000-4000-8000-000000000001");
+  // A read pinned to the browser's last account, Sam, that answers after the page was read as Ada.
+  await expect(detail.getDetail(ID, { account: SAM })).rejects.toMatchObject({
+    status: 409,
+    code: "other_account",
+  });
+  expect(signedIn.switched()).toBeNull();
+  expect(sent.map(({ headers }) => headers["x-page-account"])).toEqual([ADA, ADA, SAM]);
+});

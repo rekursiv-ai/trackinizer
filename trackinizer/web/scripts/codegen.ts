@@ -92,7 +92,8 @@ function settingDocs(openapi: OpenAPI): string {
     .map(([key, schema]) => ({
       key,
       description: schema.description,
-      default: schema.default,
+      // FastAPI leaves a null default out of the schema it publishes (`terminal_colors`').
+      default: schema.default ?? null,
     }));
   return `export const SETTINGS = ${JSON.stringify(settings, null, 2)} as const;\n`;
 }

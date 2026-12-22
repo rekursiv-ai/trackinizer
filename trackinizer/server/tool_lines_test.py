@@ -40,12 +40,7 @@ def _call(**fields: object) -> bytes:
 
 
 def _fresh(gate: Authorize = authorize) -> ToolLines:
-    return ToolLines(
-        asker="me@x",
-        host="m1",
-        authorize=gate,
-        line_bytes=_CAP,
-    )
+    return ToolLines(asker="me@x", host="m1", authorize=gate, line_bytes=_CAP)
 
 
 def _lines(gate: Authorize = authorize) -> ToolLines:
@@ -483,7 +478,7 @@ def test_refused_line_is_one_json_line() -> None:
         "py/object": "Result",
         "id": "c1",
         "record": {
-            "py/object": "ToolResult",
+            "py/object": "ToolMessage",
             "call_id": "",
             "state": "failed",
             "stderr": ["no"],

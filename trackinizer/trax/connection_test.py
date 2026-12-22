@@ -42,6 +42,55 @@ def no_ambient_token(monkeypatch: pytest.MonkeyPatch) -> None:
     """Scrub an exported ``TRACKINIZER_TOKEN`` so it cannot bleed into these tests."""
     monkeypatch.delenv("TRACKINIZER_TOKEN", raising=False)
     monkeypatch.delenv("TRACKINIZER_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("TRAX_SESSION", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("name", "port", "session", "expected"),
+    [
+        ("same", None, "run", _KEY),
+        ("same", None, "", "saved-key"),
+        ("same", 8443, "run", "saved-key"),
+        ("other", None, "run", "saved-key"),
+        (None, None, "run", _KEY),
+        (None, 8443, "run", ""),
+    ],
+)
+def test_run_token_stays_at_its_issuing_url(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str | None,
+    port: int | None,
+    session: str,
+    expected: str,
+) -> None:
+    profile.save_profile(
+        "same",
+        Profile(url="https://issuer.test", api_key="saved-key"),
+    )
+    profile.save_profile(
+        "other",
+        Profile(url="https://other.test", api_key="saved-key"),
+    )
+    monkeypatch.setenv("TRAX_SESSION", session)
+    monkeypatch.setenv("TRACKINIZER_URL", "https://issuer.test/")
+    monkeypatch.setenv("TRACKINIZER_TOKEN", _KEY)
+
+    assert _resolve(profile_name=name, port=port).api_key == expected
+
+
+def test_a_host_override_does_not_carry_the_run_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRAX_SESSION", "b6088d58-8aeb-4fd5-8d56-5e14095b91f0")
+    monkeypatch.setenv("TRACKINIZER_URL", "https://issuer.test")
+    monkeypatch.setenv("TRACKINIZER_TOKEN", _KEY)
+
+    assert connection.resolve_target(argparse.Namespace()).api_key == _KEY
+    assert connection.resolve_target(argparse.Namespace(host="other.test")) == Target(
+        url="https://other.test",
+        author="",
+        api_key="",
+    )
 
 
 def _resolve(*, profile_name: str | None = None, port: int | None = None) -> Target:

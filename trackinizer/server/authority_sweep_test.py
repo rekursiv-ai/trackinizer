@@ -13,10 +13,7 @@ import pytest
 
 from trackinizer.conftest import make_store
 from trackinizer.server import authority_sweep
-from trackinizer.server.authority_sweep import (
-    authority_sweep_loop,
-    edge_change_count,
-)
+from trackinizer.server.authority_sweep import authority_sweep_loop, edge_change_count
 from trackinizer.wire.bodies import SubmitBelief, SubmitPaper
 
 

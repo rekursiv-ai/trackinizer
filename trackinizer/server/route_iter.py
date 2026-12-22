@@ -21,7 +21,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from fastapi.params import Depends
+from fastapi.dependencies.models import Dependant
+from fastapi.dependencies.utils import get_parameterless_sub_dependant
 from fastapi.routing import (
     APIRoute,
     _EffectiveRouteContext,
@@ -47,15 +48,15 @@ class ApiRouteLeaf:
     Attributes:
       path: The fully-prefixed path template (``/api/admin/users``).
       route: The route; its ``dependant`` holds its own dependencies.
-      include_dependencies: What the routers it was included through add
-        (``include_router(..., dependencies=...)``), which run before the route's
-        own and which its ``dependant`` does not hold.
+      include_dependants: What the routers it was included through add
+        (``include_router(..., dependencies=...)``), resolved as FastAPI runs
+        them: before the route's own, and absent from its ``dependant``.
 
     """
 
     path: str
     route: APIRoute
-    include_dependencies: tuple[Depends, ...]
+    include_dependants: tuple[Dependant, ...]
 
 
 def matched_route_path(connection: HTTPConnection) -> str | None:
@@ -129,9 +130,12 @@ def iter_api_routes(app: FastAPI) -> Iterator[ApiRouteLeaf]:
             yield ApiRouteLeaf(
                 path=path,
                 route=route,
-                include_dependencies=()
+                include_dependants=()
                 if context is None
-                else tuple(context.dependencies),
+                else tuple(
+                    get_parameterless_sub_dependant(depends=each, path=path)
+                    for each in context.dependencies
+                ),
             )
 
 

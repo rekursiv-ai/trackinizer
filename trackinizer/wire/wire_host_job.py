@@ -387,11 +387,7 @@ class WorkOffer(BaseModel):
     """The answer to a host's wait: one piece of work, or none."""
 
     work: (
-        Annotated[
-            StartWork | CancelWork | ReadWork,
-            Field(discriminator="kind"),
-        ]
-        | None
+        Annotated[StartWork | CancelWork | ReadWork, Field(discriminator="kind")] | None
     ) = None
 
 
@@ -462,7 +458,4 @@ class ReadReply(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    reply: Annotated[
-        Chunk | ResultManifest | ReadRefused,
-        Field(discriminator="kind"),
-    ]
+    reply: Annotated[Chunk | ResultManifest | ReadRefused, Field(discriminator="kind")]

@@ -13,7 +13,9 @@ person's line in it is theirs.
 A fork is a science chat of its own that starts from another's lines. It is a session
 with a ``produced_by`` edge to the original, labelled :data:`FORK_EDGE_LABEL` and
 :func:`fork_point_label`, and it opens with copies of the original's lines up to and
-including the fork point, a record named by its part and position.
+including the fork point, a record named by its part and position. Its starter lets
+the chat's readers copy it, or stops those who may not post into it
+(:data:`CHAT_COPYING_PATH`); a copy is its maker's, copyable until they say otherwise.
 
 A chat starts with ``POST /api/chats`` (:class:`ChatStart`), which binds a new
 conversation to the canvas, or forks one onto a new canvas, and opens its session at
@@ -38,6 +40,8 @@ from pydantic import BaseModel, ConfigDict, Field
 __all__ = [
     "CHATS_PATH",
     "CHAT_ACTOR_PREFIX",
+    "CHAT_COPYING_PATH",
+    "CHAT_NOT_SHARED",
     "CHAT_PATH",
     "CHAT_SESSION_PREFIX",
     "CHAT_SHARE_PATH",
@@ -62,6 +66,9 @@ __all__ = [
 CHATS_PATH: Final = "/api/chats"
 CHAT_PATH: Final = "/api/chats/{conversation_id}"
 CHAT_SHARE_PATH: Final = "/api/chats/{conversation_id}/shares/{email}"
+CHAT_COPYING_PATH: Final = "/api/chats/{conversation_id}/copying"
+"""Whether a chat's readers may copy it: its starter turns copying on with ``PUT`` and
+off with ``DELETE``, each 204, from a browser."""
 
 SCIENCE_CHAT_LABEL: Final = "science-chat"
 """The label every science chat session carries."""
@@ -74,6 +81,11 @@ CHAT_ACTOR_PREFIX: Final = "chat-"
 
 POSTER_LABEL_PREFIX: Final = "poster:"
 """The start of the label that names a person who posted in a science chat."""
+
+CHAT_NOT_SHARED: Final = "chat_not_shared"
+"""The code of a line or an agent's message refused from one who may not post in the
+chat: Chat shows the refusal and reads the chat again, so the next line forks it, and
+an agent's relay reads it to say where a refused answer can be left."""
 
 FORK_EDGE_LABEL: Final = "chat-fork"
 """The label on the edge from a fork's session to the session it was forked from."""
@@ -237,6 +249,11 @@ class ChatHead(BaseModel):
     live: bool
     """Whether the session is open: not ended."""
 
+    host: str | None = None
+    """The host its agent process runs on, or last ran on, as the process's polls said
+    (``session_liveness``), where the paths its agent names without a host are; None
+    before any process polled, and for a caller who does not read the chat."""
+
     forks: int
     """How many times the conversation has been forked."""
 
@@ -257,17 +274,23 @@ class ChatHead(BaseModel):
 
     may_post: bool
     """Whether the caller posts into the chat: its starter, a person it is shared
-    with or, on a ``domain`` server, a member of the starter's organisation, who
-    reads it. Any other reader's line is refused with 403 ``chat_not_shared``, and
-    they fork an ``open`` chat to continue instead."""
+    with whom its starter lets write or, on a ``domain`` server, a member of the
+    starter's organisation, who reads it. Any other reader's line is refused with 403
+    ``chat_not_shared``, and they fork the chat to continue instead, while its
+    starter lets it be copied."""
 
     may_hide: bool
     """Whether the caller may make the chat ``private`` or ``open`` again: its starter,
     while it is not ``staff``."""
 
     shared_with: list[str]
-    """The emails the chat is shared with, oldest share first: each reads it and posts
-    into it as its starter does. Empty for anyone but the starter and an admin."""
+    """The emails the chat is shared with, oldest share first: each reads it. Empty for
+    anyone but the starter and an admin."""
+
+    writers: list[str] = Field(default_factory=list)
+    """Those of ``shared_with`` its starter lets write, who post into it as its starter
+    does; the rest read only. Empty for anyone but the starter and an admin, and
+    from a server that predates the field."""
 
     may_share: bool
     """Whether the caller may share the chat and stop sharing it: its starter alone.
@@ -276,3 +299,11 @@ class ChatHead(BaseModel):
     may_delete: bool
     """Whether the caller may delete the chat: an admin, the key that opened it, or
     its starter while every person's line in it is theirs."""
+
+    copyable: bool = True
+    """Whether its starter lets the chat's readers copy it, the same for every caller:
+    on until its starter turns it off (``DELETE`` :data:`CHAT_COPYING_PATH`). While it
+    is off, a copy by a reader who may not post into the chat is refused with 409
+    ``chat_fork_closed``; one who may post copies it either way, and a copy made
+    before stays its maker's. It stops a copy, not a read: whoever reads the chat still
+    reads every line. True from a server that predates the field."""

@@ -20,10 +20,7 @@ from treekle import from_plain, json_loads
 
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api._regex_guard import regex_failures_as_400
-from trackinizer.server.api.session_identity import (
-    request_principal,
-    session_reader,
-)
+from trackinizer.server.api.session_identity import request_principal, transcript_reader
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.wire.filters import (
     VALUELESS_FILTER_OPS,
@@ -48,11 +45,7 @@ if TYPE_CHECKING:
     from trackinizer.server.store.export import GraphExport
 
 
-__all__ = [
-    "export_lines",
-    "export_route",
-    "router",
-]
+__all__ = ["export_lines", "export_route", "router"]
 
 
 router = APIRouter()
@@ -90,7 +83,7 @@ async def export_route(
     principal = await request_principal(request, identity)
     with regex_failures_as_400():
         graph = await get_store(request).export_graph(
-            reader=session_reader(request, identity),
+            reader=await transcript_reader(request, identity),
             selector=selector,
             principal=principal,
         )
@@ -130,7 +123,7 @@ def export_lines(graph: GraphExport) -> Iterator[bytes]:
 # bug to surface here, not a bare ``NaN`` a strict reader rejects.
 def _line(value: object) -> bytes:
     """One compact JSON object and its newline."""
-    # pragma: no mutate[truthiness] start
+    # pragma: no mutate[truthiness] start -- json.dumps reads `ensure_ascii` and `allow_nan` only as truth values.
     text = json.dumps(
         value,
         default=_as_json,

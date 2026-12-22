@@ -61,16 +61,8 @@ from trackinizer.trax.grammar import (
 )
 from trackinizer.trax.profiles import Profiles
 from trackinizer.trax.variables import ENV_WORD, Variables
-from trackinizer.types.inquiries import (
-    Belief,
-    Inquiry,
-    Issue,
-    Paper,
-)
-from trackinizer.wire.filters import (
-    FILTER_OPS,
-    VALUELESS_FILTER_OPS,
-)
+from trackinizer.types.inquiries import Belief, Inquiry, Issue, Paper
+from trackinizer.wire.filters import FILTER_OPS, VALUELESS_FILTER_OPS
 from trackinizer.wire.session_record_fields import SESSION_RECORD_FIELDS
 from trackinizer.wire.wire_metrics_query import (
     METRIC_AXES,
@@ -417,11 +409,7 @@ def _terminal_block() -> str:
         ),
         _literal_terminal(
             "METRIC_REDUCE",
-            list(
-                get_args(
-                    cast(Literal["max", "min"], MetricReduce.__value__),
-                ),
-            ),
+            list(get_args(cast(Literal["max", "min"], MetricReduce.__value__))),
             "step-axis reductions: final/first",
         ),
         _PATTERN_TERMINALS,

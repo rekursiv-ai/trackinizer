@@ -13,6 +13,7 @@ from typing import TypedDict, cast
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
+import hashlib
 import secrets
 
 from fastapi import FastAPI, HTTPException, Response
@@ -135,7 +136,7 @@ async def test_an_unknown_code_is_a_404_and_stays_counted() -> None:
     assert refused.status_code == 404
     assert refused.detail == {
         "code": "device_code_unknown",
-        "message": "that code is not open; check it, or start the login again",
+        "message": "This code is invalid or expired. Check it or request a new one.",
     }
     assert _entries(request) == 1
 
@@ -151,7 +152,7 @@ async def test_a_decided_login_is_a_409_and_forgives_the_entry(status: str) -> N
     assert refused.status_code == 409
     assert refused.detail == {
         "code": "device_already_decided",
-        "message": "this login was already decided",
+        "message": "This request was already approved or denied.",
     }
     assert _entries(request) == 0
 
@@ -194,11 +195,7 @@ async def test_device_code_stores_only_digest_and_returns_public_verification_li
     request, engine = _unit_device_request(has_client=has_client)
     engine.conn.fetchval.return_value = 999
     monkeypatch.setenv("TRACKINIZER_PUBLIC_URL", "https://public.example/hub/")
-    monkeypatch.setattr(
-        secrets,
-        "token_urlsafe",
-        Mock(return_value="poll-secret"),
-    )
+    monkeypatch.setattr(secrets, "token_urlsafe", Mock(return_value="poll-secret"))
     monkeypatch.setattr(secrets, "choice", Mock(return_value="B"))
     response = Response()
     body = DeviceCodeRequest(client="trax", hostname="box", host=host)
@@ -217,7 +214,7 @@ async def test_device_code_stores_only_digest_and_returns_public_verification_li
         "INSERT INTO device_logins "
         "(device_sha256, user_code, client, hostname, host, expires_at) "
         "VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))",
-        device_routes._digest("poll-secret"),
+        hashlib.sha256(b"poll-secret").digest(),
         "BBBBBBBB",
         "trax",
         "box",
@@ -288,12 +285,7 @@ async def test_device_poll_returns_wait_denial_expiry_or_slow_down(
     request, engine = _unit_device_request()
     set_field_row(
         engine.conn,
-        None
-        if status is None
-        else {
-            **_row(status),
-            "too_soon": too_soon,
-        },
+        None if status is None else {**_row(status), "too_soon": too_soon},
     )
     response = Response()
 
@@ -308,7 +300,7 @@ async def test_device_poll_returns_wait_denial_expiry_or_slow_down(
     assert response.headers["Cache-Control"] == "no-store"
     assert engine.conn.fetchrow.await_args is not None
     assert engine.conn.fetchrow.await_args.args[1:] == (
-        device_routes._digest("poll-secret"),
+        hashlib.sha256(b"poll-secret").digest(),
         DEVICE_POLL_SEC,
     )
     updates = [
@@ -568,12 +560,6 @@ async def test_approved_login_refuses_a_deleted_host_before_minting_a_key(
     key.assert_not_awaited()
     enrollment.assert_not_awaited()
     conn.execute.assert_not_awaited()
-
-
-async def test_device_digest_matches_the_sha256_known_answer() -> None:
-    assert device_routes._digest("abc") == bytes.fromhex(
-        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-    )
 
 
 # The app includes the router as this app does, and an including app can only drop a

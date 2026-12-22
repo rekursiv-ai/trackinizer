@@ -1,17 +1,16 @@
 """Sign in to a server from a terminal: show a code, a person approves it in a browser.
 
 ``login`` asks the server for a device code, prints where to enter it, and polls until
-the person approves. The key it gets is saved as a profile named for the server, and
-made the current profile only when trax had none. ``trax profile NAME login URL`` runs
-it; a daemon runs it with the host it is about to connect, whose one-use
-enrollment token the same approval returns.
+the person approves; it then prints the account that approved. The key it gets is
+saved as a profile named for the server, and made the current profile only when trax
+had none. ``trax profile NAME login URL`` runs it; a daemon runs it with the host it
+is about to connect, whose one-use enrollment token the same approval returns.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 import re
 import time
@@ -24,6 +23,7 @@ from trackinizer.trax.profile import (
     has_usable_profile,
     read_profile,
     save_profile,
+    server_profile,
     switch_profile,
     validate_profile_name,
 )
@@ -75,7 +75,9 @@ def login(
 
     The profile is named for the server (``trackinizer.example`` for
     ``https://trackinizer.example``) unless ``profile`` names it. It becomes the current
-    profile only when trax has none: no pinned profile and no ``default`` one.
+    profile only when trax has none: no pinned profile and no ``default`` one. Once the
+    key is saved it prints the account that approved, whose key it is and as whom this
+    computer now acts, before any caller acts with it.
 
     Args:
       url: The server's URL.
@@ -100,15 +102,11 @@ def login(
     # ``server_url`` refuses plain http beyond this computer: the key, and the link
     # this prints, would be readable on the way, and a hop could swap the link.
     base = server_url(url, "login URL")
-    name = profile or _server_profile(base)
+    name = profile or server_profile(base)
     validate_profile_name(name)
     request = _validated(
         DeviceCodeRequest,
-        {
-            "client": client,
-            "hostname": _hostname(),
-            "host": host,
-        },
+        {"client": client, "hostname": _hostname(), "host": host},
         where="login request",
     )
     with Client(base) as http:
@@ -130,11 +128,9 @@ def login(
     )
     if unpinned:
         switch_profile(name)
-    return LoginResult(
-        profile=name,
-        role=issued.role,
-        host_token=issued.host_token,
-    )
+    # Whoever approves the code first gets the key, and the host it names: say whose.
+    echo(f"approved by {issued.email}: this computer now acts as {issued.email}")
+    return LoginResult(profile=name, role=issued.role, host_token=issued.host_token)
 
 
 def _saved_author(name: str) -> str:
@@ -143,13 +139,6 @@ def _saved_author(name: str) -> str:
         return read_profile(name).author
     except ClientError:
         return ""
-
-
-def _server_profile(base: str) -> str:
-    """Return the profile name for a server: its host, and its port when it has one."""
-    parts = urlsplit(base)
-    host = re.sub(r"[^A-Za-z0-9._-]", "-", parts.hostname or "")
-    return host if parts.port is None else f"{host}-{parts.port}"
 
 
 def _await_key(
@@ -172,7 +161,7 @@ def _await_key(
         if token.status == "slow_down":
             interval += DEVICE_POLL_SEC
         elif token.status == "denied":
-            raise ClientError("the login was denied in the browser")
+            raise ClientError("the login was denied in the browser", code="denied")
         elif token.status == "expired_token":
             raise ClientError("the code expired before it was approved; log in again")
         elif token.issued is not None:

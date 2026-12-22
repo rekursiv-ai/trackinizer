@@ -28,10 +28,7 @@ from treekle import from_plain
 from trackinizer.server import auth
 from trackinizer.server.api._routes_shared import request_engine
 from trackinizer.types.errors import NotFoundError
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLLMENT_PREFIX,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLLMENT_PREFIX
 
 
 if TYPE_CHECKING:
@@ -61,6 +58,8 @@ class HostIdentity:
     host_id: UUID
     name: str
     credential_id: UUID
+    owner: str | None
+    """The host's owner, whose host list it is in; ``None`` for a host none owns."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -107,7 +106,7 @@ def mint_secret(prefix: str) -> MintedSecret:
     return MintedSecret(
         id=secret_id,
         token=f"{prefix}{secret_id.hex}_{secret}",
-        digest=_digest(secret),
+        digest=hashlib.sha256(secret.encode("ascii")).digest(),
     )
 
 
@@ -183,7 +182,7 @@ async def request_host(request: HTTPConnection, host_id: UUID) -> HostIdentity:
         raise _unknown()
     async with request_engine(request).acquire() as conn:
         row = await conn.fetchrow(
-            "SELECT c.secret_sha256, c.revoked_at, m.id AS host_id, m.name "
+            "SELECT c.secret_sha256, c.revoked_at, m.id AS host_id, m.name, m.owner "
             "FROM host_credentials c JOIN hosts m ON m.id = c.host_id "
             "WHERE c.id = $1",
             parsed.id,
@@ -207,6 +206,7 @@ async def request_host(request: HTTPConnection, host_id: UUID) -> HostIdentity:
         host_id=host_id,
         name=from_plain(row["name"], str),
         credential_id=parsed.id,
+        owner=from_plain(row["owner"], str, default=None),
     )
 
 
@@ -220,12 +220,10 @@ def _parse(pattern: re.Pattern[str], text: str) -> ParsedSecret | None:
     match = pattern.fullmatch(text)
     if match is None:
         return None
-    return ParsedSecret(id=UUID(hex=match[1]), digest=_digest(match[2]))
-
-
-def _digest(secret: str) -> bytes:
-    """Return the SHA-256 of a secret, the form the tables store."""
-    return hashlib.sha256(secret.encode("ascii")).digest()
+    return ParsedSecret(
+        id=UUID(hex=match[1]),
+        digest=hashlib.sha256(match[2].encode("ascii")).digest(),
+    )
 
 
 def _unknown() -> HTTPException:
@@ -252,7 +250,7 @@ class _App(Protocol):
 def _bumped(request: HTTPConnection) -> dict[UUID, float]:
     """Return the app's ``last_used`` throttle, creating it on first use."""
     state = cast("_App", request.app).state
-    bumped = cast(
+    bumped = cast(  # pyrefly: ignore[redundant-cast] -- ty reads `getattr` as `Any | None`; pyrefly already infers it.
         "dict[UUID, float] | None",
         getattr(state, "host_credential_bumped", None),
     )

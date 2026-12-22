@@ -22,11 +22,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.secrets import (
-    FileSecrets,
-    SecretNotFoundError,
-    SecretRef,
-)
+from trackinizer.server.secrets import FileSecrets, SecretNotFoundError, SecretRef
 from trackinizer.wire.wire_variables import (
     MAX_VALUE_BYTES,
     VARIABLE_PATH,
@@ -73,10 +69,7 @@ _ROLLBACK: Final[_Recorded] = ("fetch", ("ROLLBACK",), {})
 
 
 @pytest.fixture
-def vault(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> FileSecrets:
+def vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FileSecrets:
     """Serve the app's secrets from a temporary directory."""
     backend = FileSecrets(tmp_path / "vault")
     patch_state(monkeypatch, "secrets", backend)
@@ -178,7 +171,9 @@ def test_a_plain_put_on_a_secret_name_conflicts(
     response = client.put(_path("TOKEN"), json={"value": "exposed"})
 
     assert response.status_code == 409
-    assert _detail(response) == "TOKEN is a secret; delete it first"
+    assert _detail(response) == (
+        "TOKEN is a secret. Delete it before saving it as plain text."
+    )
 
 
 def test_a_secret_put_stores_the_value_only_in_the_backend(
@@ -212,7 +207,7 @@ def test_a_secret_put_without_a_backend_never_reaches_the_database(
     response = client.put(_path("TOKEN"), json={"value": _HIDDEN, "secret": True})
 
     assert response.status_code == 503
-    assert _detail(response) == "no secret store is configured"
+    assert _detail(response) == "Secret storage is not configured."
     assert engine.conn.mock_calls == []
 
 
@@ -281,13 +276,13 @@ def test_a_name_with_a_trailing_newline_is_not_another_name(
     route_client: tuple[TestClient, Store, FakeEngine],
     method: str,
 ) -> None:
-    """Starlette's ``$`` matches before a final newline: ``A%0A`` reaches ``A``."""
+    r"""Starlette's path pattern ends at ``\\Z``, so ``A%0A`` matches no route."""
     client, _, engine = route_client
     _as("admin")
 
     response = client.request(method, url=_path("A%0A"), json={"value": "v"})
 
-    assert response.status_code == 422
+    assert response.status_code == 404
     assert engine.conn.mock_calls == []
 
 

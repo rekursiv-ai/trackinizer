@@ -16,13 +16,7 @@ from typing import Annotated, Final, Literal, Self
 
 import re
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    StringConstraints,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from trackinizer.wire.wire_hosts import NAME_PATTERN
 from trackinizer.wire.wire_service_accounts import TokenRole

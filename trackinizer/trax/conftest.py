@@ -15,20 +15,11 @@ from trackinizer.client.client import ArtifactRevision, Client, EdgeWrite
 from trackinizer.lib.userdirs import config_dir
 from trackinizer.trax import cli
 from trackinizer.types.inquiries import Inquiry
-from trackinizer.wire.filters import (
-    FILTER_FIELD_ALIASES,
-    Filter,
-)
+from trackinizer.wire.filters import FILTER_FIELD_ALIASES, Filter
 from trackinizer.wire.refs import Ref, SeqRef, UuidRef
-from trackinizer.wire.routes import (
-    DEFAULT_LIST_LIMIT,
-    MAX_LIST_LIMIT,
-)
+from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from trackinizer.wire.row_filter import match_filter
-from trackinizer.wire.wire_metrics import (
-    LogMetricsResponse,
-    MetricPoint,
-)
+from trackinizer.wire.wire_metrics import LogMetricsResponse, MetricPoint
 from trackinizer.wire.wire_session_ir import (
     AppendRecordsResponse,
     ManifestBody,
@@ -49,11 +40,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from types import TracebackType
 
+    from trackinizer.wire.json_types import JSON
     from trackinizer.wire.seq_ranges import SeqRange
-    from trackinizer.wire.wire_metrics_query import (
-        MetricMaskClause,
-        MetricRankRow,
-    )
+    from trackinizer.wire.wire_metrics_query import MetricMaskClause, MetricRankRow
     from trackinizer.wire.wire_sessions import MessageKind, SessionAgent
     from trackinizer.wire.wire_terminals import OpenTerminal
 
@@ -414,11 +403,7 @@ class FakeClient:
     ) -> list[uuid.UUID]:
         """Submit batch."""
         self.calls.append(
-            (
-                "submit_batch",
-                (tuple(items),),
-                {"edges": tuple(edges), "actor": actor},
-            ),
+            ("submit_batch", (tuple(items),), {"edges": tuple(edges), "actor": actor}),
         )
         # One distinct id per item so callers can map inline targets back.
         return [self.target_id if i == 0 else uuid.uuid4() for i in range(len(items))]
@@ -474,10 +459,7 @@ class FakeClient:
         # historically depended on insertion order).
         rows = sorted(
             rows,
-            key=lambda r: (
-                str(r.get("created") or ""),
-                str(r.get("id") or ""),
-            ),
+            key=lambda r: (str(r.get("created") or ""), str(r.get("id") or "")),
             reverse=True,
         )
         # Server-side filter evaluation, mirroring the real ``/api/list``
@@ -487,7 +469,7 @@ class FakeClient:
         if status is not None:
             rows = [row for row in rows if row.get("status") == status]
         for filt in filters:
-            rows = [row for row in rows if bool(match_filter(_storage_view(row), filt))]  # pyrefly: ignore[unnecessary-type-conversion] -- The stub's type hides the runtime value (numpy/torch scalar or non-str key); the conversion is load-bearing.
+            rows = [row for row in rows if match_filter(_storage_view(row), filt)]
         if fields is not None:
             rows = [{k: v for k, v in row.items() if k in fields} for row in rows]
         return cast(
@@ -576,11 +558,7 @@ class FakeClient:
             tuple[Inquiry.InquiryKind, uuid.UUID, dict[str, PlainTree]],
             cast(
                 object,
-                (
-                    row.get("kind", "Issue"),
-                    target_id,
-                    detail,
-                ),
+                (row.get("kind", "Issue"), target_id, detail),
             ),  # -- fake detail payload is JSON-shaped.
         )
 
@@ -623,6 +601,11 @@ class FakeClient:
         yield '{"format":"trackinizer-export","version":1,"migrations":[]}'
         yield '{"table":"inquiries","row":{"title":"canned"}}'
 
+    def download_session(self, session_id: uuid.UUID) -> Iterator[str]:
+        """Yield a canned download: its header, and no record."""
+        self.calls.append(("download_session", (session_id,), {}))
+        yield f'{{"session_id":"{session_id}","seq":0,"parts":[]}}'
+
     def wait_until_ready(
         self,
         *,
@@ -660,14 +643,19 @@ class FakeClient:
 
     def search_sessions(
         self,
-        query: str,
+        query: str | uuid.UUID,
         *,
+        spawned: str = "",
         mode: SearchMode = "fused",
         limit: int = 20,
     ) -> dict[str, PlainTree]:
         """Search sessions."""
         self.calls.append(
-            ("search_sessions", (query,), {"mode": mode, "limit": limit}),
+            (
+                "search_sessions",
+                (query,),
+                {"spawned": spawned, "mode": mode, "limit": limit},
+            ),
         )
         return cast("dict[str, PlainTree]", cast(object, dict(self.session_hits)))
 
@@ -888,19 +876,11 @@ class FakeClient:
             (
                 "append_records",
                 (session_id,),
-                {
-                    "name": name,
-                    "manifest": manifest,
-                    "records": records,
-                },
+                {"name": name, "manifest": manifest, "records": records},
             ),
         )
         part = self._parts.setdefault(name, len(self._parts)) if name else None
-        return AppendRecordsResponse(
-            part=part,
-            written=len(list(records)),
-            skipped=0,
-        )
+        return AppendRecordsResponse(part=part, written=len(list(records)), skipped=0)
 
     def read_session_parts(self, session_id: uuid.UUID) -> list[PartBody]:
         """Read session parts."""
@@ -1034,16 +1014,9 @@ class FakeClient:
         self.calls.append(("session_end", (session_id, body), {}))
         return SessionEndResponse(id=session_id)
 
-    def terminal_hosts(
-        self,
-        *,
-        canvas: uuid.UUID | None = None,
-        owner: str | None = None,
-    ) -> TerminalHosts:
+    def terminal_hosts(self, *, canvas: uuid.UUID | None = None) -> TerminalHosts:
         """Terminal hosts."""
         asked: dict[str, object] = {"canvas": canvas}
-        if owner is not None:
-            asked["owner"] = owner
         self.calls.append(("terminal_hosts", (), asked))
         return TerminalHosts(hosts=[])
 
@@ -1072,6 +1045,7 @@ class FakeClient:
         from_label: str = "",
         booked: MessageKind | None = None,
         key: uuid.UUID | None = None,
+        extra: JSON | None = None,
     ) -> list[uuid.UUID]:
         """Message agent."""
         self.calls.append(
@@ -1083,6 +1057,7 @@ class FakeClient:
                     "from_label": from_label,
                     "booked": booked,
                     "key": key,
+                    "extra": extra,
                 },
             ),
         )
@@ -1101,20 +1076,11 @@ class FakeClient:
     ) -> dict[str, PlainTree]:
         """Apply canvas operation."""
         self.calls.append(
-            (
-                "apply_canvas_operation",
-                (canvas_id,),
-                {"operation": dict(operation)},
-            ),
+            ("apply_canvas_operation", (canvas_id,), {"operation": dict(operation)}),
         )
         return {"id": str(canvas_id), "revision": 1, "visuals": []}
 
-    def navigate(
-        self,
-        canvas_id: uuid.UUID,
-        *,
-        route: str,
-    ) -> dict[str, PlainTree]:
+    def navigate(self, canvas_id: uuid.UUID, *, route: str) -> dict[str, PlainTree]:
         """Navigate."""
         self.calls.append(("navigate", (canvas_id,), {"route": route}))
         return {"id": str(canvas_id), "revision": 0, "visuals": []}
@@ -1139,6 +1105,17 @@ class FakeClient:
         self.calls.append(("chat_window", (canvas_id,), {"hidden": hidden}))
         return {"id": str(canvas_id), "revision": 0, "visuals": []}
 
+    def share_chat(
+        self,
+        conversation_id: uuid.UUID,
+        email: str,
+        *,
+        writes: bool,
+    ) -> list[str]:
+        """Share a chat with a person."""
+        self.calls.append(("share_chat", (conversation_id, email), {"writes": writes}))
+        return [email]
+
     def set_preferences(
         self,
         canvas_id: uuid.UUID,
@@ -1146,9 +1123,7 @@ class FakeClient:
         change: Mapping[str, object],
     ) -> dict[str, PlainTree]:
         """Change the canvas owner's preferences."""
-        self.calls.append(
-            ("set_preferences", (canvas_id,), {"change": dict(change)}),
-        )
+        self.calls.append(("set_preferences", (canvas_id,), {"change": dict(change)}))
         return {"id": str(canvas_id), "revision": 0, "visuals": []}
 
     def list_canvases(self) -> list[dict[str, PlainTree]]:
@@ -1269,7 +1244,4 @@ def client() -> FakeClient:
 
 def run(argv: list[str], client: FakeClient) -> None:
     """Run."""
-    cli.parse_and_run(
-        argv,
-        client_factory=lambda: cast(Client, client),
-    )
+    cli.parse_and_run(argv, client_factory=lambda: cast(Client, client))

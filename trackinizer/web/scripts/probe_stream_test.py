@@ -101,11 +101,7 @@ def test_a_proxy_error_page_shows_its_status() -> None:
 @pytest.mark.parametrize(
     ("argv", "base_url", "headers"),
     [
-        (
-            [],
-            "https://tracker.example",
-            {"Authorization": "Bearer trax_secret"},
-        ),
+        ([], "https://tracker.example", {"Authorization": "Bearer trax_secret"}),
         (
             ["--via", "http://127.0.0.1:18443"],
             "http://127.0.0.1:18443",

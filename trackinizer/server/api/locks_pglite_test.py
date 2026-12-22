@@ -85,11 +85,7 @@ _CASES: Final[dict[str, _Build]] = {
         _FIELD.format(r.locked, "owner"),
         {"value": "w", "mode": "cas", "expected": None},
     ),
-    "clear a field": lambda r: _Write(
-        "DELETE",
-        _FIELD.format(r.locked, "owner"),
-        {},
-    ),
+    "clear a field": lambda r: _Write("DELETE", _FIELD.format(r.locked, "owner"), {}),
     "add an edge out of it": lambda r: _Write(
         "POST",
         _EDGE.format(r.locked, r.other),
@@ -115,11 +111,7 @@ _CASES: Final[dict[str, _Build]] = {
         _EDGE.format(r.child, r.locked) + "/labels",
         {"op": "add", "value": "x"},
     ),
-    "remove an edge": lambda r: _Write(
-        "DELETE",
-        _EDGE.format(r.child, r.locked),
-        {},
-    ),
+    "remove an edge": lambda r: _Write("DELETE", _EDGE.format(r.child, r.locked), {}),
     "add edges in a batch": lambda r: _Write(
         "POST",
         "/api/edges/batch",
@@ -316,9 +308,7 @@ async def test_the_lock_is_admin_only_and_clears(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_the_migration_locks_nothing(
-    pglite_route_client: _Client,
-) -> None:
+async def test_the_migration_locks_nothing(pglite_route_client: _Client) -> None:
     client, store = pglite_route_client
     await seed_accounts(store)
     rules = await _issue(client, "Rules")

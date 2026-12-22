@@ -5,13 +5,15 @@ A writer may enroll a host of their own the same way: it is theirs (``owner``) a
 personal, so only they and admins see it. A remote agent service the configuration
 names enrolls so under its service account, and its host is confirmed at once. The daemon joins with the token, once, and
 receives a host credential. It then heartbeats with that credential, and its
-host reads online until it has been silent for 180 seconds or has released it.
+host reads online until it has been silent for 180 seconds, has released it, or its
+tools socket closed (``daemon_left``); ``HostPresence`` writes the silent ones offline.
 An admin, or the owner, revokes the host; the credential's row is kept, so every
 daemon route then answers it 410 instead of 401.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated
 from uuid import UUID
@@ -21,8 +23,8 @@ import secrets
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from treekle import from_plain
 
+from trackinizer.lib.postgres import DatabaseEngine
 from trackinizer.server.api._deps import (
-    auth_is_disabled,
     get_remote_agent_services,
     get_session_relay,
     get_store,
@@ -30,16 +32,12 @@ from trackinizer.server.api._deps import (
     get_tool_relay,
     hosts_changed,
 )
-from trackinizer.server.api._routes_shared import request_engine
-from trackinizer.server.api.hosts_routes import (
-    HostName,
-    absent_host,
-    refuse_reserved,
-)
-from trackinizer.server.api.session_access import resolve_asker
+from trackinizer.server.api._routes_shared import refusal, request_engine
+from trackinizer.server.api.hosts_routes import HostName, absent_host, refuse_reserved
 from trackinizer.server.auth import (
     AuthIdentity,
     require_role,
+    revoke_host_login_keys,
     revoke_host_process_keys,
 )
 from trackinizer.server.host_auth import (
@@ -51,7 +49,9 @@ from trackinizer.server.host_auth import (
     mint_secret,
     parse_enrollment,
 )
+from trackinizer.server.host_changes import HostChanges
 from trackinizer.server.notify import tx
+from trackinizer.server.terminals import TerminalRelay
 from trackinizer.types.errors import ConflictError
 from trackinizer.wire.wire_daemon import (
     CREDENTIAL_PREFIX,
@@ -82,7 +82,9 @@ if TYPE_CHECKING:
 __all__ = [
     "AnotherDaemonConnectedError",
     "HostOwnedError",
+    "HostPresence",
     "claim_host",
+    "daemon_left",
     "enroll_host_route",
     "heartbeat_host_route",
     "issue_enrollment",
@@ -124,14 +126,11 @@ async def enroll_host_route(
     that is new, which becomes theirs with the role ``personal`` and stays unconfirmed
     until they confirm it in the web app, or one that is already theirs. A remote
     agent service the configuration names, by its name and its account, is confirmed
-    as it enrolls: a service account has no web app to confirm it in.
-
-    The configured assistant may name an ``asker``, a writer or admin it answers. The
-    host is then the asker's: personal, confirmed, and theirs to open a terminal on,
-    and the token joins only for them. The assistant owns nothing it enrolls.
+    as it enrolls: a service account has no web app to confirm it in. No caller
+    enrolls a host for another person.
 
     Args:
-      body: The host's name, and the asker when the assistant enrolls for one.
+      body: The host's name.
       request: Request carrying the database engine.
       response: Response, marked ``no-store`` because it carries a secret.
       identity: Writer principal, recorded as who enrolled the host.
@@ -142,14 +141,12 @@ async def enroll_host_route(
     Raises:
       ValidationError: The name is reserved.
       HostOwnedError: An admin names a host another person owns.
-      HTTPException: 403 when a writer names a host that is not theirs, or anyone
-        but the assistant names an asker, or the asker is no active writer.
+      HTTPException: 403 when a writer names a host that is not theirs.
 
     """
     refuse_reserved(body.name)
-    asker = await _enrolled_asker(request, identity, asker=body.asker)
-    who = identity.email if asker is None else asker
-    admin = asker is None and identity.role == "admin"
+    who = identity.email
+    admin = identity.role == "admin"
     service = any(
         (each.name, each.account) == (body.name, who)
         for each in get_remote_agent_services(request)
@@ -160,7 +157,7 @@ async def enroll_host_route(
             name=body.name,
             email=who,
             admin=admin,
-            confirmed=asker is not None or admin or service,
+            confirmed=admin or service,
         )
         minted, expires_at = await issue_enrollment(
             conn,
@@ -169,11 +166,7 @@ async def enroll_host_route(
         )
     hosts_changed(request, owner=who)
     response.headers["Cache-Control"] = "no-store"
-    return EnrollResponse(
-        token=minted.token,
-        expires_at=expires_at,
-        owner=who,
-    )
+    return EnrollResponse(token=minted.token, expires_at=expires_at, owner=who)
 
 
 @router.post(JOIN_PATH, response_model=JoinResponse, status_code=201)
@@ -266,10 +259,7 @@ async def join_host_route(
     get_tool_relay(request).close_host(from_plain(host_id, UUID))
     await get_terminal_relay(request).close_host(from_plain(host_id, UUID))
     response.headers["Cache-Control"] = "no-store"
-    return JoinResponse(
-        host_id=from_plain(host_id, UUID),
-        credential=minted.token,
-    )
+    return JoinResponse(host_id=from_plain(host_id, UUID), credential=minted.token)
 
 
 # A daemon before ``TOLERANT_DAEMON_VERSION`` refuses an answer naming a field it does not
@@ -311,14 +301,21 @@ async def heartbeat_host_route(
         # Lock first and check second, as separate statements: a revoke in flight
         # holds this row until it commits, and only a statement that starts after the
         # lock sees its commit. The write then cannot land after the revoke cleared
-        # the daemon.
-        owner = from_plain(
-            await conn.fetchval(
-                "SELECT owner FROM hosts WHERE id = $1 FOR UPDATE",
-                host.host_id,
-            ),
-            str,
-            default=None,
+        # the daemon. Whether it read online is the listing's rule (`fetch_hosts`).
+        locked = await conn.fetchrow(
+            "SELECT owner, daemon_instance IS NOT NULL "
+            "AND last_heartbeat > now() - make_interval(secs => $2) AS online "
+            "FROM hosts WHERE id = $1 FOR UPDATE",
+            host.host_id,
+            OFFLINE_AFTER_SEC,
+        )
+        owner = (
+            None if locked is None else from_plain(locked["owner"], str, default=None)
+        )
+        was_online = locked is not None and from_plain(
+            locked["online"],
+            bool,
+            default=False,
         )
         live = await conn.fetchval(
             "SELECT EXISTS (SELECT 1 FROM host_credentials "
@@ -356,15 +353,84 @@ async def heartbeat_host_route(
         return HeartbeatResponse(server_time=from_plain(beat, datetime))
     if beat is None:
         raise AnotherDaemonConnectedError("another daemon is connected")
-    # A heartbeat says its facts only when they changed; the rest of it moves only
-    # whether the host reads online, which is its link's to find, not the listing's.
-    if body.facts is not None:
+    # A heartbeat says its facts only when they changed; else it moves the listing only
+    # when it brings back a host that lapsed, or that the presence sweep let go.
+    if body.facts is not None or not was_online:
         hosts_changed(request, owner=owner)
     return HeartbeatResponse(
         server_time=from_plain(beat, datetime),
         daemon_outdated=older_than(body.daemon_version, oldest=MIN_DAEMON_VERSION)
         and not older_than(body.daemon_version, oldest=TOLERANT_DAEMON_VERSION),
     )
+
+
+# As a release does: a host no instance holds reads offline, and the next heartbeat of
+# any instance takes it again (the heartbeat route's `daemon_instance IS NULL`).
+async def daemon_left(
+    engine: DatabaseEngine,
+    changes: HostChanges,
+    host_id: UUID,
+    *,
+    instance: UUID,
+) -> None:
+    """Let the host go, if ``instance`` still holds it, and tell its owner.
+
+    Args:
+      engine: The database.
+      changes: The owners' host-list versions.
+      host_id: The host whose daemon's socket closed.
+      instance: The daemon instance that served it.
+
+    """
+    async with engine.acquire() as conn:
+        owner = await conn.fetchval(
+            "UPDATE hosts SET daemon_instance = NULL "
+            "WHERE id = $1 AND daemon_instance = $2 RETURNING owner",
+            host_id,
+            instance,
+        )
+    if isinstance(owner, str):
+        changes.bump(owner)
+
+
+@dataclass(slots=True, kw_only=True)
+class HostPresence:
+    """Writes offline each host whose heartbeat ran out, and tells each owner.
+
+    The fast signs, a release and a daemon's tools socket closing, miss a daemon that
+    serves no tools and dies unheard; this sweep catches it from the stored rows, so it
+    holds across a restart. It tells the owner, too, of a host whose terminal lease
+    (the relay's own memory) ran out.
+
+    Args:
+      engine: The database.
+      changes: The owners' host-list versions.
+      terminals: The terminal relay, whose ready hosts lapse.
+
+    """
+
+    engine: DatabaseEngine
+    changes: HostChanges
+    terminals: TerminalRelay
+
+    async def sweep(self) -> None:
+        """Let go every host silent past the rule, then bump each owner once."""
+        lapsed = self.terminals.lapsed()
+        async with self.engine.acquire() as conn:
+            gone = await conn.fetch(
+                "UPDATE hosts SET daemon_instance = NULL "
+                "WHERE daemon_instance IS NOT NULL "
+                "AND last_heartbeat < now() - make_interval(secs => $1) "
+                "RETURNING owner",
+                OFFLINE_AFTER_SEC,
+            )
+            unready = await conn.fetch(
+                "SELECT owner FROM hosts WHERE id = ANY($1)",
+                lapsed,
+            )
+        for owner in {row["owner"] for row in (*gone, *unready)}:
+            if isinstance(owner, str):
+                self.changes.bump(owner)
 
 
 @router.post(REVOKE_PATH, status_code=204)
@@ -430,7 +496,10 @@ async def revoke_host(
         if identity.role != "admin" and owner != identity.email:
             raise HTTPException(
                 status_code=403,
-                detail="host belongs to another user",
+                detail=(
+                    f"host {name!r} belongs to another person; only its owner or an "
+                    "admin may disconnect it"
+                ),
             )
         host_id = from_plain(host["id"], UUID)
         await _out_of_service(conn, host_id)
@@ -438,11 +507,11 @@ async def revoke_host(
 
 
 async def unregister_host(conn: Conn, *, name: str, owner: str) -> UUID | None:
-    """Revoke and delete ``owner``'s host ``name`` in the caller's transaction.
+    """Revoke and delete ``owner``'s host ``name``, and every key bound to it.
 
     For the server's own caller that made the host for its owner and has ended the
-    daemon it served, such as a KnowHost deleted: the name is free again and no
-    listing shows it. The caller tells the listing and closes the host's tool connections once
+    daemon it served, such as a KnowHost deleted: the name is free again, no
+    listing shows it, and no key it was signed in with still works. The caller tells the listing and closes the host's tool connections once
     the transaction commits.
 
     Args:
@@ -463,8 +532,10 @@ async def unregister_host(conn: Conn, *, name: str, owner: str) -> UUID | None:
         return None
     host_id = from_plain(host["id"], UUID)
     # Its processes' keys leave the bearer cache with the rest of the host, in the
-    # caller's ``host_closed`` once this commits.
+    # caller's ``host_closed`` once this commits. Its logins go too: the machine they
+    # signed in is gone, and the delete would leave each live and bound to nothing.
     await _out_of_service(conn, host_id)
+    _ = await revoke_host_login_keys(conn, host_id=host_id)
     await conn.execute("DELETE FROM hosts WHERE id = $1", host_id)
     return host_id
 
@@ -483,8 +554,7 @@ async def claim_host(
     one with no role, and confirms it. Anyone else registers a new one as their own
     ``personal`` host, and may enroll only one that is already theirs. It is
     confirmed when ``confirmed`` is true, which defaults to ``admin``: a person who has
-    seen the host's name approve it, the assistant enrolling for its asker, or a
-    remote agent service the configuration names.
+    seen the host's name approve it, or a remote agent service the configuration names.
     The caller opens the transaction, so a refusal keeps nothing.
 
     Args:
@@ -499,7 +569,8 @@ async def claim_host(
 
     Raises:
       HostOwnedError: An admin names a host another person owns.
-      HTTPException: 403 when a non-admin names a host that is not theirs.
+      HTTPException: 403 ``host_owned`` when a non-admin names a host that is not
+        theirs.
 
     """
     # One statement registers the host or, through the no-op update, locks its
@@ -523,20 +594,26 @@ async def claim_host(
         admin if confirmed is None else confirmed,
     )
     if host is None:
-        raise ValueError("Expected host is not None.")
+        raise ValueError(f"Claiming host {name!r} returned no row.")
     owner = from_plain(host["owner"], str | None)
     if owner != email:
         # Nobody adopts a name another person holds: the host under it, and any
         # shell opened on it, stay that person's. Raised inside the transaction, so
         # nothing is kept.
+        # A revoke keeps the host and its owner, so only a delete frees the name.
         if admin:
             raise HostOwnedError(
-                f"host {name!r} is owned by {owner}; "
-                "choose another name, or have them revoke it first",
+                f"host {name!r} belongs to {owner}; enroll this computer under "
+                "another name, or delete that host first",
             )
-        raise HTTPException(
-            status_code=403,
-            detail="host belongs to another user",
+        # The owner stays unnamed: a personal host is seen by its owner alone.
+        raise refusal(
+            403,
+            code=HostOwnedError.code,
+            message=(
+                f"host {name!r} belongs to another person; enroll this computer "
+                "under another name"
+            ),
         )
     return from_plain(host["id"], UUID)
 
@@ -578,31 +655,6 @@ async def issue_enrollment(
     return minted, from_plain(expires_at, datetime)
 
 
-# The assistant is trusted to say whom it answers, as for a chat's settings, and the
-# server reads that person's role itself. Anyone else naming an asker is refused, not
-# ignored: a host enrolled for the wrong person would be theirs to open a shell on.
-async def _enrolled_asker(
-    request: Request,
-    identity: AuthIdentity,
-    *,
-    asker: str | None,
-) -> str | None:
-    """Return the account the assistant enrolls for, or ``None`` when it names none."""
-    if asker is None:
-        return None
-    if auth_is_disabled(request):
-        raise _no_asker()
-    found = await resolve_asker(request, identity, email=asker)
-    if found is None or found.role not in {"writer", "admin"}:
-        raise _no_asker()
-    return found.email
-
-
-def _no_asker() -> HTTPException:
-    """Return the one 403 of every asker that may not have a host enrolled."""
-    return HTTPException(status_code=403, detail="asker not accepted")
-
-
 async def _token_is_usable(conn: Conn, *, parsed: ParsedSecret, name: str) -> bool:
     """Return True when the token is open and matches, read without any lock."""
     stored = await conn.fetchval(
@@ -638,19 +690,11 @@ async def _out_of_service(conn: Conn, host_id: UUID) -> None:
         "WHERE host_id = $1 AND used_at IS NULL",
         host_id,
     )
-    await conn.execute(
-        "UPDATE hosts SET daemon_instance = NULL WHERE id = $1",
-        host_id,
-    )
+    await conn.execute("UPDATE hosts SET daemon_instance = NULL WHERE id = $1", host_id)
 
 
 # First, as nothing after the commit may keep a follower from hearing of it.
-async def _closed(
-    request: Request,
-    *,
-    host_id: UUID,
-    owner: str | None,
-) -> list[UUID]:
+async def _closed(request: Request, *, host_id: UUID, owner: str | None) -> list[UUID]:
     """Tell the owner's listing, end a revoked host's tool connections, terminals and processes; return the processes' sessions."""
     hosts_changed(request, owner=owner)
     get_store(request).forget_bearer_identities_for_host(host_id)

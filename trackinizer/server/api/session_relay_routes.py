@@ -33,10 +33,13 @@ its session's spawned tree (``auth.request_user``). Process start and stop requi
 strict descendant in the same account, never the key's own session; its socket,
 parts and records also accept its own session. Its account's hosts and their tools,
 and messages sent as an agent of its session, retain their route checks. It is revoked by its
-name: when its daemon reports the process ended, a minute after a stop, 30 seconds
-after its daemon took the start if it neither attached nor was reported by then, as
-long after the start as a host takes to read offline if no daemon took it by then,
-and with its host. A server with authentication off answers every route here 403, as the
+name: when its daemon reports the process ended; a minute after a stop, a move's or a
+restart's too, or a give-up of a start that said ``Hello``, each of which tells the
+process to upload its last records; 30 seconds after its daemon took the start if it
+neither attached nor was reported by then; as long after the start as a host takes to
+read offline if no daemon took it by then; and with its host. Within that minute it
+serves no socket once another process has held the session (``SessionRelay``'s
+``minted``). A server with authentication off answers every route here 403, as the
 tool wait does: a start mints a key, and its stand-in caller may own none.
 
 A WebSocket cannot answer 403 after its handshake, so the process's socket accepts and
@@ -49,6 +52,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Final, cast
 from uuid import UUID, uuid4
 
@@ -99,6 +103,7 @@ from trackinizer.server.auth import (
 )
 from trackinizer.server.host_auth import current_host, host_revoked
 from trackinizer.server.notify import SSE_PING, notify_after_commit, tx
+from trackinizer.server.preferences import stored_preferences
 from trackinizer.server.session_relay import (
     BAD_FRAME,
     HostRevokedError,
@@ -119,14 +124,17 @@ from trackinizer.wire.wire_session_relay import (
     LOGINS_FACT,
     NO_PLACE,
     NOT_LIVE,
+    PROTOCOL,
     REMOTE_AGENTS_FACT,
     SESSION_INPUTS_PATH,
     SESSION_LINES_PATH,
     SESSION_PROCESS_PATH,
     SESSION_PROCESS_WS_PATH,
     SESSIONS_FACT,
+    UP_WITHIN_SEC,
     AgentProcess,
     Hello,
+    Input,
     InputSent,
     NewInput,
     ProcessEnded,
@@ -135,8 +143,9 @@ from trackinizer.wire.wire_session_relay import (
     StopProcess,
     ViewerFrame,
     remote_flags_refused,
+    start_failure,
 )
-from trackinizer.wire.wire_sessions import LINE_CANVAS
+from trackinizer.wire.wire_sessions import LINE_ACTION_TOKENS, LINE_CANVAS
 from trackinizer.wire.wire_terminals import CLOSE_REFUSED
 from trackinizer.wire.wire_tools import WAIT_MAX_SEC
 
@@ -149,11 +158,13 @@ if TYPE_CHECKING:
     from trackinizer.lib.postgres import Conn
     from trackinizer.server.api._deps import Sleep
     from trackinizer.server.config import RemoteAgentService
+    from trackinizer.server.session_relay import Fallback
     from trackinizer.types.inquiries import AgentSession
 
 
 __all__ = [
     "ProcessKeySweep",
+    "handed_input",
     "process_socket",
     "read_process_route",
     "router",
@@ -177,7 +188,8 @@ _HELLO_SEC: Final = 10.0
 
 _STARTED_SEC: Final = 30.0
 """How long a start its daemon took may go without its process's ``Hello`` or its
-daemon's report before it is given up on: a start takes a few seconds."""
+daemon's report before it is given up on: a process says it first, in seconds."""
+
 
 _SEEN_EVERY_SEC: Final = 60.0
 """How often a process's open socket tells the reaper its session is alive."""
@@ -269,8 +281,9 @@ async def send_input_route(
     try:
         sent = get_session_relay(request).send_input(
             session_id,
-            _handed(body, sender=identity.email, account=session.account),
+            handed_input(body, sender=identity.email, account=session.account),
             author=identity.email,
+            recipient=body.recipient,
         )
     # Also while a process whose socket dropped dials again: a start then would take
     # the session from it, so the refusal tells no one to start one.
@@ -284,6 +297,43 @@ async def send_input_route(
     except InputRefusedError as error:
         raise refusal(409, code=INPUT_REFUSED, message=str(error)) from error
     return InputSent(id=sent)
+
+
+@router.post(SESSION_PROCESS_PATH, include_in_schema=False)
+async def foreground_process_key_route(
+    session_id: UUID,
+    request: Request,
+    identity: Annotated[AuthIdentity, Depends(require_role("writer"))],
+) -> dict[str, str]:
+    """Mint a record key for a foreground process serving a writable session.
+
+    Args:
+      session_id: Session to attribute the process's records to.
+      request: Request carrying the key store.
+      identity: The writer who will attach the terminal.
+
+    Returns:
+      key: The foreground process id and its record key, shown once.
+
+    """
+    if identity.api_key_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail="a foreground process serves by key",
+        )
+    session = await _session(request, session_id)
+    await _require_writer(request, identity, session=session)
+    process_id = uuid4()
+    async with request_engine(request).acquire() as conn:
+        _, token, _, _ = await create_api_key(
+            conn,
+            user_id=identity.user_id,
+            name=process_key_name(process_id, session_id=session_id),
+            ceiling="writer",
+            minter=identity,
+            foreground=True,
+        )
+    return {"process_id": str(process_id), "token": token}
 
 
 @router.put(SESSION_PROCESS_PATH, response_model=AgentProcess)
@@ -324,15 +374,21 @@ async def start_process_route(
         raise HTTPException(status_code=403)
     relay = get_session_relay(request)
     current = relay.process(session_id)
+    # One still to come up holds the session as a live one does, its socket closed or
+    # not (``starting`` again): Chat's next line starts the agent naming no host, and
+    # would otherwise take a failed move's way back, and its word of why.
     if (
         current is not None
         and current.state != "detached"
         and (not body.host or body.host == current.host)
     ):
         return current
+    # Read before this start replaces it: where a failed move starts the agent again.
+    prior = relay.spec(session_id)
     place = await _start_place(request, identity, spec=body)
     if place.remote:
         await refuse_start(request, identity, session_id=session_id)
+    stopped = False
     if current is not None:
         async with request_engine(request).acquire() as conn:
             scoped = await process_key_minted(conn, process_id=current.process_id)
@@ -340,52 +396,45 @@ async def start_process_route(
         if latest is None or latest.process_id != current.process_id:
             raise HTTPException(
                 status_code=409,
-                detail="The previous process changed; retry the start.",
+                detail="The agent changed. Try starting it again.",
             )
-        stoppable = latest.state != "detached" or latest.reason == "disconnected"
-        if not scoped and stoppable:
+        stopped = latest.state != "detached" or latest.reason == "disconnected"
+        if not scoped and stopped:
             raise HTTPException(
                 status_code=409,
                 detail="Stop and exit the foreground agent before switching hosts.",
             )
-        if stoppable:
+        # Its key is not revoked here but by the stop's minute or its own end: a stop
+        # tells the process to upload its last records, which need it. The relay keeps
+        # it from serving the session again (``minted``).
+        if stopped:
             await stop_process(request, session_id)
-        await _revoke(get_store(request), process_id=current.process_id)
-    process_id = uuid4()
-    async with request_engine(request).acquire() as conn:
-        _, token, _, _ = await create_api_key(
-            conn,
-            user_id=identity.user_id,
-            name=process_key_name(process_id, session_id=session_id),
-            # Never admin: an agent manages no account, whoever started it.
-            ceiling=effective_role(identity.role, "writer"),
-            minter=identity,
-            host_id=place.host_id,
-        )
-    process = relay.start(
-        session_id,
-        body,
-        process_id=process_id,
-        host_id=place.host_id,
-        host=place.host,
-        token=token,
-        remote=place.remote,
-    )
-    if process.process_id != process_id:
-        # Another start won while this one minted: its key would serve nothing.
-        await _revoke(get_store(request), process_id=process_id)
-        return process
-    _ = get_later(request).run(
-        OFFLINE_AFTER_SEC,
-        partial(
-            _give_up,
+    moved = current is not None and current.host != place.host
+    # Its agent answers the line: the person who moved the session waits on its word,
+    # and the agent that asked for the move has been stopped, with any command of its
+    # own that would have said so. Chat draws it as a rule naming the host (``RESUMED``
+    # in ``chat/kinds.ts``). If this start fails before its ``Hello``, a move that
+    # stopped a running agent starts it again where it ran, told why: else no agent
+    # serves the session, and the one that asked for the move never hears how it went.
+    return await _launch(
+        request,
+        identity,
+        session_id=session_id,
+        spec=body,
+        place=place,
+        told=f'<session-resumed host="{place.host}">\nprocess resumed\n</session-resumed>'
+        if moved
+        else "",
+        fallback=partial(
+            _fell_back,
             request,
+            identity,
             session_id=session_id,
-            process_id=process_id,
-            taken=False,
-        ),
+            spec=prior,
+        )
+        if moved and stopped and prior is not None
+        else None,
     )
-    return process
 
 
 @router.get(SESSION_PROCESS_PATH, response_model=AgentProcess | None)
@@ -560,12 +609,39 @@ async def process_socket(websocket: WebSocket, session_id: UUID) -> None:
     if hello is None:
         await socket.close(BAD_FRAME, "the first frame is a Hello")
         return
+    # Refused, not reconnected: its frames name classes this release renamed.
+    if hello.protocol != PROTOCOL or "protocol" not in hello.model_fields_set:
+        await socket.close(
+            CLOSE_REFUSED,
+            "this agent process is from another release of the server; restart it",
+        )
+        return
     try:
         host_id = await _process_host_id(websocket, identity, hello=hello)
     except HTTPException:
         await socket.close(CLOSE_REFUSED, "another key serves this process")
         return
+    # A person's own key runs on their own host; a minted key's host says the rest.
+    remote = (
+        identity.process is not None
+        and identity.process.host_id is not None
+        and await _serves_others(websocket, host_id=identity.process.host_id)
+    )
     relay = get_session_relay(websocket)
+    # A start's time to say ``Hello`` ends with it; its time to come up starts. Each
+    # ``Hello`` again asks again, and the first to run out gives it up.
+    if relay.coming_up(session_id) == hello.process_id:
+        _ = get_later(websocket).run(
+            UP_WITHIN_SEC,
+            partial(
+                _give_up,
+                websocket,
+                session_id=session_id,
+                process_id=hello.process_id,
+                taken=True,
+                hello=True,
+            ),
+        )
     current = relay.process(session_id)
     # Where the process runs once the relay takes it: a known process keeps its host.
     place = RunPlace(
@@ -579,8 +655,10 @@ async def process_socket(websocket: WebSocket, session_id: UUID) -> None:
         socket,
         hello,
         host_id=host_id,
+        remote=remote,
         allowed=partial(_answers, serves),
         key=identity.api_key_id,
+        minted=identity.process is not None,
         attached=partial(
             _seen_while_open,
             get_store(websocket),
@@ -647,6 +725,7 @@ async def sessions_wait_route(
                 session_id=serve.session_id,
                 process_id=serve.process_id,
                 taken=True,
+                hello=False,
             ),
         )
     return serve
@@ -681,6 +760,38 @@ async def sessions_ended_route(
     await _revoke(get_store(request), process_id=body.process_id, host_id=host_id)
     get_session_relay(request).ended(body, host_id=host_id)
     return Response(status_code=204)
+
+
+# The agent process moves its agents' canvas tools to the canvas a line names, and its
+# key may use only a canvas of its own account (``canvas_store``), which is the
+# session's: only the account's key, or the one that opened the session, serves it
+# (``session_access``). A line another person posts into a shared chat comes from
+# their own canvas. Its name is dropped here, where the sender is attested, so every
+# process is told a canvas by its own account alone: passed on, it would leave the
+# account's tools on a canvas their key is refused, until the account's tab reloads.
+# An app thread's action token is the account's gateway's to hand on, by the same rule.
+def handed_input(body: NewInput, *, sender: str, account: str) -> NewInput:
+    """Return ``body`` as the process is handed it: its canvas and tokens from ``account``.
+
+    Args:
+      body: A line, a stop or a slash line, as its sender posted it.
+      sender: Who the route attests sent it.
+      account: The session's account.
+
+    Returns:
+      handed: ``body``, its ``extra`` without a canvas or tokens unless ``sender`` is
+        ``account``.
+
+    """
+    extra = body.payload.get("extra")
+    if sender.lower() == account.lower() or not isinstance(extra, Mapping):
+        return body
+    kept = {
+        key: value
+        for key, value in extra.items()
+        if key not in {LINE_CANVAS, LINE_ACTION_TOKENS}
+    }
+    return body.model_copy(update={"payload": {**body.payload, "extra": kept}})
 
 
 # One read of ``frames`` stays pending across pings: a timeout that cancelled it would
@@ -752,6 +863,11 @@ class _ProcessWebSocket:
 _GONE: Final = 1006
 """The code of a socket whose peer left without a close of its own."""
 
+_SERVICE_FACTS: Final[Mapping[str, bool]] = MappingProxyType(
+    {SESSIONS_FACT: True, REMOTE_AGENTS_FACT: True},
+)
+"""What a remote agent service's host reports: it runs agents, and confines each."""
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Place:
@@ -762,22 +878,6 @@ class _Place:
     remote: bool
     """Whether it is a remote agent service, which serves accounts other than its
     own, by the configuration."""
-
-
-# The agent process moves its agents' canvas tools to the canvas a line names, and its
-# key may use only a canvas of its own account (``canvas_store``), which is the
-# session's: only the account's key, or the one that opened the session, serves it
-# (``session_access``). A line another person posts into a shared chat comes from
-# their own canvas. Its name is dropped here, where the sender is attested, so every
-# process is told a canvas by its own account alone: passed on, it would leave the
-# account's tools on a canvas their key is refused, until the account's tab reloads.
-def _handed(body: NewInput, *, sender: str, account: str) -> NewInput:
-    """Return ``body`` as the process is handed it: naming its canvas only from ``account``."""
-    extra = body.payload.get("extra")
-    if sender.lower() == account.lower() or not isinstance(extra, Mapping):
-        return body
-    kept = {key: value for key, value in extra.items() if key != LINE_CANVAS}
-    return body.model_copy(update={"payload": {**body.payload, "extra": kept}})
 
 
 async def _session(connection: HTTPConnection, session_id: UUID) -> AgentSession:
@@ -861,7 +961,7 @@ async def _start_place(
     """Find the host a start runs on, and check its login's host; refuse what cannot."""
     name = spec.host or get_default_remote_agent_service(request)
     if not name:
-        raise _no_place("this server names no host to run agents on; name one")
+        raise _no_place("No default host is set")
     services = get_remote_agent_services(request)
     policy = get_agent_policy(request)
     served = policy is not None and policy.serves(identity.email)
@@ -874,7 +974,7 @@ async def _start_place(
             name=name,
             own=bool(spec.host),
             facts={SESSIONS_FACT: True},
-            service_facts={SESSIONS_FACT: True, REMOTE_AGENTS_FACT: True},
+            service_facts=_SERVICE_FACTS,
             services=services,
             served=served,
         )
@@ -889,7 +989,7 @@ async def _start_place(
             served=served,
         )
     if runs is None:
-        raise _no_place(f"no host {name} runs agents for you")
+        raise _no_place(f"{name} can't run agents for you")
     if runs.remote and (refused := remote_flags_refused(spec.args)):
         raise _no_place(f"{name} runs agents for others: {refused}")
     if not signs_in:
@@ -957,6 +1057,24 @@ async def _host_id(
         UUID,
         default=None,
     )
+
+
+# The relay holds what a start said of its place, and a restart drops it: a process
+# that attaches again is placed again by the host its key is bound to, by the rule
+# ``_place`` finds a service by, so a stop still reaches the service that ends it.
+async def _serves_others(connection: HTTPConnection, *, host_id: UUID) -> bool:
+    """Say whether ``host_id`` is a remote agent service the configuration names."""
+    async with request_engine(connection).acquire() as conn:
+        for service in get_remote_agent_services(connection):
+            found = await _host_id(
+                conn,
+                name=service.name,
+                owner=service.account,
+                facts=_SERVICE_FACTS,
+            )
+            if found == host_id:
+                return True
+    return False
 
 
 # A process a key was minted for is served under that key alone, and that key serves no
@@ -1055,17 +1173,145 @@ async def _seen_while_open(
         )
 
 
-async def _give_up(
+async def _launch(
     request: Request,
+    identity: AuthIdentity,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+    place: _Place,
+    told: str,
+    fallback: Fallback | None = None,
+) -> AgentProcess:
+    """Mint a process's key, offer its start, and hold ``told`` for its agent; return it."""
+    relay = get_session_relay(request)
+    process_id = uuid4()
+    async with request_engine(request).acquire() as conn:
+        _, token, _, _ = await create_api_key(
+            conn,
+            user_id=identity.user_id,
+            name=process_key_name(process_id, session_id=session_id),
+            # Never admin: an agent manages no account, whoever started it.
+            ceiling=effective_role(identity.role, "writer"),
+            minter=identity,
+            host_id=place.host_id,
+        )
+        preferences = stored_preferences(
+            await conn.fetchval(
+                "SELECT preferences FROM users WHERE id = $1",
+                identity.user_id,
+            ),
+        )
+    process = relay.start(
+        session_id,
+        spec,
+        process_id=process_id,
+        host_id=place.host_id,
+        host=place.host,
+        token=token,
+        remote=place.remote,
+        watcher=preferences.watcher,
+        fallback=fallback,
+        # Held until its agent comes up, as any line is; this start's alone.
+        told=Input(
+            id=uuid4(),
+            author=identity.email,
+            kind="UserMessage",
+            payload={"py/object": "UserMessage", "content": told},
+        )
+        if told
+        else None,
+    )
+    if process.process_id != process_id:
+        # Another start won while this one minted: its key would serve nothing.
+        await _revoke(get_store(request), process_id=process_id)
+        return process
+    _ = get_later(request).run(
+        OFFLINE_AFTER_SEC,
+        partial(
+            _give_up,
+            request,
+            session_id=session_id,
+            process_id=process_id,
+            taken=False,
+            hello=False,
+        ),
+    )
+    return process
+
+
+# Run by the relay as it detaches the failed start, so the start again waits its turn of
+# the app's delayed work.
+def _fell_back(
+    request: Request,
+    identity: AuthIdentity,
+    failed: AgentProcess,
+    output: str,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+) -> None:
+    """Start the session's agent again as ``spec`` asked, told why its move failed."""
+    _ = get_later(request).run(
+        0.0,
+        partial(
+            _started_again,
+            request,
+            identity,
+            session_id=session_id,
+            spec=spec,
+            told=_move_failed(failed, output),
+        ),
+    )
+
+
+async def _started_again(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+    told: str,
+) -> None:
+    """Start the session's agent where ``spec`` places it, holding ``told`` for it."""
+    place = await _start_place(request, identity, spec=spec)
+    if place.remote:
+        await refuse_start(request, identity, session_id=session_id)
+    _ = await _launch(
+        request,
+        identity,
+        session_id=session_id,
+        spec=spec,
+        place=place,
+        told=told,
+    )
+
+
+def _move_failed(failed: AgentProcess, output: str) -> str:
+    """Return the line that tells an agent its move to ``failed``'s host failed, and why."""
+    why = start_failure(failed, output)
+    return f'<session-move-failed host="{failed.host}">\n{why}\n</session-move-failed>'
+
+
+# One that said ``Hello`` is told it ended, as a stop tells it, and keeps its key the
+# stop's minute to upload its last records.
+async def _give_up(
+    connection: HTTPConnection,
     *,
     session_id: UUID,
     process_id: UUID,
     taken: bool,
+    hello: bool,
 ) -> None:
-    """Detach a start no daemon took, or no process answered, in time; revoke its key."""
-    relay = get_session_relay(request)
-    if relay.give_up(session_id, process_id=process_id, taken=taken):
-        await _revoke(get_store(request), process_id=process_id)
+    """Detach a start that did not take, answer or come up in its time; revoke its key."""
+    relay = get_session_relay(connection)
+    if not relay.give_up(session_id, process_id=process_id, taken=taken, hello=hello):
+        return
+    revoke = partial(_revoke, get_store(connection), process_id=process_id)
+    if hello:
+        _ = get_later(connection).run(_REVOKE_AFTER_SEC, revoke)
+    else:
+        await revoke()
 
 
 async def _revoke(
@@ -1091,5 +1337,5 @@ def _forbidden() -> HTTPException:
     return refusal(
         403,
         code="sessions_forbidden",
-        message="live sessions are not available here",
+        message="Live sessions aren't available here.",
     )

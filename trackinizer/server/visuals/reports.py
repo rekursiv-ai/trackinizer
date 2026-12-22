@@ -319,10 +319,14 @@ async def publish_artifact_content(
             policy=store.access_policy,
             principal=principal,
         )
+        # A purge deletes the Artifact's row but keeps its revision, so the sum
+        # counts only revisions whose Artifact still exists.
         used_bytes = from_plain(
             await conn.fetchval(
-                "SELECT coalesce(sum(content_bytes), 0)::bigint "
-                "FROM visual_report_revisions WHERE author_id = $1",
+                "SELECT coalesce(sum(revisions.content_bytes), 0)::bigint "
+                "FROM visual_report_revisions AS revisions "
+                "WHERE revisions.author_id = $1 AND EXISTS "
+                "(SELECT 1 FROM inquiries WHERE inquiries.id = revisions.artifact_id)",
                 user_id,
             ),
             int,
@@ -337,16 +341,18 @@ async def publish_artifact_content(
             ),
             int,
         )
+        revision_row = SubmitArtifact(
+            title=f"{body.title} (revision {revision})",
+            description=body.summary,
+            status="complete",
+            account=author,
+        )
         artifact_id = await store.submit_artifact(
-            SubmitArtifact(
-                title=f"{body.title} (revision {revision})",
-                description=body.summary,
-                status="complete",
-                account=author,
-            ),
+            revision_row,
             api_key_id=api_key_id,
             actor=author,
             conn=conn,
+            principal=principal,
         )
         cause = await conn.fetchval(
             "SELECT id FROM change_log WHERE subject_id = $1 AND kind = 'created'",
@@ -501,10 +507,9 @@ class _Snapshot:
     conn: Conn
     policy: AccessPolicy
     principal: Principal | None
-    cache: dict[
-        tuple[uuid.UUID, uuid.UUID | None, str | None],
-        ArtifactCitation,
-    ] = field(default_factory=dict)
+    cache: dict[tuple[uuid.UUID, uuid.UUID | None, str | None], ArtifactCitation] = (
+        field(default_factory=dict)
+    )
 
     async def section(self, draft: ArtifactSectionDraft) -> ArtifactSection:
         """Freeze each finding and citation in one structured section.

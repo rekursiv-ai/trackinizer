@@ -559,7 +559,10 @@ class TestAgainstPostgres:
             audience="open",
         )
         # A2b: completing without stamping ended (set_status alone) -> 409.
-        with pytest.raises(ConflictError, match="check constraint"):
+        with pytest.raises(
+            ConflictError,
+            match=r"^This value is not valid for this record\.$",
+        ):
             await integ_store.set_status(sid, "complete", actor="u")
 
         # /end stamps ended + status=complete together -> succeeds.
@@ -646,22 +649,13 @@ class TestAgainstPostgres:
         # The composite keyset cursor resumes strictly past the given event.
         after_first = await integ_store.read_feed(
             scope=EVERY_SESSION,
-            after=(
-                feed[0].created,
-                feed[0].session_id,
-                feed[0].part,
-                feed[0].seq,
-            ),
+            after=(feed[0].created, feed[0].session_id, feed[0].part, feed[0].seq),
         )
         assert [f.actor for f in after_first] == ["eng", "scientist"]
 
         # ``tail`` returns the newest page (still oldest-first), so a backlog
         # does not force a replay from the beginning.
-        tail2 = await integ_store.read_feed(
-            scope=EVERY_SESSION,
-            limit=2,
-            tail=True,
-        )
+        tail2 = await integ_store.read_feed(scope=EVERY_SESSION, limit=2, tail=True)
         assert [f.actor for f in tail2] == ["eng", "scientist"]
 
     async def test_read_feed_composite_cursor_spans_created_ties(

@@ -41,10 +41,7 @@ if TYPE_CHECKING:
 
 type _Client = tuple[httpx2.AsyncClient, Store]
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 _SESSION_SECRET = "session-signing-secret"  # noqa: S105 -- test fixture.
 # A browser sends its page's origin with every write; a session write without it is refused.
@@ -55,35 +52,16 @@ _DEFAULTS: dict[str, object] = {
     "theme": "dark",
     "skin": "default",
     "scanlines": True,
-    "terminal_colors": {
-        "text": "#00ff00",
-        "background": "#000000",
-        "bold": None,
-        "palette": [
-            "#171421",
-            "#c01c28",
-            "#26a269",
-            "#a2734c",
-            "#12488b",
-            "#a347ba",
-            "#2aa1b3",
-            "#d0cfcc",
-            "#5e5c64",
-            "#f66151",
-            "#33d17a",
-            "#e9ad0c",
-            "#2a7bde",
-            "#c061cb",
-            "#33c7de",
-            "#ffffff",
-        ],
-        "bold_is_bright": True,
-    },
+    "terminal_colors": None,
+    "theme_colors": None,
     "chat_side": "left",
+    "chat_align": "center",
+    "chat_width": 52,
     "app_bar": "top",
     "app_bar_width": 220,
     "app_bar_folded": False,
     "app_bar_pinned": True,
+    "reduce_motion": False,
     "font": "system",
     "interface_text_size": 14,
     "chat_text_size": 13,
@@ -92,18 +70,25 @@ _DEFAULTS: dict[str, object] = {
     "highlight_mentions": True,
     "terminal_font_size": "13px",
     "terminal_tab_chords": False,
+    "keys_ctrl_p": True,
+    "keys_ctrl_c_interrupts": False,
     "home": "graph",
     "assistant_prompt": "sagent",
     "cli_folder": "",
+    "default_host": "",
     "chat_view": {
         "view": "chat",
         "density": "auto",
         "thinking": False,
         "output_lines": "tool",
         "times": False,
+        "tool_groups": "folded",
+        "nested": False,
+        "tool_label": "command",
     },
     "autofix": True,
     "automerge": False,
+    "watcher": True,
     "hide_closed_pulls": True,
     "stars": [],
     "views": [],
@@ -114,6 +99,7 @@ _DEFAULTS: dict[str, object] = {
     "collapsed": [],
     "dismissed": [],
     "unread_tabs": [],
+    "viewed_tabs": [],
     "lens": None,
     "drafts": {},
     "create_draft": None,
@@ -277,9 +263,7 @@ async def test_the_users_own_data_is_kept_whole_per_key_and_follows_them(
     assert await _stored_preferences(store, TEST_USER_ID) == {"stars": ["c"]}
 
 
-async def test_data_past_its_bound_writes_nothing(
-    pglite_route_client: _Client,
-) -> None:
+async def test_data_past_its_bound_writes_nothing(pglite_route_client: _Client) -> None:
     client, store = pglite_route_client
     await seed_accounts(store)
     await client.patch("/api/me/preferences", json={"stars": ["kept"]})

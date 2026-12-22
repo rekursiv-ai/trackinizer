@@ -24,18 +24,10 @@ from trackinizer.server.primitives import (
     validate_edge_valence,
 )
 from trackinizer.server.store.cascade import _CascadeAuditMixin
-from trackinizer.server.values import (
-    canonical_strs,
-    empty_optional_to_none,
-    vetted_sql,
-)
+from trackinizer.server.values import canonical_strs, empty_optional_to_none, vetted_sql
 from trackinizer.types.change_log import Snapshot
 from trackinizer.types.edges import Edge
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.types.inquiries import Inquiry, Issue
 
 
@@ -47,10 +39,7 @@ if TYPE_CHECKING:
     from trackinizer.server.access_policy import Principal
 
 
-__all__ = [
-    "INFERRED_PROVENANCE_REASON",
-    "_EdgeMixin",
-]
+__all__ = ["INFERRED_PROVENANCE_REASON", "_EdgeMixin"]
 
 
 INFERRED_PROVENANCE_REASON: Final = "inferred provenance"
@@ -526,11 +515,7 @@ class _EdgeMixin(_CascadeAuditMixin):
           change_id: Event UUID of the change, or None if no-op.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             return await self._set_edge_annotation_on_conn(
                 conn,
                 from_id=from_id,
@@ -586,7 +571,7 @@ class _EdgeMixin(_CascadeAuditMixin):
         )
         if row is None:
             if require_existing:
-                raise NotFoundError("edge not found")
+                raise NotFoundError("Link not found.")
             return None
         old_priority = cast(Issue.Priority | None, row["priority"])
         new_priority: Issue.Priority | None
@@ -598,10 +583,10 @@ class _EdgeMixin(_CascadeAuditMixin):
         old_note = row["note"]
         old_valence = row["valence"]
         if old_note is not None and not isinstance(old_note, str):
-            raise ValueError("Expected old_note is None or isinstance(old_note, str).")
+            raise ValueError(f"Stored edge note must be a str, got {old_note!r}.")
         if old_valence is not None and not isinstance(old_valence, float):
             raise ValueError(
-                "Expected old_valence is None or isinstance(old_valence, float).",
+                f"Stored edge valence must be a float, got {old_valence!r}.",
             )
         raw_labels = row["labels"]
         old_labels = (
@@ -901,11 +886,7 @@ class _EdgeMixin(_CascadeAuditMixin):
         api_key_id: UUID | None = None,
         actor: Inquiry.Actor,
     ) -> UUID | None:
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # FOR UPDATE blocks a concurrent annotate/remove from seeing
             # stale state between this SELECT and the DELETE.
             row = await conn.fetchrow(
@@ -924,10 +905,10 @@ class _EdgeMixin(_CascadeAuditMixin):
             note = row["note"]
             valence = row["valence"]
             if note is not None and not isinstance(note, str):
-                raise ValueError("Expected note is None or isinstance(note, str).")
+                raise ValueError(f"Stored edge note must be a str, got {note!r}.")
             if valence is not None and not isinstance(valence, float):
                 raise ValueError(
-                    "Expected valence is None or isinstance(valence, float).",
+                    f"Stored edge valence must be a float, got {valence!r}.",
                 )
             labels = row["labels"]
             edge_labels = (
@@ -939,12 +920,7 @@ class _EdgeMixin(_CascadeAuditMixin):
             # dependent endpoint (notably the broader Issue on a
             # ``narrows`` removal) never gets its ``dependency_changed``
             # alert. Mirrors ``purge()``.
-            captured_edges = await conn.fetch(
-                "SELECT from_id, from_kind, to_id, to_kind, edge_kind, "
-                "priority, note, valence, labels FROM edges "
-                "WHERE from_id = $1 OR to_id = $1",
-                from_id,
-            )
+            captured_edges = await self._fetch_touching_edges(conn, from_id)
             await conn.execute(
                 "DELETE FROM edges WHERE from_id = $1 AND to_id = $2 "
                 "AND edge_kind = $3",

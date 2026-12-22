@@ -79,10 +79,7 @@ def test_empty_git_output_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "error",
-    [
-        subprocess.CalledProcessError(128, "git"),
-        subprocess.TimeoutExpired("git", 2.0),
-    ],
+    [subprocess.CalledProcessError(128, "git"), subprocess.TimeoutExpired("git", 2.0)],
 )
 def test_git_failure_is_unknown(
     monkeypatch: pytest.MonkeyPatch,

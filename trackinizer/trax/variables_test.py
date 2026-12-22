@@ -128,9 +128,7 @@ def test_bare_env_lists_plain_values_and_masks_secrets(
     assert client.calls == [("list", "", "", False)]
 
 
-def test_bare_env_with_no_variables_says_so(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_bare_env_with_no_variables_says_so(capsys: pytest.CaptureFixture[str]) -> None:
     _run([], client=_StubClient())
     assert capsys.readouterr().out == "(no variables)\n"
 
@@ -303,9 +301,7 @@ def test_empty_stdin_value_is_refused_by_the_client(
     assert server.requests == []
 
 
-def test_empty_literal_and_empty_file_are_refused_by_the_client(
-    tmp_path: Path,
-) -> None:
+def test_empty_literal_and_empty_file_are_refused_by_the_client(tmp_path: Path) -> None:
     source = tmp_path / "empty"
     source.write_text("")
     server = _Server()

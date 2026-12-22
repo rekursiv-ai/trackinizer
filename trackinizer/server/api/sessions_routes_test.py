@@ -47,9 +47,7 @@ from trackinizer.server.api.session_test_support import (
     seed_session,
 )
 from trackinizer.server.auth import ProcessKey, current_user
-from trackinizer.server.session_reaper import (
-    STALE_AFTER,
-)
+from trackinizer.server.session_reaper import STALE_AFTER
 from trackinizer.server.session_relay import (
     InputRefusedError,
     NotLiveError,
@@ -163,6 +161,44 @@ class TestSendMessageIdempotency:
         ]
         assert len(relay.sent) == 1
 
+    def test_a_messages_extra_reaches_the_process_as_a_lines(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """What only the session's account names is ``handed_input``'s to keep."""
+        client, store, _engine = route_client
+        session_id = uuid.uuid4()
+        monkeypatch.setattr(
+            store,
+            "resolve_live_sessions",
+            AsyncMock(return_value=[(session_id, ("sear",))]),
+        )
+        monkeypatch.setattr(
+            store,
+            "get_inquiry",
+            AsyncMock(return_value=live_session()),
+        )
+        relay = _relayed(monkeypatch, {session_id: "attached"})
+
+        sent = client.post(
+            "/api/messages",
+            json={
+                "actor": "scientist",
+                "room": "sear",
+                "text": "hi",
+                "extra": {"files": [{"name": "a.png"}]},
+            },
+        )
+
+        assert sent.status_code == 200, sent.text
+        [(_, payload, _, _, _)] = relay.sent
+        assert payload == {
+            "py/object": "UserMessage",
+            "content": "hi",
+            "extra": {"files": [{"name": "a.png"}]},
+        }
+
 
 class TestSessionEnd:
     @pytest.mark.parametrize("original_id", [None, "vendor-old"])
@@ -212,14 +248,7 @@ class TestSessionEnd:
 
 
 @pytest.mark.parametrize("role", ["writer", "admin"])
-@pytest.mark.parametrize(
-    "act",
-    [
-        "end",
-        "append",
-        "attach",
-    ],
-)
+@pytest.mark.parametrize("act", ["end", "append", "attach"])
 def test_reading_another_users_run_does_not_let_a_caller_drive_it(
     route_client: tuple[TestClient, Store, FakeEngine],
     monkeypatch: pytest.MonkeyPatch,
@@ -644,12 +673,7 @@ async def _last_seen(store: Store, *, session_id: uuid.UUID) -> datetime:
     return seen
 
 
-async def _seen_ago(
-    store: Store,
-    *,
-    session_id: uuid.UUID,
-    ago: timedelta,
-) -> None:
+async def _seen_ago(store: Store, *, session_id: uuid.UUID, ago: timedelta) -> None:
     """Move the session's last sighting ``ago`` into the past."""
     seen = await _last_seen(store, session_id=session_id)
     async with store.engine.acquire() as conn:
@@ -680,10 +704,7 @@ async def _start(client: httpx2.AsyncClient) -> uuid.UUID:
     )
     assert started.status_code == 201, started.text
     return uuid.UUID(
-        from_plain(
-            json_loads(started.content, dict[str, object])["id"],
-            str,
-        ),
+        from_plain(json_loads(started.content, dict[str, object])["id"], str),
     )
 
 
@@ -1018,6 +1039,43 @@ async def test_another_key_re_opens_the_child_its_spawner_already_has(
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
+async def test_a_restarted_process_s_key_re_opens_the_child_the_last_one_opened(
+    pglite_route_client: tuple[httpx2.AsyncClient, Store],
+) -> None:
+    client, store = pglite_route_client
+    await _active_user(store)
+    _, root, _ = await _spawned(client, "abc")
+    assert root is not None
+    keys = (uuid.UUID(int=11), uuid.UUID(int=12))
+    async with store.engine.acquire() as conn:
+        for key in keys:
+            await conn.execute(
+                "INSERT INTO api_keys (id, user_id, name, secret_hash, prefix, role) "
+                "VALUES ($1, $2, 'agent process', 'hash', $3, 'writer')",
+                key,
+                TEST_USER_ID,
+                f"trax_{key.int}",
+            )
+    opened: list[tuple[int, uuid.UUID | None, str]] = []
+    for key in keys:
+        install_identity(
+            replace(
+                make_test_identity(api_key_id=key),
+                process=ProcessKey(
+                    process_id=key,
+                    session_id=root,
+                    host_id=uuid.UUID(int=3),
+                ),
+            ),
+        )
+        opened.append(await _spawned(client, "abc/k", spawner=root, note="kid"))
+
+    [(status, kid, _), again] = opened
+    assert (status, again[:2]) == (201, (201, kid))
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
 async def test_an_agent_process_starts_only_a_child_in_its_own_sessions_tree(
     pglite_route_client: tuple[httpx2.AsyncClient, Store],
 ) -> None:
@@ -1112,11 +1170,7 @@ def _numbered(seq: int, *, ended: datetime | None = None) -> AgentSession:
     return replace(live_session(), account=TEST_USER_EMAIL, seq=seq, ended=ended)
 
 
-def _held(
-    monkeypatch: pytest.MonkeyPatch,
-    store: Store,
-    *sessions: Inquiry,
-) -> None:
+def _held(monkeypatch: pytest.MonkeyPatch, store: Store, *sessions: Inquiry) -> None:
     """Have the store hold ``sessions`` alone, by id and by number."""
     by_id = {session.id: session for session in sessions}
     by_number = {

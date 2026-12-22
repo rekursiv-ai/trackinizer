@@ -17,7 +17,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, cast
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, cast
 from uuid import UUID
 
 import json
@@ -31,12 +32,20 @@ from treekle import (
     mutable,
 )
 
+from trackinizer.sagent.journal.types import (
+    AgentMessage,
+    AssistantMessage,
+    ToolMessage,
+    UserMessage,
+    stored_names,
+)
+from trackinizer.server.auth import PROCESS_KEY_SESSION_SQL, PROCESS_KEY_SQL
 from trackinizer.server.notify import notify_after_commit, tx
 from trackinizer.server.store.cascade import _CascadeAuditMixin
 from trackinizer.server.store.session_bodies import decode_body, spliced_payload
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.errors import ConflictError, NotFoundError
-from trackinizer.types.session_records import SessionRecordRow
+from trackinizer.types.session_records import SessionRecordRow, sql_kinds
 from trackinizer.wire.wire_session_relay import STALE_PART
 
 
@@ -46,6 +55,7 @@ if TYPE_CHECKING:
     import asyncpg
 
     from trackinizer.lib.postgres import Conn
+    from trackinizer.wire.wire_session_ir import HistoryOf
 else:
     from wrapt import lazy_import
 
@@ -57,11 +67,140 @@ __all__ = [
     "PartFile",
     "PartPrefix",
     "RecentSessionTurn",
+    "SessionHistory",
     "SessionManifest",
     "SlashCommandRow",
     "StalePartError",
     "_SessionIRMixin",
 ]
+
+
+# A history page walks each part back from its bound, or from the cursor in the
+# cursor's part ($2, $3; NULL for the newest page), by the part's key, and stops once
+# it holds the page: ordering the whole session's matches instead read every record of
+# a 28,000-record chat for 30 of them. Part -1, turns backfilled from the retired event
+# log, is no part a chat holds.
+# Audience: gated -- fragments of read_session_history's reads, for a caller that
+# called require_session_access first.
+_ANCHORS_IN: Final = (
+    " FROM session_manifests AS m CROSS JOIN LATERAL (SELECT r.part, r.idx"
+)
+_ANCHORS_BOUND: Final = (
+    " WHERE r.session_id = m.session_id AND r.part = m.part AND r.idx < CASE "
+    "WHEN m.part = $2::int THEN least(m.records, $3::int) ELSE m.records END"
+)
+_ANCHORS_OUT: Final = (
+    " ORDER BY r.idx DESC LIMIT $4) AS x WHERE m.session_id = $1 AND m.part >= 0 "
+    "AND m.part <= coalesce($2::int, m.part) ORDER BY x.part DESC, x.idx DESC LIMIT $4)"
+)
+_HISTORY_ROWS: Final = (
+    "SELECT r.session_id, r.part, r.idx, r.kind, r.context_id, r.timestamp, r.model, "
+    "r.payload, r.text, NULL::bytea AS bytes, NULL::bytea AS body_payload, "
+    "NULL::bytea AS body_text, k.anchor FROM "
+)
+# Audience: gated -- a fragment of read_session_history's reads, as above.
+_HISTORY_KEYED: Final = (
+    " AS k JOIN session_records AS r ON r.session_id = $1 AND r.part = k.part "
+    "AND r.idx = k.idx ORDER BY r.part, r.idx"
+)
+
+# The kinds a stub is stored under: a call's record that holds no result is stored as
+# ``ToolMessage`` (``record_kind``), and rows from before its rename keep ``ToolResult``.
+_STUBS: Final = ", ".join(f"'{kind}'" for kind in stored_names(ToolMessage.__name__))
+
+# Audience: gated -- read_session_history's, for a caller that called
+# require_session_access first.
+_LINES: Final = vetted_sql(
+    "WITH anchors AS (SELECT x.part, x.idx",
+    _ANCHORS_IN,
+    " FROM session_records AS r",
+    _ANCHORS_BOUND,
+    " AND r.kind IN (",
+    sql_kinds(UserMessage, AgentMessage, AssistantMessage),
+    ")",
+    _ANCHORS_OUT,
+    " ",
+    _HISTORY_ROWS,
+    "(SELECT part, idx, true AS anchor FROM anchors)",
+    _HISTORY_KEYED,
+)
+
+# A task is a call a ``pending`` stub answered, its call the newest of its id before
+# the stub, anchored at its first stub: a call that woke wrote one at each wake. A
+# stub answering a wait (``BackgroundTask``) is no task. From the stub the walk steps
+# to the next record of its task -- an answer under its id or a wait's, or a wait for
+# it, a ``foreground`` of its id; an older journal's delivery under ``<id>:detached``
+# is one, a call its runtime made -- until an answer that says a state other than
+# ``pending``, and is no ``BackgroundTaskResult``, ends it. Each step reads
+# up to the next such record, so a task costs the records from its stub to its end.
+# ``chatBackground.ts`` ends a task under a wait's id alone; this reads its own-id
+# answer too, which ends a call today's runtime ran apart from its turn.
+# Audience: gated -- read_session_history's, for a caller that called
+# require_session_access first.
+_TASKS: Final = vetted_sql(
+    "WITH RECURSIVE anchors AS (SELECT x.part, x.idx, x.job, x.call_idx, m.records",
+    _ANCHORS_IN,
+    ", r.payload->>'call_id' AS job, c.idx AS call_idx FROM session_records AS r "
+    "CROSS JOIN LATERAL (SELECT c.idx, c.payload->>'name' AS name "
+    "FROM session_records AS c WHERE c.session_id = r.session_id AND c.part = r.part "
+    "AND c.idx < r.idx AND c.kind = 'ToolCall' "
+    "AND c.payload->>'call_id' = r.payload->>'call_id' "
+    "ORDER BY c.idx DESC LIMIT 1) AS c",
+    _ANCHORS_BOUND,
+    " AND r.kind IN (",
+    _STUBS,
+    ") AND r.payload->>'state' = 'pending' AND c.name <> 'BackgroundTask' "
+    "AND NOT EXISTS (SELECT 1 FROM session_records AS e "
+    "WHERE e.session_id = r.session_id AND e.part = r.part "
+    "AND e.idx > c.idx AND e.idx < r.idx AND e.kind IN (",
+    _STUBS,
+    ") AND e.payload->>'call_id' = r.payload->>'call_id' "
+    "AND e.payload->>'state' = 'pending')",
+    _ANCHORS_OUT,
+    ", walk AS (SELECT part, idx AS at, job, records, "
+    "ARRAY[job] AS ids, false AS ended FROM anchors "
+    "UNION ALL SELECT w.part, n.idx, w.job, w.records, w.ids || n.wait, n.ended "
+    "FROM walk AS w CROSS JOIN LATERAL (SELECT r.idx, CASE WHEN r.kind = 'ToolCall' "
+    "THEN ARRAY[r.payload->>'call_id'] ELSE ARRAY[]::text[] END AS wait, "
+    "r.kind <> 'ToolCall' "
+    "AND coalesce(r.payload->>'state', 'pending') <> 'pending' "
+    "AND r.payload->'result'->>'py/object' IS DISTINCT FROM 'BackgroundTaskResult' "
+    "AS ended FROM session_records AS r WHERE r.session_id = $1 AND r.part = w.part "
+    "AND r.idx > w.at AND r.idx < w.records AND CASE WHEN r.kind = 'ToolCall' "
+    "THEN r.payload->>'name' = 'BackgroundTask' "
+    "AND r.payload->'arguments'->>'operation' = 'foreground' "
+    "AND r.payload->'arguments'->>'id' = w.job "
+    "ELSE r.payload->>'call_id' = ANY(w.ids) END "
+    "ORDER BY r.idx LIMIT 1) AS n WHERE NOT w.ended), "
+    "keys AS (SELECT part, idx, true AS anchor FROM anchors "
+    "UNION ALL SELECT part, call_idx, false FROM anchors "
+    "UNION ALL SELECT part, at, false FROM walk) ",
+    _HISTORY_ROWS,
+    "(SELECT part, idx, bool_or(anchor) AS anchor FROM keys GROUP BY part, idx)",
+    _HISTORY_KEYED,
+)
+
+_HISTORY_OF: Final[Mapping[HistoryOf, str]] = MappingProxyType(
+    {"lines": _LINES, "tasks": _TASKS},
+)
+
+
+# Audience: gated -- _upsert_manifest's, whose callers' caller called
+# require_session_access first; it answers whether, and no record.
+_LATER_OPENED: Final = vetted_sql(
+    "WITH minted AS (SELECT credential.id, credential.created_at, ",
+    PROCESS_KEY_SESSION_SQL,
+    " AS session FROM api_keys AS credential WHERE ",
+    PROCESS_KEY_SQL,
+    " AND credential.id IN ($2, (SELECT m.opened_by_api_key_id "
+    "FROM session_manifests AS m WHERE m.session_id = $1 "
+    "ORDER BY m.part DESC LIMIT 1))) "
+    "SELECT 1 FROM minted AS mine JOIN minted AS newest "
+    "ON newest.session = mine.session AND newest.created_at > mine.created_at "
+    "WHERE mine.id = $2",
+)
+"""A row when a process started after key ``$2``'s, for the same session, opened the
+newest part of ``$1``: that session, or one its agents write."""
 
 
 class StalePartError(ConflictError):
@@ -124,6 +263,18 @@ class RecentSessionTurn:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class SessionHistory:
+    """One page of a session's lines or tasks (``read_session_history``)."""
+
+    rows: tuple[SessionRecordRow, ...]
+    """The page's records, in ``(part, idx)`` order."""
+
+    before: tuple[int, int] | None
+    """The ``(part, idx)`` the page before this one ends before: its oldest line or
+    task's stub; ``None`` when this page holds the oldest."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class SlashCommandRow:
     """One ``session_slash_commands`` row: a command the human typed.
 
@@ -156,7 +307,7 @@ class SessionManifest:
     metadata: Mapping[str, PlainTree]
     """How the file spells its bytes, as its reader stated it for this part.
 
-    The ``TurnContext.encoding`` in force: ``newline_terminated`` plus, for
+    The ``SessionContext.encoding`` in force: ``newline_terminated`` plus, for
     claude, the bitmap of lines that escaped their Unicode. A rewrite
     needs it verbatim, and nothing else in the IR carries it -- every record
     still matches without it while the bytes differ.
@@ -256,16 +407,12 @@ class _SessionIRMixin(_CascadeAuditMixin):
           ConflictError: The id is not an ``AgentSession``, or the session has
             already ended.
           StalePartError: ``file`` is a ``sagent`` journal's part the session has a
-            newer part than.
+            newer part than, or a new one's after a later process opened the newest.
 
         """
         if file is None and not rows:
             return AppendedPart(part=None, written=(), skipped=0)
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # Kind and liveness under the row lock, so a concurrent ``end``
             # cannot slip between the check and the insert. Capture attaches
             # only to a LIVE AgentSession: ``resolve_live_sessions`` reads
@@ -488,75 +635,59 @@ class _SessionIRMixin(_CascadeAuditMixin):
                 after_idx,
                 limit,
             )
-        result: list[SessionRecordRow] = []
-        for row in rows:
-            session_id_value = row["session_id"]
-            assert isinstance(session_id_value, UUID)
-            part_value = row["part"]
-            assert isinstance(part_value, int)
-            idx_value = row["idx"]
-            assert isinstance(idx_value, int)
-            kind_value = row["kind"]
-            assert isinstance(kind_value, str)
-            context_id_value = row["context_id"]
-            timestamp_value = row["timestamp"]
-            model_value = row["model"]
-            payload_value = row["payload"]
-            assert isinstance(payload_value, str)
-            text_value = row["text"]
-            assert isinstance(text_value, str)
-            bytes_value = row["bytes"]
-            body_payload = row["body_payload"]
-            body_text = row["body_text"]
-            if context_id_value is not None and not isinstance(context_id_value, int):
-                raise ValueError(
-                    "Expected context_id_value is None or isinstance(context_id_value, int).",
-                )
-            if timestamp_value is not None and not isinstance(
-                timestamp_value,
-                datetime,
-            ):
-                raise ValueError(
-                    "Expected timestamp_value is None or isinstance(timestamp_value, datetime).",
-                )
-            if model_value is not None and not isinstance(model_value, str):
-                raise ValueError(
-                    "Expected model_value is None or isinstance(model_value, str).",
-                )
-            if bytes_value is not None and not isinstance(bytes_value, bytes):
-                raise ValueError(
-                    "Expected bytes_value is None or isinstance(bytes_value, bytes).",
-                )
-            if body_payload is not None and not isinstance(body_payload, bytes):
-                raise ValueError(
-                    "Expected body_payload is None or isinstance(body_payload, bytes).",
-                )
-            if body_text is not None and not isinstance(body_text, bytes):
-                raise ValueError(
-                    "Expected body_text is None or isinstance(body_text, bytes).",
-                )
-            # An offloaded body splices back over the stub on a replay read;
-            # ``plaintext_only`` selected NULLs above, so the head passes
-            # through untouched there.
-            if not plaintext_only:
-                payload_value = spliced_payload(payload_value, body_payload)
-                if body_text is not None:
-                    text_value = decode_body(body_text)
-            result.append(
-                SessionRecordRow(
-                    session_id=session_id_value,
-                    part=part_value,
-                    idx=idx_value,
-                    kind=kind_value,
-                    context_id=context_id_value,
-                    timestamp=timestamp_value,
-                    model=model_value,
-                    payload=_decoded_payload(payload_value),
-                    text=text_value,
-                    ciphertext=(None if bytes_value is None else bytes_value.decode()),
-                ),
+        return [_stored_row(row, plaintext_only=plaintext_only) for row in rows]
+
+    # Audience: gated -- audience_audit_test requires every server caller to call
+    # require_session_access first.
+    async def read_session_history(
+        self,
+        session_id: UUID,
+        *,
+        of: HistoryOf,
+        before: tuple[int, int] | None = None,
+        limit: int,
+    ) -> SessionHistory:
+        """Read one page of a session's lines or tasks across its parts, newest first.
+
+        A page is the newest ``limit`` of them before ``before``, each part walked
+        back from its bound by its key, so a page reads about as many records as it
+        holds rather than the whole session. The rows are served as a
+        ``plaintext_only`` read serves them.
+
+        Args:
+          session_id: The owning AgentSession.
+          of: What the page holds. ``lines``: each ``UserMessage``,
+            ``AgentMessage`` and ``AssistantMessage``. ``tasks``: each call a
+            ``pending`` stub answered but a wait (a ``BackgroundTask`` call), with
+            its call, its stub, each wait for it and the answers to those waits, up
+            to and including the record that ended it: its own non-pending answer,
+            under its id or ``<id>:detached``, or a wait's answer that is not a
+            ``BackgroundTaskResult``.
+          before: The ``(part, idx)`` the page ends before, as the newer page's
+            ``before`` names it; ``None`` for the newest page.
+          limit: How many lines or tasks the page holds.
+
+        Returns:
+          history: The page's records in ``(part, idx)`` order, and where the page
+            before it ends.
+
+        """
+        async with self.engine.acquire() as conn:
+            rows = await conn.fetch(
+                _HISTORY_OF[of],
+                session_id,
+                *(before or (None, None)),
+                limit,
             )
-        return result
+        anchors = [
+            (from_plain(row["part"], int), from_plain(row["idx"], int))
+            for row in rows
+            if row["anchor"]
+        ]
+        return SessionHistory(
+            rows=tuple(_stored_row(row, plaintext_only=True) for row in rows),
+            before=min(anchors) if len(anchors) == limit else None,
+        )
 
     # Audience: gated -- audience_audit_test requires every server caller to call
     # require_session_access first.
@@ -706,6 +837,20 @@ class _SessionIRMixin(_CascadeAuditMixin):
                         f"{newest}: another process continued the session",
                     )
         else:
+            # A process stopped as it restored the session may still save, and one
+            # started in its place may have opened its part by then: a newer one
+            # would make that stale, and end it. One stopped with nothing newer
+            # stored, its last records are kept. Keys tell which started later: each
+            # start mints its own, and the rows outlast a server restart.
+            if (
+                file.format == "sagent"
+                and await conn.fetchval(_LATER_OPENED, session_id, api_key_id)
+                is not None
+            ):
+                raise StalePartError(
+                    f"{file.name} opens no part of session {session_id}: a later "
+                    "process continued it",
+                )
             next_part: object = await conn.fetchval(
                 "SELECT coalesce(max(part) + 1, 0) FROM session_manifests "
                 "WHERE session_id = $1",
@@ -806,7 +951,9 @@ class _SessionIRMixin(_CascadeAuditMixin):
         Each prefix becomes the target's next part, numbered from 0 in the order given,
         under the source part's file name, metadata, id and format, so a reader takes
         the copy as it took the original. Its records keep their positions, stamps,
-        payloads, ciphertext and offloaded bodies; the embedding sweep embeds the
+        ``created``, payloads, ciphertext and offloaded bodies: a chat's delete rule
+        (``science_chats._HEAD``) tells a copied line from one posted since by its
+        ``created`` being before its session began. The embedding sweep embeds the
         copy as it does any new record. The target must hold no part yet: one it
         holds collides with the copy, and the caller's transaction fails.
 
@@ -818,7 +965,7 @@ class _SessionIRMixin(_CascadeAuditMixin):
           api_key_id: The key each copied part is recorded as opened by.
 
         """
-        # pragma: no mutate[case-insensitive] start
+        # pragma: no mutate[case-insensitive] start -- Postgres folds these unquoted SQL keywords and names to lower case.
         copied = "unnest($3::int[], $4::int[], $5::int[]) AS copied(part, records, into_part)"
         arguments = (
             source,
@@ -875,6 +1022,70 @@ class _SessionIRMixin(_CascadeAuditMixin):
             *arguments,
         )
         # pragma: no mutate end
+
+
+def _stored_row(row: asyncpg.Record, *, plaintext_only: bool) -> SessionRecordRow:
+    """Build one record from a ``session_records`` row and its spliced columns."""
+    session_id_value = row["session_id"]
+    assert isinstance(session_id_value, UUID)
+    part_value = row["part"]
+    assert isinstance(part_value, int)
+    idx_value = row["idx"]
+    assert isinstance(idx_value, int)
+    kind_value = row["kind"]
+    assert isinstance(kind_value, str)
+    context_id_value = row["context_id"]
+    timestamp_value = row["timestamp"]
+    model_value = row["model"]
+    payload_value = row["payload"]
+    assert isinstance(payload_value, str)
+    text_value = row["text"]
+    assert isinstance(text_value, str)
+    bytes_value = row["bytes"]
+    body_payload = row["body_payload"]
+    body_text = row["body_text"]
+    # pragma: no mutate[diagnostic-text] start -- Only a person reads these messages.
+    if context_id_value is not None and not isinstance(context_id_value, int):
+        raise ValueError(
+            "Expected context_id_value is None or isinstance(context_id_value, int).",
+        )
+    if timestamp_value is not None and not isinstance(timestamp_value, datetime):
+        raise ValueError(
+            "Expected timestamp_value is None or isinstance(timestamp_value, datetime).",
+        )
+    if model_value is not None and not isinstance(model_value, str):
+        raise ValueError(
+            "Expected model_value is None or isinstance(model_value, str).",
+        )
+    if bytes_value is not None and not isinstance(bytes_value, bytes):
+        raise ValueError(
+            "Expected bytes_value is None or isinstance(bytes_value, bytes).",
+        )
+    if body_payload is not None and not isinstance(body_payload, bytes):
+        raise ValueError(
+            "Expected body_payload is None or isinstance(body_payload, bytes).",
+        )
+    if body_text is not None and not isinstance(body_text, bytes):
+        raise ValueError("Expected body_text is None or isinstance(body_text, bytes).")
+    # pragma: no mutate end
+    # An offloaded body splices back over the stub on a replay read; a
+    # ``plaintext_only`` read selected NULLs, so the head passes through untouched.
+    if not plaintext_only:
+        payload_value = spliced_payload(payload_value, body_payload)
+        if body_text is not None:
+            text_value = decode_body(body_text)
+    return SessionRecordRow(
+        session_id=session_id_value,
+        part=part_value,
+        idx=idx_value,
+        kind=kind_value,
+        context_id=context_id_value,
+        timestamp=timestamp_value,
+        model=model_value,
+        payload=_decoded_payload(payload_value),
+        text=text_value,
+        ciphertext=(None if bytes_value is None else bytes_value.decode()),
+    )
 
 
 def _manifest(row: asyncpg.Record) -> SessionManifest:

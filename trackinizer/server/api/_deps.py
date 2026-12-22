@@ -25,7 +25,7 @@ from trackinizer.wire.json_types import MutableJSON, MutableJSONValue
 
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable
 
     from fastapi import FastAPI, Request
     from starlette.requests import HTTPConnection
@@ -161,10 +161,7 @@ def host_idle_sec(app: FastAPI, host_id: uuid.UUID) -> float:
       idle_sec: Seconds since the later of the two relays' last sight of use.
 
     """
-    return min(
-        tool_relay(app).idle_sec(host_id),
-        terminal_relay(app).idle_sec(host_id),
-    )
+    return min(tool_relay(app).idle_sec(host_id), terminal_relay(app).idle_sec(host_id))
 
 
 async def host_closed(app: FastAPI, host_id: uuid.UUID) -> None:
@@ -227,6 +224,31 @@ def hosts_changed(request: HTTPConnection, *, owner: str | None) -> None:
         get_host_changes(request).bump(owner)
 
 
+# The caller's own account, never a canvas's or another's: a stream carries only the
+# host changes of whoever opened it.
+def hosts_follower(
+    request: HTTPConnection,
+    *,
+    owner: str,
+) -> AsyncGenerator[int] | None:
+    """Return a follower of ``owner``'s host list, for a stream ``owner`` opened.
+
+    With authentication off there is none, as no one lists hosts there.
+
+    Args:
+      request: The stream's request.
+      owner: The account that opened it.
+
+    Returns:
+      follower: Its versions (``HostChanges.follow``), taken from now; ``None`` with
+        authentication off.
+
+    """
+    return (
+        None if auth_is_disabled(request) else get_host_changes(request).follow(owner)
+    )
+
+
 def get_relay(request: Request) -> CaptureRelay:
     """Return the canvas-capture relay held on the app state, made on first use.
 
@@ -256,7 +278,9 @@ def session_relay(app: FastAPI) -> SessionRelay:
     """
     relay = cast(object, getattr(app.state, "session_relay", None))
     if not isinstance(relay, SessionRelay):
-        relay = app.state.session_relay = SessionRelay()
+        relay = app.state.session_relay = SessionRelay(
+            runs_changed=functools.partial(_runs_changed, app),
+        )
     return relay
 
 
@@ -327,6 +351,22 @@ class Later:
             _logger.exception("delayed work failed")
 
 
+def later(app: FastAPI) -> Later:
+    """Return the app's delayed work, made on first use.
+
+    Args:
+      app: The application.
+
+    Returns:
+      later: The one the app holds.
+
+    """
+    held = cast(object, getattr(app.state, "later", None))
+    if not isinstance(held, Later):
+        held = app.state.later = Later()
+    return held
+
+
 def get_later(request: HTTPConnection) -> Later:
     """Return the app's delayed work, made on first use.
 
@@ -337,11 +377,7 @@ def get_later(request: HTTPConnection) -> Later:
       later: The one the app holds.
 
     """
-    app = cast("FastAPI", request.app)
-    held = cast(object, getattr(app.state, "later", None))
-    if not isinstance(held, Later):
-        held = app.state.later = Later()
-    return held
+    return later(cast("FastAPI", request.app))
 
 
 def get_assistant(request: HTTPConnection) -> Assistant | None:
@@ -354,7 +390,7 @@ def get_assistant(request: HTTPConnection) -> Assistant | None:
       result: The configured assistant, if any.
 
     """
-    return _assistant(cast("FastAPI", request.app))
+    return _config(cast("FastAPI", request.app)).assistant
 
 
 def auth_is_disabled(request: HTTPConnection) -> bool:
@@ -538,10 +574,10 @@ def _jsonable(value: object) -> object:
     """Convert one value -- and everything under it -- to JSON-shaped data."""
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         result: dict[str, object] = {}
-        for field in dataclasses.fields(value):
+        for member in dataclasses.fields(value):
             # Dataclass reflection returns Any; this cast establishes the recursive boundary.
-            field_value = cast(object, getattr(value, field.name))
-            result[field.name] = _jsonable(field_value)
+            field_value = cast(object, getattr(value, member.name))
+            result[member.name] = _jsonable(field_value)
         return result
     if isinstance(value, (tuple, list)):
         # Tuples become lists: the projection fields (edges, ``labels``,
@@ -576,11 +612,6 @@ def _jsonable(value: object) -> object:
 
 class _App(Protocol):
     state: _State
-
-
-def _assistant(app: FastAPI) -> Assistant | None:
-    """Return the app's configured assistant; none without a Config."""
-    return _config(app).assistant
 
 
 # An app the lifespan has not started, as in a route test, has no Config of its own.
@@ -620,7 +651,6 @@ async def _connection_alive(connection: ToolConnection, *, app: FastAPI) -> bool
     async with cast("_State", app.state).store.engine.acquire() as conn:
         access = await tool_access(
             conn,
-            assistant=_assistant(app),
             api_key_id=api_key_id,
             asker=connection.asker,
             host=connection.host_id,
@@ -634,3 +664,18 @@ async def _connection_alive(connection: ToolConnection, *, app: FastAPI) -> bool
             access.failed,
         )
     return access.failed is None
+
+
+# The relay is told inside a request or its sweep, and holds no connection: the owner is
+# read after, and a host none owns has no listing to tell.
+def _runs_changed(app: FastAPI, host_id: uuid.UUID) -> None:
+    """Bump the owner of ``host_id`` once its owner is read."""
+    _ = later(app).run(0, functools.partial(_bump_runs_owner, app, host_id))
+
+
+async def _bump_runs_owner(app: FastAPI, host_id: uuid.UUID) -> None:
+    """Read the host's owner and bump their listing."""
+    async with cast("_State", app.state).store.engine.acquire() as conn:
+        owner = await conn.fetchval("SELECT owner FROM hosts WHERE id = $1", host_id)
+    if isinstance(owner, str):
+        host_changes(app).bump(owner)

@@ -244,9 +244,7 @@ async def test_the_loop_closes_a_silent_session(
         "reap_silent_sessions",
         partial(_reaped_then, reaped, reap),
     )
-    loop = asyncio.create_task(
-        session_reaper_loop(store, interval_sec=0.01),
-    )
+    loop = asyncio.create_task(session_reaper_loop(store, interval_sec=0.01))
     try:
         await asyncio.wait_for(reaped.wait(), 5)
         assert (await _row(store, session)).status != "active"
@@ -274,12 +272,7 @@ async def test_the_loop_survives_a_failed_pass(
 class _PollsMidPass(Store):
     """A store on which one session polls between a pass's list and its close."""
 
-    def __init__(
-        self,
-        engine: PGliteEngine,
-        *,
-        polls: UUID,
-    ) -> None:
+    def __init__(self, engine: PGliteEngine, *, polls: UUID) -> None:
         super().__init__(engine)
         self._polls = polls
 

@@ -66,10 +66,7 @@ def _graph() -> GraphExport:
                 ),
             ),
             ("edges", ()),
-            (
-                "change_log",
-                ({"id": _RUN, "subject_id": _ISSUE, "reason": ""},),
-            ),
+            ("change_log", ({"id": _RUN, "subject_id": _ISSUE, "reason": ""},)),
         ),
     )
 
@@ -181,9 +178,7 @@ def test_export_without_auth_is_401(export_client: TestClient) -> None:
     assert export_client.get(EXPORT_API_PATH).status_code == 401
 
 
-def test_a_selector_reaches_the_store_and_the_header(
-    export_client: TestClient,
-) -> None:
+def test_a_selector_reaches_the_store_and_the_header(export_client: TestClient) -> None:
     """The clause the caller sent is what the store is asked for, and what is said."""
     r = export_client.get(
         EXPORT_API_PATH,
@@ -197,9 +192,7 @@ def test_a_selector_reaches_the_store_and_the_header(
     ]
 
 
-def test_clauses_arrive_in_the_order_they_were_sent(
-    export_client: TestClient,
-) -> None:
+def test_clauses_arrive_in_the_order_they_were_sent(export_client: TestClient) -> None:
     """Repeated params AND together, which is how the request spells a partition."""
     r = export_client.get(
         EXPORT_API_PATH,

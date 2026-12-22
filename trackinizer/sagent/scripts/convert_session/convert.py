@@ -1,7 +1,7 @@
 """Convert agent sessions between native formats and the normalized form.
 
 Every conversion routes through the normalized model: an input is normalized
-to a stream of :class:`~trackinizer.sagent.session.types.SessionRecord`, then
+to a stream of :class:`~trackinizer.sagent.journal.types.SessionRecord`, then
 denormalized to the requested target. Converting to the source's own format is
 therefore a losslessness check, which is what ``verify`` reports.
 
@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, fields, is_dataclass
+from datetime import UTC, datetime
 from difflib import unified_diff
 from io import StringIO
 from itertools import islice, repeat
@@ -40,6 +41,7 @@ import time
 from treekle import json_loads
 
 from trackinizer.lib import zstd_compat
+from trackinizer.sagent.journal.types import IncompleteRecord, ToolMessage, former_kind
 from trackinizer.sagent.scripts.convert_session import (
     claude,
     codex,
@@ -53,11 +55,10 @@ from trackinizer.sagent.scripts.convert_session.fuse import (
     part_names,
     unfuse,
 )
-from trackinizer.sagent.session.types import IncompleteRecord, ToolResult, former_kind
 
 
 if TYPE_CHECKING:
-    from trackinizer.sagent.session.types import SessionRecord
+    from trackinizer.sagent.journal.types import SessionRecord
 
 
 type Format = str
@@ -169,10 +170,7 @@ def main(
     lossy = [r for r in results if r.dropped]
     if lossy and not flags.lossy:
         for result in lossy:
-            print(
-                f"{result.path}: drops {', '.join(result.dropped)}",
-                file=sys.stderr,
-            )
+            print(f"{result.path}: drops {', '.join(result.dropped)}", file=sys.stderr)
         parser.error("conversion drops records; pass --lossy to accept")
     _write(results, output=flags.output, out_dir=flags.out_dir, stream=sys.stdout)
     _report(
@@ -667,8 +665,7 @@ def _convert_all(
 def _watch_launcher(launcher: int, poll_sec: float) -> None:
     """Poll ``launcher`` every ``poll_sec`` and exit the process once it is gone."""
     while True:
-        # No portable event marks the launcher's exit; see above.
-        time.sleep(poll_sec)  # house-ignore[sleep] -- See above.
+        time.sleep(poll_sec)  # house-ignore[sleep] -- The launcher's exit has no event.
         try:
             os.kill(launcher, 0)
         except OSError:
@@ -826,10 +823,7 @@ def _report(
     for result in results:
         if _ok(result, verifying=verifying) and not verbose:
             continue
-        print(
-            f"{result.path}: {_status(result, verifying=verifying)}",
-            file=sys.stderr,
-        )
+        print(f"{result.path}: {_status(result, verifying=verifying)}", file=sys.stderr)
         if result.diff:
             print(result.diff, file=sys.stderr)
     if not quiet:
@@ -1150,14 +1144,16 @@ def _ordered(paths: Iterable[Path]) -> list[Path]:
 # The FIRST stamp, not the last: a claude session outlives the subagents it spawns, so
 # by latest write every subagent came before its parent (147 of 147 captured; mtime
 # agrees), while by first stamp the parent opened before each of them.
-def _opened(records: Sequence[SessionRecord]) -> str:
-    """Return the provider's stamp on a part's first dated record, or ``""``."""
-    stamps = (
-        record.timestamp or ""
-        for record in records
-        if not isinstance(record, IncompleteRecord)
+def _opened(records: Sequence[SessionRecord]) -> datetime:
+    """Return the time of a part's first dated record; the earliest there is for none."""
+    return next(
+        (
+            record.timestamp
+            for record in records
+            if not isinstance(record, IncompleteRecord) and record.timestamp is not None
+        ),
+        datetime.min.replace(tzinfo=UTC),
     )
-    return next((stamp for stamp in stamps if stamp), "")
 
 
 # Measured, not predicted: the converted text is normalized again and its semantic
@@ -1184,7 +1180,9 @@ def _dropped(
 def _semantic_record(record: object) -> tuple[str, str]:
     """Return a comparable record identity without provider-native metadata."""
     kind = (
-        former_kind(record) if isinstance(record, ToolResult) else type(record).__name__
+        former_kind(record)
+        if isinstance(record, ToolMessage)
+        else type(record).__name__
     )
     return kind, repr(_semantic_value(record))
 
@@ -1201,7 +1199,7 @@ def _semantic_value(value: object) -> object:
             )
             for field in fields(value)
             # ``context_id`` is an INDEX into the record stream (axiom 5), not
-            # a value: a session carrying no ``TurnContext`` gains one when
+            # a value: a session carrying no ``SessionContext`` gains one when
             # written as claude, so every record's moves ``None`` -> ``0`` and
             # the comparison read a renumbering as the whole session lost.
             if field.name not in {"extra", "context_id"}

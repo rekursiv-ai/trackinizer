@@ -127,9 +127,7 @@ async def test_the_canvas_is_on_by_default_and_the_migration_turns_it_on(
     await conn.execute(
         "ALTER TABLE users ALTER COLUMN visual_canvas_enabled SET DEFAULT FALSE",
     )
-    await conn.execute(
-        "UPDATE users SET visual_canvas_enabled = FALSE",
-    )
+    await conn.execute("UPDATE users SET visual_canvas_enabled = FALSE")
     await conn.execute(load_sql("canvas_rename_down"))
     await conn.execute(load_sql("schema.033"))
     await conn.execute(load_sql("schema.058"))
@@ -183,11 +181,7 @@ async def _canvases_before_chat(conn: Conn) -> dict[str, uuid.UUID]:
     return ids
 
 
-async def _chat_state(
-    conn: Conn,
-    *,
-    canvas: uuid.UUID,
-) -> tuple[int, list[str], str]:
+async def _chat_state(conn: Conn, *, canvas: uuid.UUID) -> tuple[int, list[str], str]:
     row = await conn.fetchrow(
         "SELECT revision, state FROM visual_canvases WHERE id = $1",
         canvas,
@@ -226,10 +220,7 @@ async def test_the_migration_gives_an_old_canvas_chat_once(
         ["trax.browse", "trax.chat"],
         "side",
     )
-    full_revision, full_types, full_chat = await _chat_state(
-        conn,
-        canvas=ids["full"],
-    )
+    full_revision, full_types, full_chat = await _chat_state(conn, canvas=ids["full"])
     assert (full_revision, len(full_types), full_chat) == (5, 12, "")
     await conn.execute(load_sql("canvas_rename_down"))
     await conn.execute(load_sql("schema.033"))

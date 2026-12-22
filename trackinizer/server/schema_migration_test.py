@@ -150,6 +150,7 @@ async def test_session_ir_migrations_match_the_baseline_indexes(
     await conn.execute(load_sql("schema.019"))
     await conn.execute(load_sql("schema.029"))
     await conn.execute(load_sql("schema.063"))
+    await conn.execute(load_sql("schema.086"))
     migrated = [dict(r) for r in await conn.fetch(indexes, _SESSION_IR_TABLES)]
 
     assert migrated == baseline
@@ -338,7 +339,7 @@ async def test_session_records_context_id_check_rejects_a_forward_reference(
 
     A context applies to the records that FOLLOW it, so a record naming a
     higher idx would be reading settings that did not exist yet. ``<=`` rather
-    than ``<`` because a claude TurnContext is appended at its own index and
+    than ``<`` because a claude SessionContext is appended at its own index and
     names itself.
     """
     async with integ_store.engine.acquire() as conn:
@@ -351,7 +352,7 @@ async def test_session_records_context_id_check_rejects_a_forward_reference(
         )
         insert = (
             "INSERT INTO session_records (session_id, part, idx, kind, "
-            "context_id, payload) VALUES ($1, 0, $2, 'TurnContext', $3, '{}')"
+            "context_id, payload) VALUES ($1, 0, $2, 'SessionContext', $3, '{}')"
         )
         with pytest.raises(asyncpg.IntegrityConstraintViolationError):
             await conn.execute(insert, sid, 4, 5)
@@ -1141,6 +1142,8 @@ async def test_migration_043_matches_the_baseline_science_chat_tables(
 
     await conn.execute("DROP TABLE science_chat_shares, science_chat_tombstones")
     await conn.execute(load_sql("schema.043"))
+    await conn.execute(load_sql("schema.082"))
+    await conn.execute(load_sql("schema.085"))
     migrated = [await _table_shape(conn, table) for table in tables]
     # Replaying it over the existing table is a no-op, not an error.
     await conn.execute(load_sql("schema.043"))
@@ -1407,9 +1410,7 @@ async def test_migration_054_matches_the_baseline_gpu_tables(
 
     # ``machine_jobs`` (057) takes its ids from ``gpu_jobs``' sequence, so it goes
     # first and comes back after.
-    await conn.execute(
-        "DROP TABLE machine_jobs, gpu_issuances, gpu_jobs, gpu_owners",
-    )
+    await conn.execute("DROP TABLE machine_jobs, gpu_issuances, gpu_jobs, gpu_owners")
     await conn.execute(load_sql("schema.054"))
     # Later migrations add the columns the baseline's ``gpu_jobs`` ends with.
     await conn.execute(load_sql("schema.056"))
@@ -1663,10 +1664,7 @@ async def test_migration_078_gives_every_user_the_first_session_generation(
     assert await _table_shape(conn, "users") == baseline
     assert await _catalog_names_aside(conn) == fresh_install
     assert (
-        await conn.fetchval(
-            "SELECT session_generation FROM users WHERE id = $1",
-            user,
-        )
+        await conn.fetchval("SELECT session_generation FROM users WHERE id = $1", user)
         == 0
     )
 
@@ -1770,10 +1768,7 @@ async def test_migration_057_matches_the_baseline_host_jobs_table(
         "'refs/heads/main', repeat('a', 40)) RETURNING id",
     )
     with pytest.raises(asyncpg.CheckViolationError):
-        await conn.execute(
-            "UPDATE host_jobs SET state = 'placed' WHERE id = $1",
-            host,
-        )
+        await conn.execute("UPDATE host_jobs SET state = 'placed' WHERE id = $1", host)
 
     assert migrated == baseline
     assert host == gpu + 1
@@ -2433,9 +2428,7 @@ async def test_migration_049_gives_a_host_the_owner_who_enrolled_it_last(
     await conn.execute(
         "ALTER TABLE machines DROP COLUMN owner, DROP COLUMN confirmed_at",
     )
-    await conn.execute(
-        "DELETE FROM applied_migrations WHERE name = 'schema.049.sql'",
-    )
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.049.sql'")
     await conn.execute(
         "INSERT INTO machines (name, updated_by) VALUES "
         "('joined', 'x@y.z'), ('never', 'x@y.z')",
@@ -2542,12 +2535,8 @@ async def test_migration_051_gives_a_part_the_key_that_opened_it(
     """
     conn = pglite_rollback_conn
     session_id, key = uuid.uuid4(), uuid.uuid4()
-    await conn.execute(
-        "ALTER TABLE session_manifests DROP COLUMN opened_by_api_key_id",
-    )
-    await conn.execute(
-        "DELETE FROM applied_migrations WHERE name = 'schema.051.sql'",
-    )
+    await conn.execute("ALTER TABLE session_manifests DROP COLUMN opened_by_api_key_id")
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.051.sql'")
     await conn.execute(
         "INSERT INTO inquiries (id, kind, seq, status, account, title, "
         "agentsession_audience) VALUES ($1, 'AgentSession', "
@@ -2924,10 +2913,7 @@ async def _seed_tab_bar(conn: Conn) -> dict[str, uuid.UUID]:
                 },
             ),
             ("loose", {"name": "loose"}),
-            (
-                "in_default",
-                {"name": "in default", "workspace_id": str(ids["default"])},
-            ),
+            ("in_default", {"name": "in default", "workspace_id": str(ids["default"])}),
             ("named", {"name": "unnamed-canvas#2", "workspace_id": alpha}),
             ("legacy_old", {"name": "unnamed-workstream#9", "workspace_id": alpha}),
             ("legacy_new", {"name": "unnamed-workstream#1", "workspace_id": alpha}),
@@ -2995,14 +2981,8 @@ async def test_migration_079_places_each_chat_in_its_canvas_workspace(
 
     assert await _placements(conn, ids) == {
         "held": ([ids["home"]], ["science-chat", f"canvas:{ids['home_canvas']}"]),
-        "loose": (
-            [ids["default"]],
-            ["science-chat", f"canvas:{ids['loose_canvas']}"],
-        ),
-        "placed": (
-            [ids["home"]],
-            ["science-chat", f"canvas:{ids['placed_canvas']}"],
-        ),
+        "loose": ([ids["default"]], ["science-chat", f"canvas:{ids['loose_canvas']}"]),
+        "placed": ([ids["home"]], ["science-chat", f"canvas:{ids['placed_canvas']}"]),
         "run": ([], []),
         "foreign": ([], ["science-chat"]),
     }
@@ -3169,6 +3149,179 @@ async def test_migration_081_drops_the_old_embedding_tables_a_fresh_install_lack
 
     assert await _catalog_names_aside(conn) == fresh_install
     assert "embedding_tables_down.sql" not in {name for name, _ in schema_migrations()}
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_migration_082_matches_a_fresh_schema(
+    pglite_rollback_conn: Conn,
+    fresh_install: list[str],
+) -> None:
+    """A 081 database migrated by 082, once or twice, has a fresh install's catalog."""
+    conn = pglite_rollback_conn
+    await conn.execute(
+        "DROP INDEX idx_inquiries_agentsession_cli_session_id, "
+        "idx_inquiries_science_chat_sessions, idx_science_chat_shares_email",
+    )
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.082.sql'")
+    assert await _catalog_names_aside(conn) != fresh_install
+
+    await conn.execute(load_sql("schema.082"))
+    await conn.execute(load_sql("schema.082"))
+
+    assert await _catalog_names_aside(conn) == fresh_install
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_migration_083_matches_a_fresh_schema(
+    pglite_rollback_conn: Conn,
+    fresh_install: list[str],
+) -> None:
+    """A 082 database migrated by 083, once or twice, has a fresh install's catalog."""
+    conn = pglite_rollback_conn
+    await conn.execute("DROP INDEX idx_change_log_work_key_created")
+    await conn.execute(
+        "ALTER TABLE change_log RESET ("
+        "autovacuum_analyze_scale_factor, autovacuum_analyze_threshold, "
+        "autovacuum_vacuum_insert_scale_factor, autovacuum_vacuum_insert_threshold)",
+    )
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.083.sql'")
+    assert await _catalog_names_aside(conn) != fresh_install
+
+    await conn.execute(load_sql("schema.083"))
+    await conn.execute(load_sql("schema.083"))
+
+    assert await _catalog_names_aside(conn) == fresh_install
+    reloptions = from_plain(
+        await conn.fetchval(
+            "SELECT reloptions FROM pg_class WHERE relname = 'change_log'",
+        ),
+        list[str],
+    )
+    assert set(reloptions) >= {
+        "autovacuum_analyze_scale_factor=0",
+        "autovacuum_analyze_threshold=50000",
+        "autovacuum_vacuum_insert_scale_factor=0",
+        "autovacuum_vacuum_insert_threshold=200000",
+    }
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_migration_086_matches_a_fresh_schema_and_fills_each_sessions_last_turn(
+    pglite_rollback_conn: Conn,
+    fresh_install: list[str],
+) -> None:
+    """An 085 database migrated by 086, once or twice, has a fresh install's catalog.
+
+    Its triggers and their function are compared too, which the catalog holds none of,
+    and a session it held before has the last turn its records say.
+    """
+    conn = pglite_rollback_conn
+    refreshers = await _last_turn_refreshers(conn)
+    assert len(refreshers) == 4, "the baseline lacks a last-turn trigger or function"
+    await conn.execute(_UNDO_086)
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.086.sql'")
+    assert await _catalog_names_aside(conn) != fresh_install
+    said = datetime(2026, 11, 30, 9, tzinfo=UTC)
+    session = await _session_with_a_turn(conn, said=said)
+
+    await conn.execute(load_sql("schema.086"))
+    await conn.execute(load_sql("schema.086"))
+
+    assert await _catalog_names_aside(conn) == fresh_install
+    assert await _last_turn_refreshers(conn) == refreshers
+    assert (
+        await conn.fetchval("SELECT last_turn_at FROM inquiries WHERE id = $1", session)
+        == said
+    )
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_boot_runs_086_on_an_085_database_and_records_it(
+    store: Store,
+    fresh_install: list[str],
+) -> None:
+    """Bootstrap, as a stack host boots, takes an 085 database to a fresh catalog.
+
+    The ledger row 086 lacked comes back; a session it held is backfilled.
+    """
+    async with store.engine.acquire() as conn:
+        refreshers = await _last_turn_refreshers(conn)
+        await conn.execute(_UNDO_086)
+        await conn.execute(
+            "DELETE FROM applied_migrations WHERE name = 'schema.086.sql'",
+        )
+        said = datetime(2026, 11, 30, 9, tzinfo=UTC)
+        session = await _session_with_a_turn(conn, said=said)
+
+    await store.bootstrap()
+
+    async with store.engine.acquire() as conn:
+        assert await _catalog_names_aside(conn) == fresh_install
+        assert await _last_turn_refreshers(conn) == refreshers
+        assert (
+            await conn.fetchval(
+                "SELECT count(*) FROM applied_migrations WHERE name = 'schema.086.sql'",
+            )
+            == 1
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT last_turn_at FROM inquiries WHERE id = $1",
+                session,
+            )
+            == said
+        )
+
+
+_UNDO_086: Final = (
+    "DROP TRIGGER session_records_last_turn ON session_records; "
+    "DROP TRIGGER session_manifests_insert_last_turn ON session_manifests; "
+    "DROP TRIGGER session_manifests_update_last_turn ON session_manifests; "
+    "DROP FUNCTION session_last_turn_refresh(); "
+    "DROP INDEX idx_inquiries_session_activity, idx_session_records_goals; "
+    "ALTER TABLE inquiries DROP COLUMN last_turn_at"
+)
+"""Take away what 086 adds, as an 085 database lacks it."""
+
+
+async def _last_turn_refreshers(conn: Conn) -> set[str]:
+    """Return the definitions of 086's triggers and their function."""
+    rows = await conn.fetch(
+        "SELECT pg_get_triggerdef(oid) AS def FROM pg_trigger "
+        "WHERE tgname LIKE '%last_turn' UNION ALL SELECT pg_get_functiondef(oid) "
+        "FROM pg_proc WHERE proname = 'session_last_turn_refresh'",
+    )
+    return {from_plain(row["def"], str) for row in rows}
+
+
+async def _session_with_a_turn(conn: Conn, *, said: datetime) -> uuid.UUID:
+    """Insert a session whose one live record is an answer given at ``said``."""
+    session = from_plain(
+        await conn.fetchval(
+            "INSERT INTO inquiries (id, kind, seq, status, account, title, "
+            "agentsession_audience) VALUES (gen_random_uuid(), 'AgentSession', "
+            "nextval('seq_agentsession'), 'active', 'tester@example.com', 's', 'open') "
+            "RETURNING id",
+        ),
+        uuid.UUID,
+    )
+    await conn.execute(
+        "INSERT INTO session_manifests (session_id, part, name, metadata, ir_id, "
+        "format, records) VALUES ($1, 0, 's.jsonl', '{}', gen_random_uuid(), "
+        "'claude', 1)",
+        session,
+    )
+    await conn.execute(
+        "INSERT INTO session_records (session_id, part, idx, kind, timestamp, payload) "
+        "VALUES ($1, 0, 0, 'AssistantMessage', $2, '{}')",
+        session,
+        said,
+    )
+    return session
 
 
 async def _stamps(conn: Conn) -> set[str]:

@@ -6,9 +6,10 @@ Houses inquiry delete too: ``DELETE /api/inquiries/{id}`` is defined in
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, patch
 
@@ -18,7 +19,7 @@ import logging
 import time
 import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient as FastAPITestClient
 from hypothesis import (
     given,
@@ -32,12 +33,15 @@ import pytest
 
 from trackinizer.conftest import (
     FakeEngine,
+    RecordingPolicy,
+    executed_sql,
     make_store,
     new_uuid,
     queue_field_rows,
     set_field_row,
 )
-from trackinizer.server import web
+from trackinizer.server import auth, web
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import conftest, edit, query
 from trackinizer.server.api.app import app
 from trackinizer.server.api.conftest import (
@@ -49,12 +53,15 @@ from trackinizer.server.api.conftest import (
 )
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.auth import AuthIdentity, ProcessKey, Role, current_user
+from trackinizer.server.notify import tx
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.change_log import Change, Snapshot
 from trackinizer.types.inquiries import KIND_TO_CLASS, Inquiry, Issue
+from trackinizer.wire.bodies import FieldMutation
 from trackinizer.wire.filters import Filter
 from trackinizer.wire.routes import MAX_LIST_LIMIT
 from trackinizer.wire.seq_ranges import SeqRange
+from trackinizer.wire.session_record_fields import SESSION_RECORD_FIELDS
 
 
 if TYPE_CHECKING:
@@ -62,6 +69,7 @@ if TYPE_CHECKING:
 
     from fastapi.testclient import TestClient
 
+    from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.store.core import Store
 
 
@@ -536,10 +544,7 @@ class TestRoutes:
             filters.append(item)
         assert len(filters) == len(forwarded)
         triples = [(f.field, f.op, f.value) for f in filters]
-        assert triples == [
-            ("issue_kind", "isnull", ""),
-            ("owner", "notnull", ""),
-        ]
+        assert triples == [("issue_kind", "isnull", ""), ("owner", "notnull", "")]
 
     def test_list_kind_route_rejects_a_value_on_a_presence_op(
         self,
@@ -614,10 +619,7 @@ class TestRoutes:
         client, _store, _engine = route_client
         r = client.get(
             "/api/change_log",
-            params={
-                "since": "2026-01-01T00:00:00Z",
-                "limit": 5000,
-            },
+            params={"since": "2026-01-01T00:00:00Z", "limit": 5000},
         )
         assert r.status_code == 400
 
@@ -729,10 +731,7 @@ class TestRoutes:
         client, _store, engine = route_client
         a, b = new_uuid(), new_uuid()
         engine.conn.fetch = AsyncMock(
-            return_value=[
-                {"id": a, "kind": "WebResult"},
-                {"id": b, "kind": "Paper"},
-            ],
+            return_value=[{"id": a, "kind": "WebResult"}, {"id": b, "kind": "Paper"}],
         )
         r = client.post("/api/inquiries/lookup", json=[str(a), str(b)])
         assert r.status_code == 200
@@ -752,9 +751,7 @@ class TestRoutes:
         # ``missing`` rather than silently dropped (REV-OPUS-12).
         client, _store, engine = route_client
         good, bad = new_uuid(), new_uuid()
-        engine.conn.fetch = AsyncMock(
-            return_value=[{"id": good, "kind": "Issue"}],
-        )
+        engine.conn.fetch = AsyncMock(return_value=[{"id": good, "kind": "Issue"}])
         r = client.post("/api/inquiries/lookup", json=[str(good), str(bad)])
         assert r.status_code == 200
         body = json_loads(r.content, dict[str, object])
@@ -765,12 +762,14 @@ class TestRoutes:
         self,
         route_client: tuple[TestClient, Store, FakeEngine],
     ) -> None:
-        """SSE relays every NOTIFY payload as ``{"id": "<uuid>"}``.
+        """SSE relays every NOTIFY payload its viewer hears as ``{"id": "<uuid>"}``.
 
-        Viewer-gated reads, and every change reaches every viewer; the one
-        exception, a ping about a session's transcript, is the next test's.
+        Viewer-gated reads, and a change to a row reaches each viewer who reads
+        the row, which the database says this one does; a ping about a session's
+        transcript is the next test's.
         """
         client, _store, engine = route_client
+        engine.conn.fetchval = AsyncMock(return_value=True)
         first = new_uuid()
         second = new_uuid()
         engine.listen_messages = [
@@ -810,6 +809,33 @@ class TestRoutes:
         assert (str(hidden) in opened, str(shown) in opened) == (False, True)
         assert (str(hidden) in staffed, str(shown) in staffed) == (True, True)
 
+    @pytest.mark.asyncio
+    async def test_the_change_stream_ends_once_its_caller_signs_out(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        identity = conftest.make_test_identity()
+        engine = FakeEngine()
+        engine.conn.fetchval = AsyncMock(return_value=True)
+        served = FastAPI()
+        served.state.engine = engine
+        served.state.store, _ = make_store(engine.conn)
+        streamed: dict[str, object] = {}
+        monkeypatch.setattr(query, "iter_sse_events", partial(_streamed, streamed))
+        request = Request({"type": "http", "app": served, "headers": []})
+        _ = await query.change_log_stream_route(request, identity)
+        is_active = cast("Callable[[], Awaitable[bool]]", streamed["is_active"])
+
+        monkeypatch.setattr(auth, "request_user", AsyncMock(return_value=identity))
+        before = await is_active()
+        monkeypatch.setattr(
+            auth,
+            "request_user",
+            AsyncMock(side_effect=HTTPException(status_code=401)),
+        )
+
+        assert (before, await is_active()) == (True, False)
+
     def test_subscribe_routes_share_wire_shape(self) -> None:
         """``/api/change_log/stream`` and ``/api/web/subscribe`` emit identical bytes.
 
@@ -829,10 +855,11 @@ class TestRoutes:
 
         def _build(path: str) -> bytes:
             engine = FakeEngine()
+            engine.conn.fetchval = AsyncMock(return_value=True)
             engine.listen_messages = [json.dumps({"id": str(subject_id)})]
             app = FastAPI()
             app.state.engine = engine
-            app.state.store = AsyncMock()
+            app.state.store, _ = make_store(engine.conn)
             if path.startswith("/api/web/"):
                 web.attach(app)
             else:
@@ -1168,11 +1195,7 @@ async def test_a_cancelled_list_query_is_logged_cancelled_and_reraised(
     bare.dependency_overrides.update(app.dependency_overrides)
     transport = httpx2.ASGITransport(app=bare)
     with (
-        patch.object(
-            store,
-            "list_kind",
-            AsyncMock(side_effect=asyncio.CancelledError),
-        ),
+        patch.object(store, "list_kind", AsyncMock(side_effect=asyncio.CancelledError)),
         caplog.at_level(logging.INFO),
     ):
         async with httpx2.AsyncClient(
@@ -1746,6 +1769,84 @@ def _rows_then_no_edges(row: dict[str, object]) -> Callable[..., list[object]]:
         return [] if "FROM edges WHERE" in sql else [row]
 
     return fetch
+
+
+def test_only_a_session_is_filtered_by_its_records() -> None:
+    """Only an AgentSession has records, so only it may filter on their kinds."""
+    assert set(SESSION_RECORD_FIELDS) <= query._filter_columns("AgentSession")
+    assert not set(SESSION_RECORD_FIELDS) & query._filter_columns("Issue")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+async def test_a_purge_asks_the_policy_about_its_row_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    deny: bool,
+) -> None:
+    """First in the purge's transaction, so a refusal deletes nothing."""
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = "ada@example.com"
+    monkeypatch.setattr(query, "require_writable", AsyncMock())
+    monkeypatch.setattr(query, "require_row_purge", AsyncMock())
+    monkeypatch.setattr(
+        store,
+        "purge",
+        AsyncMock(side_effect=partial(_purged, store.engine)),
+    )
+    served = FastAPI()
+    served.state.store = store
+    request = Request({"type": "http", "app": served})
+    principal = Principal(email=TEST_USER_EMAIL, role="writer")
+    request.state.access_principal = principal
+    target = new_uuid()
+    purge = partial(query.delete_inquiry_route, target, FieldMutation(), request)
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await purge(make_test_identity())
+    else:
+        await purge(make_test_identity())
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        target,
+    )
+    assert policy.of("check") == [
+        (
+            principal,
+            Resource(kind="inquiry", id=str(target), account="ada@example.com"),
+            "write",
+        ),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "DELETE purged", "COMMIT"]
+    )
+
+
+async def _purged(
+    engine: DatabaseEngine,
+    target_id: uuid.UUID,
+    **kwargs: object,
+) -> uuid.UUID:
+    """Delete in a transaction on ``engine``, as ``Store.purge`` does."""
+    del kwargs
+    async with engine.acquire() as conn, tx(conn):
+        await conn.execute("DELETE purged")
+    return target_id
+
+
+def _streamed(
+    streamed: dict[str, object],
+    engine: object,
+    **kwargs: object,
+) -> list[bytes]:
+    """Stand in for a stream: note what it was handed, and send nothing."""
+    del engine
+    streamed.update(kwargs)
+    return []
 
 
 if __name__ == "__main__":

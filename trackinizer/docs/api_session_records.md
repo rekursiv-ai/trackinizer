@@ -9,7 +9,7 @@ ingest endpoints, and their wire shapes. Sources of truth:
 `wire/wire_session_ir.py` + `wire/wire_sessions.py` (the wire bodies).
 
 The record vocabulary itself is NOT trackinizer's: it is the shared session
-IR, `trackinizer.sagent.session.types`. One vocabulary reads a session, stores
+IR, `trackinizer.sagent.journal.types`. One vocabulary reads a session, stores
 it, and writes it back out as any CLI's native format, so this doc describes
 where records live rather than what they mean.
 
@@ -83,10 +83,10 @@ session_id   UUID         NOT NULL; FK -> inquiries(id) ON DELETE CASCADE
 part         INTEGER      NOT NULL DEFAULT 0; which SOURCE FILE (§3.5)
 idx          INTEGER      NOT NULL; CHECK >= 0; DERIVED position (§3.6)
 kind         TEXT         NOT NULL; the record class's name (a tool call: below)
-context_id   INTEGER      nullable; idx of the applying TurnContext, same part
+context_id   INTEGER      nullable; idx of the applying SessionContext, same part
 timestamp    TIMESTAMPTZ  nullable; when the act happened (CLI clock)
 created      TIMESTAMPTZ  NOT NULL DEFAULT clock_timestamp(); DB write time
-model        TEXT         nullable; denormalized from the applying TurnContext
+model        TEXT         nullable; denormalized from the applying SessionContext
 payload      JSON         NOT NULL; the record as DataclassCodec JSON
 text         TEXT         NOT NULL DEFAULT ''; the search projection (§3.7)
 search       tsvector     GENERATED ALWAYS AS to_tsvector('simple', text) STORED
@@ -103,7 +103,7 @@ written whole and read whole), so jsonb's indexing buys nothing to pay for it.
 `session_manifests.metadata` is `JSON` for the same reason.
 
 `kind` is the record's class name, except for the record of a tool call. That
-record is always a `ToolResult`:
+record is always a `ToolMessage`:
 
 - `state`: `pending`, `done`, `failed` or `cancelled`.
 - `stdout`, `stderr`: the items the tool wrote, text and typed items.
@@ -122,16 +122,16 @@ result has a class of its own        that class's name: BashResult, ReadResult, 
 no result, or an UncategorizedToolResult:
   state = done                       UncategorizedToolResult
   state = failed                     ToolErrorResult
-  state = pending | cancelled        ToolResult
+  state = pending | cancelled        ToolMessage
 ```
 
-A legacy row, stored before `ToolResult` replaced those classes, still holds
+A legacy row, stored before `ToolMessage` replaced those classes, still holds
 the old class's payload. A read returns each row under its stored kind and
-converts only a legacy payload, to the `ToolResult` payload ingest writes today
+converts only a legacy payload, to the `ToolMessage` payload ingest writes today
 (`served_payload`). The records route (§5.5) and the console feed both convert
 on the way out, so a client reads one payload shape. Neither rewrites a row.
 
-`context_id` uses `<=`, not `<`: a claude `TurnContext` is appended at its own
+`context_id` uses `<=`, not `<`: a claude `SessionContext` is appended at its own
 index and names ITSELF, where a codex stream has none until its first
 `turn_context` line.
 
@@ -300,7 +300,7 @@ ciphertext  str?       Thinking.encrypted verbatim, base64 ASCII
 `SessionRecordRow`. `kind` is open TEXT, not a closed Literal: the IR has 21
 concrete members and gains more. A tool-call record has the kind its row is
 stored under (§3.1), on write and on read. The read route keeps that kind and
-returns the payload `served_payload` converts: a `ToolResult` payload, even for
+returns the payload `served_payload` converts: a `ToolMessage` payload, even for
 a legacy row. An offloaded row's stub (`{"$body": "offloaded"}`) is returned
 unchanged, so its `kind` is the only field that names the tool.
 
@@ -364,8 +364,12 @@ POST /api/sessions/start
 POST /api/sessions/<session_id>/records
 GET  /api/sessions/<session_id>/records
 GET  /api/sessions/<session_id>/parts
+GET  /api/sessions/<session_id>/history
 POST /api/sessions/<session_id>/end
 ```
+
+`GET .../history` pages back through a session's lines or tasks across its parts
+(`api.md` §1.21).
 
 There is deliberately **no `search` route**. Matching records is a filter on
 the AgentSession list (`trax agentsession tool_call re bar`, §8), not a second
@@ -379,6 +383,7 @@ POST /api/sessions/start            writer  SessionStart          SessionStartRe
 POST /api/sessions/<id>/records     writer  AppendRecordsRequest  AppendRecordsResponse  200 401 403 404 422
 GET  /api/sessions/<id>/records     viewer  (query params §5.5)   ReadRecordsResponse    200 400 401 403 404
 GET  /api/sessions/<id>/parts       viewer  -                     ReadPartsResponse      200 401 403 404
+GET  /api/sessions/<id>/history     viewer  of, before_*, limit   ReadHistoryResponse    200 400 401 403 404 422
 POST /api/sessions/<id>/end         writer  SessionEnd            SessionEndResponse     200 401 403 404 422
 ```
 
@@ -436,7 +441,7 @@ part grew.
 `plaintext_only` is what a VIEWER wants -- only a replay needs the encrypted
 half, and it is the largest thing on the row.
 
-A tool-call record is returned under its row's stored kind, with a `ToolResult`
+A tool-call record is returned under its row's stored kind, with a `ToolMessage`
 payload even when the row is a legacy one (§3.1, §4.1).
 
 ### 5.6 Divergence from api.md
@@ -501,7 +506,7 @@ Each lowers to a correlated `EXISTS` over `session_records` with the kind
 BAKED INTO the template, never passed as an operand. Which kinds qualify is
 DERIVED, not listed: a kind is a filter field iff its `search_text`
 projection can be non-empty (`wire/session_record_fields.py`), so a filter on
-`TurnContext` -- which indexes nothing -- does not exist rather than silently
+`SessionContext` -- which indexes nothing -- does not exist rather than silently
 never matching. A field names a STORED kind (§3.1), so `bash_result` matches
 shell calls in legacy rows and current ones alike.
 

@@ -10,12 +10,15 @@ did, at the call sites that already check them.
 
 from __future__ import annotations
 
-from dataclasses import (
-    dataclass,
-)
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from time import monotonic
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID
 
+from treekle import from_plain
+
+from trackinizer.lib.postgres import DatabaseEngine
 from trackinizer.server.auth import Role
 from trackinizer.server.values import vetted_sql
 
@@ -28,11 +31,13 @@ __all__ = [
     "AccessDeniedError",
     "AccessPolicy",
     "Action",
+    "ChangePings",
     "DefaultPolicy",
     "Principal",
     "Resource",
     "ResourceKind",
     "inquiry_read_filter",
+    "reads_every_row",
 ]
 
 
@@ -102,13 +107,14 @@ class AccessPolicy(Protocol):
 
     Where each method runs, and so what it may rely on:
 
-    - ``on_create``, ``validate`` and ``on_audience`` run inside the store's write
-      transaction, so what they write commits or rolls back with the change they
-      follow.
-    - ``check`` runs in a transaction of its own just before the guarded write
-      (the lock route alone shares the write's), so it must only read: anything it
-      writes or locks outlives a write that then fails. It moves inside the
-      store's transaction before any deployment enforces a policy.
+    - ``on_create``, ``validate``, ``on_audience`` and ``on_purge`` run inside the
+      store's write transaction, so what they write commits or rolls back with the
+      change they follow.
+    - ``check`` runs first inside each transaction of the guarded write, before
+      ``prepare_account_change`` or ``prepare_audience_change`` and before core
+      locks a row, so a refusal rolls the write back and the grant it read cannot
+      move before the write commits. It must only read: a lock it took would come
+      before the ones those hooks order.
     - ``groups`` runs once per request, outside any transaction.
     """
 
@@ -128,7 +134,10 @@ class AccessPolicy(Protocol):
 
         Readers AND it into their WHERE clauses before pagination. For a session,
         ``session`` is the transcript (its records) and ``inquiry`` is the row,
-        both keyed by the session's inquiry UUID.
+        both keyed by the session's inquiry UUID. ``session`` is asked of science
+        chats alone: ``TRUE`` leaves who reads one, and who posts into one, to core's
+        rule; any other answer replaces that rule, and ``check`` with ``write`` on
+        the transcript then decides who posts.
 
         Args:
           kind: The kind of the rows ``alias`` names.
@@ -151,6 +160,27 @@ class AccessPolicy(Protocol):
         action: Action,
     ) -> None:
         """Raise :class:`AccessDeniedError` unless ``principal`` may act on it."""
+        ...
+
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: UUID,
+    ) -> dict[str, frozenset[str]]:
+        """Return each group a science chat is shared with, reading or writing.
+
+        Core's copy into a chat (``chat_readers``) reads, for each, as no more than
+        every member of it surely reads: one holding the groups it maps to.
+
+        Args:
+          conn: The caller's connection.
+          conversation: The chat's conversation id.
+
+        Returns:
+          groups: Each group's id, with the groups every member of it holds.
+
+        """
         ...
 
     async def on_create(
@@ -198,7 +228,9 @@ class AccessPolicy(Protocol):
         """Note who now reads a session's transcript.
 
         Core calls it after a session's audience changes, in the same transaction:
-        a hide or a show by its owner, a private resume, a chat made ``staff``.
+        a hide or a show by its owner, a private resume, a chat made ``staff``; and
+        after a science chat's share is made, stopped, or let write or not, naming
+        the chat's head session.
 
         Args:
           conn: The caller's connection, inside its transaction.
@@ -207,6 +239,38 @@ class AccessPolicy(Protocol):
 
         """
         ...
+
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: UUID | None,
+    ) -> None:
+        """Forget every grant a purged resource's id keys, whatever its kind.
+
+        Core calls it while the row still stands, in the purge's transaction, so a
+        refusal keeps the row; a grant that outlived its row would name nothing.
+
+        Args:
+          conn: The caller's connection, inside its transaction.
+          resource: The resource being purged.
+          actor: Who the purge names.
+          api_key_id: The API key the purge used; ``None`` for none.
+
+        """
+        ...
+
+
+def reads_every_row(
+    policy: AccessPolicy,
+    kind: ResourceKind,
+    *,
+    principal: Principal,
+) -> bool:
+    """Say whether ``policy``'s filter of ``kind`` for ``principal`` is ``TRUE``."""
+    return policy.read_filter(kind, "t", params=[], principal=principal) == "TRUE"
 
 
 def inquiry_read_filter(
@@ -237,7 +301,7 @@ def inquiry_read_filter(
         principal=principal,
     )
     # The chat test above leaves no ``TRUE`` here; the export, which strips it, does.
-    if predicate == "TRUE":  # pragma: no cover  # pragma: no mutate
+    if predicate == "TRUE":  # pragma: no cover  # pragma: no mutate -- Export-only.
         return predicate
     return vetted_sql(
         "EXISTS (SELECT 1 FROM inquiries readable_inquiry WHERE readable_inquiry.id = ",
@@ -246,6 +310,92 @@ def inquiry_read_filter(
         predicate,
         "))",
     )
+
+
+@dataclass(slots=True, kw_only=True)
+class ChangePings:
+    """Which changes a live stream tells its viewer of.
+
+    A change's ping names its inquiry, and the viewer hears of it when they read the
+    row as it stands (:func:`inquiry_read_filter`), or when the row is gone: a purge
+    leaves no grant to ask, and a page showing the row must drop it. A row no chat
+    filed, under a policy whose filter holds for every row, is read by every viewer,
+    so its ping is heard without asking. A write to a
+    session's transcript names the session's audience too, and ``transcripts`` says
+    whether the viewer reads that transcript. Each row's answer is asked of the
+    database once and kept for ``keep_sec``, so a grant moved while the stream is open
+    is heard within ``keep_sec``.
+
+    Attributes:
+      engine: The database the answers are asked of.
+      policy: The deployment's access policy.
+      principal: The stream's viewer, as the request that opened it found them.
+      transcripts: Whether the viewer hears of a write to a session's transcript,
+        given the session and the audience its ping names.
+      keep_sec: How long a row's answer is kept.
+      most_kept: How many answers are kept before every one is asked afresh.
+
+    """
+
+    engine: DatabaseEngine
+    policy: AccessPolicy
+    principal: Principal
+    transcripts: Callable[[UUID, str], Awaitable[bool]]
+    keep_sec: float = 30.0
+    most_kept: int = 4_096
+    _kept: dict[UUID, tuple[float, bool]] = field(default_factory=dict, init=False)
+
+    async def hears(self, subject_id: UUID, audience: str | None, filed: bool) -> bool:
+        """Say whether the viewer hears of a change to an inquiry.
+
+        Args:
+          subject_id: The inquiry that changed.
+          audience: For a write to a session's transcript, the audience its ping
+            names; ``None`` for a change to the row.
+          filed: Whether a chat may have filed the row; False only when its ping
+            says no chat did.
+
+        Returns:
+          heard: True when the viewer reads what changed.
+
+        """
+        if audience is not None:
+            return await self.transcripts(subject_id, audience)
+        # ``inquiry_read_filter`` adds only the chat filing test to the policy's
+        # filter; a term added there must be added here, or this opens what it hides.
+        if not filed and reads_every_row(
+            self.policy,
+            "inquiry",
+            principal=self.principal,
+        ):
+            return True
+        now = monotonic()
+        kept = self._kept.get(subject_id)
+        if kept is not None and now - kept[0] < self.keep_sec:
+            return kept[1]
+        params: list[object] = [subject_id]
+        readable = inquiry_read_filter(
+            "$1::uuid",
+            policy=self.policy,
+            principal=self.principal,
+            params=params,
+        )
+        async with self.engine.acquire() as conn:
+            heard = from_plain(
+                await conn.fetchval(
+                    vetted_sql(
+                        "SELECT NOT EXISTS (SELECT 1 FROM inquiries WHERE id = $1::uuid) "
+                        "OR ",
+                        readable,
+                    ),
+                    *params,
+                ),
+                bool,
+            )
+        if len(self._kept) >= self.most_kept:
+            self._kept.clear()
+        self._kept[subject_id] = (now, heard)
+        return heard
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -265,7 +415,7 @@ class DefaultPolicy:
         params: list[object],
         principal: Principal,
     ) -> str:
-        """Return ``TRUE``: audiences, not this seam, filter reads by default."""
+        """Return ``TRUE``: audiences and core's chat rule, not this seam, decide."""
         del kind, alias, params, principal
         return "TRUE"
 
@@ -279,6 +429,16 @@ class DefaultPolicy:
     ) -> None:
         """Allow: the route's role and audience guards decide by default."""
         del conn, principal, resource, action
+
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: UUID,
+    ) -> dict[str, frozenset[str]]:
+        """Return none: the default policy keeps no groups to share a chat with."""
+        del conn, conversation
+        return {}
 
     async def on_create(
         self,
@@ -315,3 +475,14 @@ class DefaultPolicy:
     ) -> None:
         """Note nothing: audiences, not grants, decide reads by default."""
         del conn, principal, resource
+
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: UUID | None,
+    ) -> None:
+        """Forget nothing: the default policy keeps no grants."""
+        del conn, resource, actor, api_key_id

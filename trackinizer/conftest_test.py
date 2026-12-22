@@ -313,10 +313,10 @@ async def test_an_exchange_refuses_a_statement_other_than_the_next_step(
 
     async with cast(DatabaseEngine, engine).acquire() as conn:
         with pytest.raises(AssertionError, match=r"^sent .* expected Says\("):
-            _ = await cast(
-                Callable[..., Awaitable[object]],
-                getattr(conn, method),
-            )(sql, *args)
+            _ = await cast(Callable[..., Awaitable[object]], getattr(conn, method))(
+                sql,
+                *args,
+            )
 
     assert (engine.failed, engine.said) == (True, [])
 

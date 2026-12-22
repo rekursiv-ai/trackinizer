@@ -55,7 +55,7 @@ def regex_failures_as_400() -> Generator[None]:
         # on the wrong class passed.
         raise HTTPException(
             status_code=400,
-            detail=f"invalid regex for Postgres: {exc!s}",
+            detail="Unsupported regular expression. Try a simpler pattern.",
         ) from exc
     except asyncpg.QueryCanceledError as exc:
         # The timeout wraps the whole statement, not the regex alone -- a slow
@@ -64,10 +64,7 @@ def regex_failures_as_400() -> Generator[None]:
         # their request may not contain.
         raise HTTPException(
             status_code=400,
-            detail=(
-                "query exceeded the time budget; narrow the filters "
-                "or add more specific terms"
-            ),
+            detail="Search timed out. Try more specific terms or filters.",
         ) from exc
     except (
         asyncpg.InvalidTextRepresentationError,

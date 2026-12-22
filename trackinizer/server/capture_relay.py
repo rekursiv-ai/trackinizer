@@ -71,13 +71,7 @@ class CaptureRelay:
         finally:
             del self._waiting[request]
 
-    def answer(
-        self,
-        canvas_id: UUID,
-        *,
-        request: UUID,
-        answer: CaptureAnswer,
-    ) -> bool:
+    def answer(self, canvas_id: UUID, *, request: UUID, answer: CaptureAnswer) -> bool:
         """Give a request its answer; only the first for a request is taken.
 
         Args:

@@ -50,12 +50,14 @@ from trackinizer.server.route_iter import matched_route_path
 from trackinizer.server.session import read_session_cookie
 from trackinizer.server.values import vetted_sql
 from trackinizer.wire.audience import AUDIENCES, OPEN, PRIVATE
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLLMENT_PREFIX,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLLMENT_PREFIX
 from trackinizer.wire.wire_job import BOX_CREDENTIAL_PREFIX
-from trackinizer.wire.wire_process_keys import PROCESS_KEY_ROUTES, WEBSOCKET
+from trackinizer.wire.wire_process_keys import (
+    PROCESS_KEY_ROUTES,
+    RECORD_WRITE_ROUTES,
+    RECORDS_ROUTES,
+    WEBSOCKET,
+)
 from trackinizer.wire.wire_service_accounts import is_service_address
 
 
@@ -109,6 +111,7 @@ __all__ = [
     "request_user",
     "require_role",
     "revoke_api_key",
+    "revoke_host_login_keys",
     "revoke_host_process_keys",
     "revoke_process_key",
     "seed_no_auth_user",
@@ -148,16 +151,16 @@ the session it was started for (:func:`process_key_name`)."""
 _FOR_SESSION: Final = " for session "
 """What stands between a process key's process and its session in its name."""
 
-# The host binding alone is no test: a device login binds the key it issues to the
-# host it logged in too (``device_routes``), named for its client, which holds no
-# space (``wire_device``), so never so. ``POST /api/me/tokens`` binds none to a
-# host, whatever it is named: only a start mints a key this is true of.
+# Older servers refuse the whole enrollment namespace instead of accepting a new
+# foreground key as an unrestricted account credential on downgrade.
+_FOREGROUND_BEARER: Final = f"{ENROLLMENT_PREFIX}run_"
+
 PROCESS_KEY_SQL: Final = (
-    "(credential.host_id IS NOT NULL AND "
-    f"starts_with(credential.name, '{PROCESS_KEY_PREFIX}'))"
+    f"(starts_with(credential.name, '{PROCESS_KEY_PREFIX}') AND "
+    f"(credential.host_id IS NOT NULL OR "
+    f"starts_with(credential.prefix, '{_FOREGROUND_BEARER}')))"
 )
-"""True of an ``api_keys`` row, read as ``credential``, that a start minted for an
-agent process: bound to the host the process runs on, and named for the process."""
+"""True of a key Trackinizer minted for a process, never of a user-chosen name alone."""
 
 PROCESS_KEY_SESSION_SQL: Final = (
     f"NULLIF(split_part(credential.name, '{_FOR_SESSION}', 2), '')"
@@ -198,11 +201,7 @@ type UserStatus = Literal["active", "disabled"]
 
 # Weakest-to-strongest so role comparison is an index lookup. Viewers
 # read, writers mutate, admins manage users.
-ROLE_ORDER: Final[tuple[Role, ...]] = (
-    "viewer",
-    "writer",
-    "admin",
-)
+ROLE_ORDER: Final[tuple[Role, ...]] = ("viewer", "writer", "admin")
 
 
 class RoleCeilingError(Exception):
@@ -256,13 +255,13 @@ class ProcessKey:
       process_id: The process it was minted for.
       session_id: The session that process was started for; ``None`` for a key
         minted before keys named their session, which acts for none.
-      host_id: The host the process runs on, which the key is bound to.
+      host_id: The daemon's host, or ``None`` for a foreground record key.
 
     """
 
     process_id: uuid.UUID
     session_id: uuid.UUID | None
-    host_id: uuid.UUID
+    host_id: uuid.UUID | None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -419,10 +418,10 @@ async def request_user(request: HTTPConnection) -> AuthIdentity:
     is never sent by a browser on its own, so it needs no such check.
 
     A key a start minted for an agent process reaches only the routes that process
-    calls (``wire_process_keys.PROCESS_KEY_ROUTES``), and a route that names a
-    session only for the session its process was started for and the sessions its
-    agents spawned (:func:`process_reaches`): anything else is 403 here, before the
-    route's own code acts on it.
+    calls (``wire_process_keys.PROCESS_KEY_ROUTES``), and a route listed for its tree
+    only for the session its process was started for and the sessions its agents
+    spawned (:func:`process_reaches`): anything else is 403 here, before the route's
+    own code acts on it.
 
     ``request.app.state.store`` must hold the live :class:`Store` (it owns the
     engine and the ``last_used_at`` throttle). Raises 401 when no credential
@@ -457,8 +456,12 @@ async def request_user(request: HTTPConnection) -> AuthIdentity:
     bearer = extract_bearer(request)
     # A host credential, enrollment token or campaign-box credential is not a user
     # credential: refuse it before any lookup, with the answer an unknown bearer gets.
-    if bearer is not None and bearer.startswith(
-        (CREDENTIAL_PREFIX, ENROLLMENT_PREFIX, BOX_CREDENTIAL_PREFIX),
+    if (
+        bearer is not None
+        and bearer.startswith(
+            (CREDENTIAL_PREFIX, ENROLLMENT_PREFIX, BOX_CREDENTIAL_PREFIX),
+        )
+        and not bearer.startswith(_FOREGROUND_BEARER)
     ):
         raise HTTPException(status_code=401, detail="invalid bearer token")
     if bearer is not None:
@@ -475,11 +478,7 @@ async def request_user(request: HTTPConnection) -> AuthIdentity:
     session = _try_read_session(request)
     if session is not None:
         require_own_page_write(request)
-        identity = await _resolve_session_identity(
-            store.engine,
-            *session,
-            staff=staff,
-        )
+        identity = await _resolve_session_identity(store.engine, *session, staff=staff)
         if identity is not None:
             _refuse_another_page(request, identity)
             return identity
@@ -592,6 +591,7 @@ async def create_api_key(
     open_into: str | None = None,
     minter: AuthIdentity | None = None,
     host_id: uuid.UUID | None = None,
+    foreground: bool = False,
 ) -> tuple[uuid.UUID, str, str, Role]:
     """Insert a fresh ``api_keys`` row; return ``(key_id, secret, prefix, role)``.
 
@@ -620,6 +620,7 @@ async def create_api_key(
         bootstrap seed.
       host_id: The host a device login enrolled with the key, which logging
         that host out revokes it with; ``None`` for any other key.
+      foreground: Mint a foreground run's record key, not an account key.
 
     Returns:
       result: Tuple of (key_id, secret, prefix, role) for the new key.
@@ -635,12 +636,16 @@ async def create_api_key(
     final_role: Role = max_role if role is None else role
     if ROLE_ORDER.index(final_role) > ROLE_ORDER.index(max_role):
         raise RoleCeilingError(
-            f"requested role {final_role!r} exceeds ceiling {max_role!r}",
+            f"The {final_role!r} role is too high. Choose {max_role!r} or lower.",
         )
     if minter is not None:
         open_into = mint_open_into(minter, open_into=open_into)
     key_id = uuid.uuid4()
-    secret, prefix = generate_token()
+    if foreground:
+        secret = _FOREGROUND_BEARER + secrets.token_urlsafe(_TOKEN_BYTES)
+        prefix = secret[:TOKEN_PREFIX_LEN]
+    else:
+        secret, prefix = generate_token()
     secret_hash = hash_secret(secret)
     await conn.execute(
         "INSERT INTO api_keys "
@@ -780,7 +785,9 @@ async def set_api_key_role(
         )
         if exists is None:
             return False
-        raise RoleCeilingError(f"requested role {role!r} exceeds ceiling {max_role!r}")
+        raise RoleCeilingError(
+            f"The {role!r} role is too high. Choose {max_role!r} or lower.",
+        )
     # Skip revoked keys: re-tiering a dead credential would only confuse the UI.
     result = await conn.execute(
         "UPDATE api_keys SET role = $3 "
@@ -863,7 +870,7 @@ def process_key_name(process_id: uuid.UUID, *, session_id: uuid.UUID) -> str:
 
 
 async def process_key_minted(conn: Conn, *, process_id: uuid.UUID) -> bool:
-    """Return whether a start minted a key for the process, live or revoked.
+    """Return whether a daemon start minted the process's socket key.
 
     Args:
       conn: Open database connection.
@@ -879,6 +886,7 @@ async def process_key_minted(conn: Conn, *, process_id: uuid.UUID) -> bool:
                 "SELECT 1 FROM api_keys AS credential "
                 "WHERE starts_with(credential.name, $1) AND ",
                 PROCESS_KEY_SQL,
+                " AND credential.host_id IS NOT NULL",
             ),
             _process_key_head(process_id),
         )
@@ -960,6 +968,34 @@ async def revoke_host_process_keys(
         vetted_sql(
             "UPDATE api_keys AS credential SET revoked_at = clock_timestamp() "
             "WHERE credential.host_id = $1 AND credential.revoked_at IS NULL AND ",
+            PROCESS_KEY_SQL,
+            " RETURNING credential.id",
+        ),
+        host_id,
+    )
+    return [cast(uuid.UUID, row["id"]) for row in rows]
+
+
+async def revoke_host_login_keys(conn: Conn, *, host_id: uuid.UUID) -> list[uuid.UUID]:
+    """Revoke every key bound to a host that no start minted for a process: its logins.
+
+    A device login binds the key it issues to the host it logged in, and a KnowHost's
+    login is bound to its host the same way. Deleting the host would otherwise leave
+    each such key live and bound to nothing (``api_keys.host_id`` is ``ON DELETE SET
+    NULL``).
+
+    Args:
+      conn: Open database connection.
+      host_id: The host.
+
+    Returns:
+      revoked: The id of each live key revoked.
+
+    """
+    rows = await conn.fetch(
+        vetted_sql(
+            "UPDATE api_keys AS credential SET revoked_at = clock_timestamp() "
+            "WHERE credential.host_id = $1 AND credential.revoked_at IS NULL AND NOT ",
             PROCESS_KEY_SQL,
             " RETURNING credential.id",
         ),
@@ -1336,8 +1372,8 @@ def _refuse_another_page(request: HTTPConnection, identity: AuthIdentity) -> Non
         status_code=409,
         detail={
             "code": "other_account",
-            "message": f"Nothing was sent: this page was read as {shown}, and you are "
-            f"signed in as {identity.email} now. Reload it to see {identity.email}'s.",
+            "message": f"Nothing was sent. This page was open for {shown}. "
+            f"Reload to continue as {identity.email}.",
         },
     )
 
@@ -1370,7 +1406,14 @@ async def _require_process_route(
         if connection.scope["type"] == "websocket"
         else cast(str, connection.scope["method"])
     )
-    scope = PROCESS_KEY_ROUTES.get((method, path))
+    route = (method, path)
+    if (
+        process.host_id is None
+        and route not in RECORDS_ROUTES
+        and route not in RECORD_WRITE_ROUTES
+    ):
+        raise refused
+    scope = PROCESS_KEY_ROUTES.get(route)
     named = cast(
         "str | None",
         connection.path_params.get("session_id")
@@ -1581,7 +1624,7 @@ def _process_key(row: Record) -> ProcessKey:
     return ProcessKey(
         process_id=uuid.UUID(process),
         session_id=uuid.UUID(session) if session else None,
-        host_id=cast(uuid.UUID, row["host_id"]),
+        host_id=cast("uuid.UUID | None", row["host_id"]),
     )
 
 
@@ -1593,7 +1636,7 @@ async def _bump_last_used(store: _StoreLike, key_id: uuid.UUID | None) -> None:
     """Refresh ``last_used_at`` for a cache-hit auth, subject to the throttle."""
     # Every cached entry came from the bearer path, which always sets a key.
     if key_id is None:
-        raise ValueError("Expected key_id is not None.")
+        raise ValueError("Cached bearer identity has no API key id.")
     if not store.should_bump_api_key_last_used(key_id):
         return
     async with store.engine.acquire() as conn:
@@ -1705,7 +1748,7 @@ class _AppLike(Protocol):
 
 def _config(state: _StateLike) -> _ConfigLike | None:
     """Return the lifespan-installed config, or ``None`` when no lifespan ran."""
-    return cast("_ConfigLike | None", getattr(state, "config", None))
+    return cast("_ConfigLike | None", getattr(state, "config", None))  # pyrefly: ignore[redundant-cast] -- ty reads `getattr` as `Any | None`; pyrefly already infers it.
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -16,17 +16,10 @@ import pytest
 
 from trackinizer.server.api import meta_routes
 from trackinizer.server.api.app import app
-from trackinizer.server.api.conftest import (
-    clear_identity_override,
-    make_test_identity,
-)
+from trackinizer.server.api.conftest import clear_identity_override, make_test_identity
 from trackinizer.server.version import build_sha
 from trackinizer.types.columns import column_specs
-from trackinizer.types.edges import (
-    Edge,
-    edge_labels,
-    edge_topology,
-)
+from trackinizer.types.edges import Edge, edge_labels, edge_topology
 from trackinizer.types.inquiries import Belief, Inquiry, Issue, Paper
 from trackinizer.wire.bodies import SubmitBelief, SubmitIssue, SubmitPaper
 from trackinizer.wire.routes import field_owner_kind

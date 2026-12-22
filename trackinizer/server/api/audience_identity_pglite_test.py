@@ -34,12 +34,6 @@ pytestmark = [
 
 
 @pytest.fixture
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hash secrets at the smallest accepted cost so a test pays no scrypt round."""
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
-
-
-@pytest.fixture
 def staff_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     """Serve the app with staff set to a Workspace domain and one literal address."""
     config = Config(staff=("*@example.com", "ada@other.org"))

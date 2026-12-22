@@ -18,7 +18,7 @@ from trackinizer.conftest import (
 from trackinizer.server.store.change_id_slot import set_client_change_id
 from trackinizer.server.store.edit import _same_json
 from trackinizer.types.cost import Cost
-from trackinizer.types.errors import ConflictError
+from trackinizer.types.errors import ConflictError, NotFoundError
 
 
 if TYPE_CHECKING:
@@ -249,7 +249,12 @@ async def test_database_check_refusal_is_a_conflict_and_rolls_back_without_audit
     )
     conn.execute.side_effect = _reject_update
     store, _ = make_store(conn)
-    with pytest.raises(ConflictError, match="check constraint violated"):
+    message = (
+        "check constraint violated"
+        if operation == "app"
+        else r"^This value is not valid for this record\.$"
+    )
+    with pytest.raises(ConflictError, match=message):
         await _perform(store, new_uuid(), operation=operation)
     assert not _audits(conn)
     assert executed_sql(conn)[-1] == "ROLLBACK"
@@ -326,7 +331,10 @@ async def test_codechange_add_validates_reference_before_writing_it() -> None:
 @pytest.mark.asyncio
 async def test_malformed_source_is_refused_before_any_database_access() -> None:
     store, engine = make_store()
-    with pytest.raises(ConflictError, match="scheme-tagged identifier"):
+    with pytest.raises(
+        ConflictError,
+        match="Enter a URL or an identifier with a prefix",
+    ):
         await store.set_source(new_uuid(), "no-scheme", actor="ada")
     assert engine.conn.mock_calls == []
 
@@ -369,6 +377,69 @@ async def test_add_cost_returns_the_emitted_change_for_a_nonzero_delta() -> None
     assert audit["id"] == changed
     assert audit["new_marginal_cost_agent_usd"] == 0.5
     assert audit["new_marginal_cost_resource_usd"] == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("include", "before", "after"),
+    [(True, ["a"], ["a", "no-copy"]), (False, ["no-copy", "a"], ["a"])],
+    ids=["add", "remove"],
+)
+async def test_a_label_edit_inside_the_callers_transaction_opens_none_of_its_own(
+    *,
+    include: bool,
+    before: list[str],
+    after: list[str],
+) -> None:
+    conn = make_conn()
+    set_field_row(conn, {"kind": "AgentSession", "labels": before})
+    store, _ = make_store(conn)
+    target, key = new_uuid(), new_uuid()
+
+    changed = await store.label_held(
+        conn,
+        target,
+        "no-copy",
+        include=include,
+        api_key_id=key,
+        actor="ada",
+    )
+
+    [audit] = _audits(conn)
+    assert "BEGIN" not in executed_sql(conn)
+    assert conn.fetchrow.await_args_list[0].args[1:] == (target,)
+    assert {
+        name: audit[name]
+        for name in ("id", "subject_id", "api_key_id", "actor", "reason", "new_labels")
+    } == {
+        "id": changed,
+        "subject_id": target,
+        "api_key_id": key,
+        "actor": "ada",
+        "reason": "",
+        "new_labels": after,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_label_edit_inside_the_callers_transaction_of_no_row_is_not_found() -> (
+    None
+):
+    conn = make_conn()
+    set_field_row(conn, None)
+    store, _ = make_store(conn)
+
+    with pytest.raises(NotFoundError, match=r"not found$"):
+        _ = await store.label_held(
+            conn,
+            new_uuid(),
+            "no-copy",
+            include=True,
+            api_key_id=None,
+            actor="ada",
+        )
+
+    assert _audits(conn) == []
 
 
 async def _perform(store: Store, target: UUID, *, operation: _Operation) -> UUID | None:

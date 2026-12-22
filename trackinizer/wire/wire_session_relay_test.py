@@ -75,7 +75,7 @@ def _kind(frame: pydantic.BaseModel) -> str:
     [
         Opened(state=_STATE, process=_SERVING, settings=(_MODEL, _HALT)),
         Opened(),
-        EventLine(kind="ModelResponsePartial", payload={"text": "Hi"}),
+        EventLine(kind="ModelResponseTextStreamed", payload={"text": "Hi"}),
         StateLine(state=_STATE),
         SettingsLine(settings=(_MODEL, _HALT)),
         RecordLine(part=0, record=RecordBody(idx=4, kind="UserMessage")),
@@ -93,7 +93,7 @@ def test_a_viewer_frame_is_read_back_by_its_type_tag(frame: pydantic.BaseModel) 
     "frame",
     [
         Hello(process_id=_PROCESS, version="0.4.2", host="lab-box"),
-        EventLine(kind="Halt", payload={}),
+        EventLine(kind="ModelHalt", payload={}),
         StateLine(state=AgentState(line="", busy=False, since=_SINCE)),
         SettingsLine(settings=()),
     ],
@@ -121,8 +121,24 @@ def test_a_process_may_not_send_what_only_the_relay_writes() -> None:
         (True, (), (_ROOT,), True),
         (False, (_JOB,), (_ROOT,), True),
         (False, (), (_ROOT, _KID), True),
+        # A job that runs until it is stopped is no work that will end.
+        (
+            False,
+            (_JOB.model_copy(update={"call_id": "w2", "runs_until_stopped": True}),),
+            (_ROOT,),
+            False,
+        ),
+        (
+            False,
+            (
+                _JOB.model_copy(update={"call_id": "w2", "runs_until_stopped": True}),
+                _JOB,
+            ),
+            (_ROOT,),
+            True,
+        ),
     ],
-    ids=["idle", "busy", "a-job", "a-child"],
+    ids=["idle", "busy", "a-job", "a-child", "a-watch", "a-watch-and-a-job"],
 )
 def test_a_state_works_while_the_root_a_job_or_a_child_does(
     busy: bool,
@@ -141,12 +157,7 @@ def test_a_state_from_a_process_too_old_to_name_its_team_says_none_and_works_whi
 ):
     """Such a process sends neither field, or the labels of its children at work."""
     old = AgentState.model_validate(
-        {
-            "line": "",
-            "busy": False,
-            "since": "2026-11-10T12:00:00Z",
-            "agents": ["kid"],
-        },
+        {"line": "", "busy": False, "since": "2026-11-10T12:00:00Z", "agents": ["kid"]},
     )
 
     assert (old.jobs, old.team, old.working) == (None, None, False)
@@ -169,7 +180,12 @@ def test_a_frame_reads_past_a_field_a_newer_peer_added() -> None:
 
 def test_what_a_socket_frame_is_written_as_is_unchanged() -> None:
     """The process socket is in no API schema, so nothing else holds its frames still."""
-    stamped = Input(id=UUID(int=7), author="ada@example.com", kind="Halt", payload={})
+    stamped = Input(
+        id=UUID(int=7),
+        author="ada@example.com",
+        kind="ModelHalt",
+        payload={},
+    )
 
     assert Hello(process_id=_PROCESS, version="0.4.2", host="lab-box").model_dump(
         mode="json",
@@ -178,10 +194,11 @@ def test_what_a_socket_frame_is_written_as_is_unchanged() -> None:
         "process_id": "00000000-0000-0000-0000-000000000002",
         "version": "0.4.2",
         "host": "lab-box",
+        "protocol": 1,
     }
-    assert EventLine(kind="Halt", payload={}).model_dump(mode="json") == {
+    assert EventLine(kind="ModelHalt", payload={}).model_dump(mode="json") == {
         "type": "event",
-        "kind": "Halt",
+        "kind": "ModelHalt",
         "payload": {},
     }
     assert StateLine(state=_STATE).model_dump(mode="json") == {
@@ -194,6 +211,7 @@ def test_what_a_socket_frame_is_written_as_is_unchanged() -> None:
             "jobs": None,
             "team": None,
             "turn_ended": None,
+            "lost": [],
             "working": True,
         },
     }
@@ -205,6 +223,7 @@ def test_what_a_socket_frame_is_written_as_is_unchanged() -> None:
         "started": "2026-11-10T12:00:00Z",
         "state": "running",
         "awaited": False,
+        "runs_until_stopped": False,
     }
     assert [member.model_dump(mode="json") for member in (_ROOT, _KID)] == [
         {
@@ -240,7 +259,7 @@ def test_what_a_socket_frame_is_written_as_is_unchanged() -> None:
         "type": "input",
         "id": "00000000-0000-0000-0000-000000000007",
         "author": "ada@example.com",
-        "kind": "Halt",
+        "kind": "ModelHalt",
         "payload": {},
         "recipient": "",
         "booked": None,
@@ -257,7 +276,12 @@ def test_an_input_from_another_session_s_agent_names_its_agent_and_booking() -> 
         recipient="lead",
         booked="ask",
     )
-    older = {"type": "input", "id": str(UUID(int=7)), "author": "a@x.y", "kind": "Halt"}
+    older = {
+        "type": "input",
+        "id": str(UUID(int=7)),
+        "author": "a@x.y",
+        "kind": "ModelHalt",
+    }
 
     assert Input.model_validate_json(sent.model_dump_json()) == sent
     assert Input.model_validate({**older, "payload": {}}).booked is None
@@ -279,6 +303,20 @@ def test_a_state_says_when_it_began_and_holds_no_pending_line_unless_given() -> 
         AgentState.model_validate({"line": "[done]", "busy": False})
 
 
+def test_a_state_names_the_agents_a_restore_lost_and_none_from_an_older_process() -> (
+    None
+):
+    """A process too old to say names none; a viewer reads the rest as before."""
+    said = {"line": "", "busy": False, "since": "2026-11-10T12:00:00Z"}
+
+    assert AgentState.model_validate(said).lost == ()
+    lost = AgentState.model_validate(said | {"lost": ["helper", "reviewer"]})
+    assert lost.lost == ("helper", "reviewer")
+    assert StateLine.model_validate_json(StateLine(state=lost).model_dump_json()) == (
+        StateLine(state=lost)
+    )
+
+
 def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:
     posted = NewInput(kind="Command", payload={"line": "/model opus"})
     stamped = Input(
@@ -295,23 +333,33 @@ def test_an_input_carries_what_the_relay_stamped_on_a_persons_post() -> None:
 @pytest.mark.parametrize(
     "body",
     [
-        {"kind": "Quit", "payload": {}},
-        {"kind": "UserDeferredMessage", "payload": {"text": "later"}},
-        {"kind": "Halt", "payload": {}, "author": "mallory@example.com"},
-        {"kind": "Halt"},
+        {"kind": "SessionQuit", "payload": {}},
+        {"kind": "SessionCompact", "payload": {}},
+        {"kind": "ModelHalt", "payload": {}, "author": "mallory@example.com"},
+        {"kind": "ModelHalt"},
         {"kind": "Command", "payload": {"line": "model opus"}},
         {"kind": "Command", "payload": {}},
+        {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "all"},
+        {"kind": "ModelHalt", "payload": {}, "recipient": "critic"},
+        {"kind": "Command", "payload": {"line": "/model opus"}, "recipient": "critic"},
+        {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "a b"},
+        {"kind": "UserMessage", "payload": {"content": "hi"}, "recipient": "x" * 65},
     ],
     ids=[
         "a kind no person may send",
-        "a line held for later, which only a terminal sends",
+        "a verb only a terminal sends",
         "a field only the relay sets",
         "no payload",
         "a command that is no slash line",
         "a command with no line",
+        "a line for every agent",
+        "a halt for one agent",
+        "a slash line for one agent",
+        "a label with a space",
+        "a label longer than sagent's",
     ],
 )
-def test_a_persons_post_is_refused_outside_its_three_kinds_and_three_fields(
+def test_a_persons_post_is_refused_outside_its_kinds_and_fields(
     body: dict[str, object],
 ) -> None:
     with pytest.raises(pydantic.ValidationError):
@@ -320,14 +368,32 @@ def test_a_persons_post_is_refused_outside_its_three_kinds_and_three_fields(
 
 def test_a_post_keeps_its_senders_id_and_is_given_one_when_it_names_none() -> None:
     named = NewInput.model_validate(
-        {"id": str(UUID(int=7)), "kind": "Halt", "payload": {}},
+        {"id": str(UUID(int=7)), "kind": "ModelHalt", "payload": {}},
     )
-    first = NewInput(kind="Halt", payload={})
-    second = NewInput(kind="Halt", payload={})
+    first = NewInput(kind="ModelHalt", payload={})
+    second = NewInput(kind="ModelHalt", payload={})
 
     assert named.id == UUID(int=7)
     assert first.id != second.id
     assert NewInput.model_validate_json(first.model_dump_json()) == first
+
+
+def test_a_halt_for_all_names_it_and_any_other_post_names_no_recipient() -> None:
+    """A server older than ``recipient`` refuses a post that names it, even empty."""
+    stop = NewInput(kind="ModelHalt", payload={}, recipient="all")
+    halt = NewInput(kind="ModelHalt", payload={})
+
+    assert stop.model_dump(mode="json")["recipient"] == "all"
+    assert NewInput.model_validate_json(stop.model_dump_json()) == stop
+    assert "recipient" not in halt.model_dump(mode="json")
+
+
+def test_a_persons_line_may_name_one_agent_of_the_session_by_its_label() -> None:
+    """A person's line to a sub-agent goes as their own line, under their name."""
+    line = NewInput(kind="UserMessage", payload={"content": "hi"}, recipient="critic")
+
+    assert line.model_dump(mode="json")["recipient"] == "critic"
+    assert NewInput.model_validate_json(line.model_dump_json()) == line
 
 
 def test_a_commands_body_is_one_slash_line() -> None:
@@ -539,6 +605,34 @@ def test_a_remote_agent_refuses_any_other_flag_saying_which(
 ) -> None:
     """A flag such as ``--tools`` or ``--add-dir`` would reach past the confinement."""
     assert wire_session_relay.remote_flags_refused(args) == why
+
+
+@pytest.mark.parametrize(
+    ("output", "why"),
+    [
+        (
+            "booting\nError: no provider 'anthropic'\nError: no agent\n",
+            "Error: no agent",
+        ),
+        ("Traceback (most recent call last):\n  Error: boom", "exited with code 1"),
+        ("", "exited with code 1"),
+    ],
+    ids=["its last error line", "no line that starts so: its reason", "no output"],
+)
+def test_a_failed_start_says_its_agent_s_last_error_else_its_reason(
+    output: str,
+    why: str,
+) -> None:
+    failed = AgentProcess(
+        session_id=_SESSION,
+        process_id=_PROCESS,
+        host="den",
+        state="detached",
+        reason="exited with code 1",
+        failed=True,
+        since=_SINCE,
+    )
+    assert wire_session_relay.start_failure(failed, output) == why
 
 
 if __name__ == "__main__":

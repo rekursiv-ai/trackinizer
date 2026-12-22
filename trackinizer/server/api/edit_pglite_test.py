@@ -8,9 +8,7 @@ from treekle import from_plain
 
 import pytest
 
-from trackinizer.server.api.session_test_support import (
-    seed_accounts,
-)
+from trackinizer.server.api.session_test_support import seed_accounts
 
 
 if TYPE_CHECKING:
@@ -23,10 +21,7 @@ if TYPE_CHECKING:
 
 type _Client = tuple[httpx2.AsyncClient, Store]
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 
 async def test_any_rows_app_is_created_and_read_alike_on_both_routes(

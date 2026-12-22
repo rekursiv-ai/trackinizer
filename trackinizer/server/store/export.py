@@ -43,9 +43,10 @@ Four choices worth knowing before changing this:
   dump does.
 
 Columns come from the catalog rather than a list kept here, so a column added
-by a migration is exported without touching this file. A new TABLE is a
-decision, not a default: ``export_pglite_test`` fails until it is named in
-``EXPORT_TABLES`` or in that test's list of deliberate omissions.
+by a migration is exported without touching this file, unless
+:data:`_SKIPPED_COLUMNS` names it. A new TABLE is a decision, not a default:
+``export_pglite_test`` fails until it is named in ``EXPORT_TABLES`` or in that
+test's list of deliberate omissions.
 """
 
 from __future__ import annotations
@@ -65,11 +66,7 @@ from trackinizer.server.audience import (
 )
 from trackinizer.server.notify import tx
 from trackinizer.server.regex_timeout import apply_regex_statement_timeout
-from trackinizer.server.store.read import (
-    _lower_filter,
-    _ReadMixin,
-    unprotected_history,
-)
+from trackinizer.server.store.read import _lower_filter, _ReadMixin, unprotected_history
 from trackinizer.server.values import vetted_sql
 from trackinizer.wire.filters import Filter
 from trackinizer.wire.row_filter import reject_inadmissible
@@ -83,10 +80,7 @@ if TYPE_CHECKING:
     from trackinizer.server.access_policy import Principal
 
 
-__all__ = [
-    "GraphExport",
-    "_ExportMixin",
-]
+__all__ = ["GraphExport", "_ExportMixin"]
 
 
 _ORDER_BY: Final[Mapping[str, str]] = {
@@ -103,6 +97,9 @@ table has one, so rows written since the last export land at the end of the
 next one instead of reshuffling it."""
 
 _SKIPPED_COLUMNS: Final[Mapping[str, frozenset[str]]] = {
+    # When a session last took a turn. A caller who may not read a session's transcript
+    # still gets its row, and this time would show them when the session was last used.
+    "inquiries": frozenset({"last_turn_at"}),
     # A ``tsvector`` the database derives from ``text``; the text is exported.
     "session_records": frozenset({"search"}),
 }
@@ -192,6 +189,10 @@ class _ExportMixin(_ReadMixin):
             )
             if selector:
                 await apply_regex_statement_timeout(conn)
+            else:
+                # Full backup exports read every table in one snapshot and may
+                # exceed the server's default interactive statement timeout.
+                await conn.execute("SET LOCAL statement_timeout = 0")
             # A fresh database applies the baseline and every numbered file in
             # one bootstrap, so they share ``applied_at``; the baseline still
             # came first, and a plain name tie-break would sort it after
@@ -232,7 +233,12 @@ class _ExportMixin(_ReadMixin):
                     *params,
                 )
             ]
-        kept = await self._kept(tables, withheld=withheld, principal=principal)
+        kept = await self._kept(
+            tables,
+            withheld=withheld,
+            principal=principal,
+            unbounded=not selector,
+        )
         return GraphExport(
             migrations=tuple(cast(str, row["name"]) for row in migrations),
             audiences=tuple(sorted(reader.audiences)),
@@ -251,6 +257,7 @@ class _ExportMixin(_ReadMixin):
         *,
         withheld: Sequence[UUID],
         principal: Principal | None,
+        unbounded: bool = False,
     ) -> _Kept:
         """Ask the policy which read inquiries and changes ``principal`` may keep."""
         if (
@@ -296,7 +303,11 @@ class _ExportMixin(_ReadMixin):
             params=change_params,
             principal=principal,
         )
-        async with self.engine.acquire() as conn:
+        async with self.engine.acquire() as conn, tx(conn):
+            if unbounded:
+                # Full exports check every inquiry and change_log row and may
+                # exceed the server's default interactive statement timeout.
+                await conn.execute("SET LOCAL statement_timeout = 0")
             kept_inquiries = await conn.fetch(
                 vetted_sql(
                     "SELECT id FROM inquiries WHERE id = ANY($1::uuid[]) AND (",
@@ -341,7 +352,7 @@ class _Kept:
 
 async def _exported_columns(conn: Conn) -> dict[str, tuple[tuple[str, bool], ...]]:
     """Each exported table's columns in order, flagged when stored as ``json``."""
-    # pragma: no mutate[case-insensitive] start
+    # pragma: no mutate[case-insensitive] start -- PostgreSQL folds unquoted keywords and identifiers to lower case.
     rows = await conn.fetch(
         "SELECT table_name, column_name, data_type "
         "FROM information_schema.columns "
@@ -412,11 +423,7 @@ async def _read_table(
     # gains is gated without an edit here.
     if any(name == "session_id" for name, _ in columns):
         conditions.append(
-            hidden_exists_sql(
-                f"{table}.session_id",
-                params=params,
-                reader=reader,
-            ),
+            hidden_exists_sql(f"{table}.session_id", params=params, reader=reader),
         )
     where = vetted_sql(" WHERE ", " AND ".join(conditions)) if conditions else ""
     records = await conn.fetch(

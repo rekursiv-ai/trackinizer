@@ -127,11 +127,7 @@ def test_the_model_puts_most_mass_past_the_truncated_dim() -> None:
 def test_install_capturing_patches_the_module_load_seam(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    tokenizer = install_capturing(
-        monkeypatch,
-        qwen3_0p6b.__name__,
-        truncated_dim=5,
-    )
+    tokenizer = install_capturing(monkeypatch, qwen3_0p6b.__name__, truncated_dim=5)
 
     loaded_tokenizer, model = qwen3_0p6b._load("cpu", threads=1)
 

@@ -39,6 +39,19 @@
     );
   }
 
+  // The colour the browser fills the page's window with: html's background, else body's,
+  // else white, which it draws under a page whose colour scheme differs from the app's
+  // dark one. Left out, the picture is clear where the page paints nothing.
+  function ground() {
+    var colors = [document.documentElement, document.body].map((element) =>
+      element ? getComputedStyle(element).backgroundColor : "",
+    );
+    return (
+      colors.find((color) => color && !/^(transparent|rgba\(.*,\s*0\))$/.test(color)) ||
+      "white"
+    );
+  }
+
   function capture(id) {
     load()
       .then((library) => {
@@ -48,6 +61,7 @@
           height: window.innerHeight,
           pixelRatio: 1,
           skipFonts: true,
+          backgroundColor: ground(),
           style: {
             transform: `translate(${-window.scrollX}px,${-window.scrollY}px)`,
           },

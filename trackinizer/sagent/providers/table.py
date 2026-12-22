@@ -20,7 +20,7 @@ from datetime import date, datetime
 from functools import cache
 from importlib.resources import files
 from types import MappingProxyType, ModuleType
-from typing import TYPE_CHECKING, ClassVar, Self, cast, override
+from typing import TYPE_CHECKING, ClassVar, Final, Self, cast, override
 
 import math
 import re
@@ -30,6 +30,7 @@ from treekle import from_plain
 from trackinizer.lib.userdirs import config_dir
 from trackinizer.lib.yaml import parse
 from trackinizer.sagent.model.capability import (
+    Compaction,
     ModelCapability,
     ModelLimits,
     ModelSettingName,
@@ -54,12 +55,16 @@ if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
     from pathlib import Path
 
+    from _typeshed import SupportsRichComparison
+
 
 __all__ = [
+    "CatalogDocument",
     "HasModels",
     "ModelTable",
     "ModelTags",
     "models",
+    "tag_words",
 ]
 
 
@@ -112,29 +117,47 @@ class ModelTable(Mapping[str, ModelCapability]):
 
     @classmethod
     def from_yaml(cls, path: Traversable, *, section: str) -> Self:
-        """Read the models one provider serves from a vendor's catalog document.
-
-        Layers, lowest first: the reference row, the model's profile, the
-        model, the provider's section, and the section's entry for the model.
-        Each replaces whole fields, except that the section's ``thinking``
-        replaces only the axes it names. A model the section does not list is
-        not served. The section's ``roles`` replace the document's it names.
-        The section's ``sends`` names the settings the provider's requests
-        carry; each other one offers only the row's default, what the vendor
-        does unasked, since a choice nothing sends would change only the label.
+        """Read the models one provider serves from a vendor's catalog file.
 
         Args:
           path: The vendor's YAML document.
           section: The name of a section under ``providers``.
 
         Returns:
+          table: As ``from_text`` reads the file's text, named in errors.
+
+        """
+        return cls.from_text(path.read_text(), section=section, source=str(path))
+
+    @classmethod
+    def from_text(cls, text: str, *, section: str, source: str = "") -> Self:
+        """Read the models one provider serves from a vendor's catalog document.
+
+        Layers, lowest first: the reference row, the model's profile, the
+        model, the provider's section, and the section's entry for the model
+        under its ``models``. Each replaces whole fields, except what a model
+        can offer and a provider can allow: the section's ``thinking`` axes,
+        ``service_tier``, ``manage_context_server_side``, and ``compaction`` name
+        what its provider allows, and each row offers what it has of them (its
+        priced tiers, for ``service_tier``). A section serves every model in the
+        document: the document's list is the only list of models, so a model
+        added there reaches every provider, and one an account is not served
+        fails with the vendor's own error. The section's ``roles`` replace the
+        document's it names. The section's ``sends`` names the settings the
+        provider's requests carry; each other one offers only the row's default,
+        what the vendor does unasked, since a choice nothing sends would change
+        only the label.
+
+        Args:
+          text: The vendor's YAML document.
+          section: The name of a section under ``providers``.
+          source: Where ``text`` came from, such as its path, named in errors.
+
+        Returns:
           table: The section's models, validated, and the document's roles.
 
         """
-        document = from_plain(
-            parse(path.read_text(), source=str(path), aliases=True),
-            _CatalogDocument,
-        )
+        document = from_plain(parse(text, source=source, aliases=True), CatalogDocument)
         for layer in (document.reference, *document.profiles.values()):
             _require_whole_thinking(layer)
         # Read only to validate: a bad profile fails here, not at the first
@@ -148,15 +171,32 @@ class ModelTable(Mapping[str, ModelCapability]):
         if "sends" not in layer:
             raise ValueError(f"Section {section!r} does not say what it sends.")
         sends = frozenset(from_plain(layer.pop("sends"), list[ModelSettingName]))
-        listed = from_plain(
-            layer.pop("models", {}),
-            dict[str, dict[str, object] | None],
+        entries = from_plain(layer.pop("models", {}), dict[str, object])
+        # Catalogs once named the models a section served (bare names) or left
+        # out (``omits``); a user's old document says so instead of loading wrong.
+        served = (
+            "A section now serves every model in the document; delete {}. A model an"
+            " account is not served fails with the vendor's own error."
         )
+        if bare := sorted(k for k, v in entries.items() if v is None):
+            raise ValueError(
+                f"Section {section!r} lists models by bare name: {bare}. "
+                + served.format("the bare names"),
+            )
+        if "omits" in layer:
+            omitted = sorted(from_plain(layer["omits"], dict[str, object]))
+            raise ValueError(
+                f"Section {section!r} omits models: {omitted}. "
+                + served.format("its omits"),
+            )
+        overrides = from_plain(entries, dict[str, dict[str, object]])
         # A provider serving other models than the vendor's own names its own.
         roles = document.roles | from_plain(layer.pop("roles", {}), dict[str, str])
         named = [(from_plain(raw.get("model_id"), str), raw) for raw in document.models]
-        if unknown := sorted(set(listed) - {model_id for model_id, _ in named}):
-            raise ValueError(f"Section {section!r} lists unknown models: {unknown}.")
+        if unknown := sorted(set(overrides) - {model_id for model_id, _ in named}):
+            raise ValueError(
+                f"Section {section!r} overrides unknown models: {unknown}.",
+            )
         rows = tuple(
             _unsent_fixed(
                 _model(
@@ -164,12 +204,11 @@ class ModelTable(Mapping[str, ModelCapability]):
                     document=document,
                     section=layer,
                     section_name=section,
-                    entry=listed[model_id] or {},
+                    entry=overrides.get(model_id, {}),
                 ),
                 sends=sends,
             )
             for model_id, raw in named
-            if model_id in listed
         )
         return cls(rows=rows, roles=roles)
 
@@ -234,6 +273,12 @@ class ModelTable(Mapping[str, ModelCapability]):
             tags.effort is None and tags.service_tier is None and not tags.choices
         )
         capability = self.get(tags.model) if sized_only else None
+        families = self._families(self.roles.get(tags.model, tags.model))
+        if capability is None and len(families) > 1:
+            raise UnknownModelError(
+                f"Model {model_id!r} names more than one family:"
+                f" {', '.join(families)}; name one.",
+            )
         if capability is None:
             known = ", ".join([*self, *self.roles])
             raise UnknownModelError(
@@ -241,10 +286,7 @@ class ModelTable(Mapping[str, ModelCapability]):
             )
         settings = capability.default
         if tags.context is not None:
-            settings = replace(
-                settings,
-                context_size=capability.prices[tags.context],
-            )
+            settings = replace(settings, context_size=capability.prices[tags.context])
         return capability, settings
 
     def _resolved(self, key: str) -> ModelCapability | None:
@@ -256,13 +298,43 @@ class ModelTable(Mapping[str, ModelCapability]):
     # ``opus-*``; ``opu`` names nothing, and ``gemini-flash`` never reaches
     # ``gemini-flash-lite-*``, a family of its own.
     def _named(self, name: str) -> ModelCapability | None:
-        """Return the row ``name`` means by exact name, vendor id, or family."""
+        """Return the row ``name`` means by exact name, vendor id, or one family."""
         row = self.exact(name)
         if row is not None:
             return row
+        families = self._families(name)
+        if len(families) != 1:
+            return None
         return next(
-            (row for row in self.rows if _in_family(row.model_id, name=name)),
+            (
+                row
+                for row in self.rows
+                if row.model_id.rpartition("-")[0] == families[0]
+                and _in_family(row.model_id, name=name)
+            ),
             None,
+        )
+
+    # ``neon`` is ``gemini-neon``, but ``pro`` ends both ``gpt-pro`` and ``o-pro``:
+    # which one it means is no row order's to decide.
+    def _families(self, name: str) -> tuple[str, ...]:
+        """Return the families ``name`` may mean: one named whole, else each it ends."""
+        known = tuple(
+            dict.fromkeys(
+                parsed[0]
+                for row in self.rows
+                if (parsed := _family_version(row.model_id)) is not None
+            ),
+        )
+        head, _, major = name.rpartition("-")
+        words = (name, head) if major.isdecimal() else (name,)
+        whole = tuple(family for family in known if family in words)
+        if whole:
+            return whole
+        return tuple(
+            family
+            for family in known
+            if any(_names_family(word, family=family) for word in words)
         )
 
 
@@ -443,6 +515,23 @@ class ModelTags:
         )
 
 
+def tag_words() -> dict[str, tuple[str, ...]]:
+    """Return each kind of tag and the words a model line spells it with.
+
+    Returns:
+      words: ``size``, ``effort``, and ``tier``, each word one ``ModelTags.parse``
+        reads as that kind; ``fast`` is ``priority``. Old spellings it still reads
+        (``+large``, ``+high``) are left out.
+
+    """
+    efforts = cast(tuple[ThinkingEffort, ...], literal_members(ThinkingEffort))
+    return {
+        "size": literal_members(ContextSizeName),
+        "effort": tuple(_effort_word(effort) for effort in efforts),
+        "tier": (*literal_members(ServiceTier), "fast"),
+    }
+
+
 def models(package: ModuleType, *, section: str) -> ModelTable:
     """Return a provider's user catalog, or its shipped catalog when none exists.
 
@@ -513,6 +602,10 @@ def _shipped(package: str, *, section: str) -> ModelTable:
     return ModelTable.from_yaml(files(package) / f"{leaf}.yaml", section=section)
 
 
+# What a model can offer and a provider can allow; a section's other keys replace.
+_ALLOWED: Final = ("service_tier", "manage_context_server_side", "compaction")
+
+
 def _choices() -> tuple[ModelSettingName, ...]:
     """Return the fields a line spells after its tags, as ``CHOICE=VALUE``."""
     return (
@@ -520,14 +613,16 @@ def _choices() -> tuple[ModelSettingName, ...]:
         "thinking_output",
         "cache_ttl_sec",
         "manage_context_server_side",
+        "compaction",
     )
 
 
 def _family_version(model_id: str) -> tuple[str, tuple[int, int]] | None:
     """Split ``opus-5.5`` into ``("opus", (5, 5))``; ``None`` for other names."""
     family, _, version = model_id.rpartition("-")
-    # A second dot fails either split: ``2.3`` or ``1.2`` is no decimal.
-    major, dot, minor = version.partition(".")  # pragma: no mutate
+    # pragma: no mutate start -- A second dot fails either split: ``2.3`` is no decimal.
+    major, dot, minor = version.partition(".")
+    # pragma: no mutate end
     if (
         not dot
         or not major.isdecimal()
@@ -538,20 +633,28 @@ def _family_version(model_id: str) -> tuple[str, tuple[int, int]] | None:
     return family, (int(major), int(minor))
 
 
+# A family is named whole or by its last words: ``gemini-neon`` by ``neon``.
 def _in_family(model_id: str, *, name: str) -> bool:
     """Whether ``name`` is ``model_id``'s family, alone or with a major version."""
     # A caller's own id (``local-model``) has no family: ``local`` names nothing.
     if _family_version(model_id) is None:
         return False
     family, _, version = model_id.rpartition("-")
-    if name == family:
+    if _names_family(name, family=family):
         return True
     head, _, major = name.rpartition("-")
-    return head == family and (version == major or version.startswith(f"{major}."))
+    return _names_family(head, family=family) and (
+        version == major or version.startswith(f"{major}.")
+    )
+
+
+def _names_family(name: str, *, family: str) -> bool:
+    """Whether ``name`` is ``family`` or its last dash-separated words."""
+    return bool(name) and (name == family or family.endswith(f"-{name}"))
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class _CatalogDocument:
+class CatalogDocument:
     """A vendor's catalog document, before any model is resolved."""
 
     models: tuple[dict[str, object], ...]
@@ -612,8 +715,14 @@ class _CapabilityProfile:
     """The cache lifetime a bare id starts at; ``None`` is the shortest offered."""
 
     manage_context_server_side: frozenset[bool] = frozenset({False, True})
+    compaction: frozenset[Compaction] = frozenset({"bespoke"})
+    compaction_default: Compaction | None = None
+    """How a bare id compacts; ``None`` is the first offered, ``bespoke`` before ``provider``."""
+
     retries_internally: bool = False
     account_auth: bool = False
+    keeps_user_turns_apart: bool = False
+    max_held_call_sec: float = math.inf
     service_tier: frozenset[ServiceTier] | None = None
     """Tiers offered; ``None`` offers every tier the row prices."""
 
@@ -641,7 +750,7 @@ def _require_restated_limits(
 def _model(
     raw: dict[str, object],
     *,
-    document: _CatalogDocument,
+    document: CatalogDocument,
     section: dict[str, object],
     section_name: str,
     entry: dict[str, object],
@@ -668,12 +777,62 @@ def _model(
     axes = from_plain(section.get("thinking", {}), dict[str, object])
     if axes.keys() - {"effort", "budget", "output"}:
         raise ValueError(f"Unknown thinking axes: {sorted(axes)}.")
-    values |= {key: value for key, value in section.items() if key != "thinking"}
-    values["thinking"] = (
-        from_plain(values.get("thinking", {}), dict[str, object]) | axes
-    )
+    values |= {
+        key: value
+        for key, value in section.items()
+        if key not in {"thinking", *_ALLOWED}
+    }
     values |= entry
     row = from_plain(values, _ModelRow)
+    allowed = from_plain(
+        values
+        | {key: section[key] for key in _ALLOWED if key in section}
+        | {
+            "thinking": from_plain(values.get("thinking", {}), dict[str, object])
+            | axes,
+        },
+        _ModelRow,
+    )
+    row = replace(
+        row,
+        thinking=_Thinking(
+            effort=_narrowed(
+                "thinking effort",
+                row.thinking.effort,
+                allowed=allowed.thinking.effort,
+                model_id=row.model_id,
+                section=section_name,
+            ),
+            budget=_narrowed(
+                "thinking budget",
+                row.thinking.budget,
+                allowed=allowed.thinking.budget,
+                model_id=row.model_id,
+                section=section_name,
+            ),
+            output=_narrowed(
+                "thinking output",
+                row.thinking.output,
+                allowed=allowed.thinking.output,
+                model_id=row.model_id,
+                section=section_name,
+            ),
+        ),
+        manage_context_server_side=_narrowed(
+            "manage_context_server_side",
+            row.manage_context_server_side,
+            allowed=allowed.manage_context_server_side,
+            model_id=row.model_id,
+            section=section_name,
+        ),
+        compaction=_narrowed(
+            "compaction",
+            row.compaction,
+            allowed=allowed.compaction,
+            model_id=row.model_id,
+            section=section_name,
+        ),
+    )
     if _family_version(row.model_id) is None:
         raise ValueError(f"Model id {row.model_id!r} is not family-major.minor.")
     _check_limits(row)
@@ -691,6 +850,14 @@ def _model(
     for unpriced in sorted(tiers - prices.service_tiers):
         raise ValueError(
             f"Model {row.model_id!r} offers service_tier {unpriced!r} with no price.",
+        )
+    if allowed.service_tier is not None:
+        tiers = _narrowed(
+            "service_tier",
+            tiers,
+            allowed=allowed.service_tier,
+            model_id=row.model_id,
+            section=section_name,
         )
     tier = _lowest("service_tier", tiers, literal_members(ServiceTier))
     size = (
@@ -719,8 +886,11 @@ def _model(
         service_tier=tiers,
         cache_ttl_sec=row.cache_ttl_sec,
         manage_context_server_side=row.manage_context_server_side,
+        compaction=row.compaction,
         retries_internally=row.retries_internally,
         account_auth=row.account_auth,
+        keeps_user_turns_apart=row.keeps_user_turns_apart,
+        max_held_call_sec=row.max_held_call_sec,
         default=ModelSettings(
             thinking_effort=_lowest(
                 "thinking_effort",
@@ -763,12 +933,35 @@ def _model(
                 row.manage_context_server_side,
                 (False, True),
             ),
+            compaction=_lowest(
+                "compaction",
+                row.compaction,
+                _default_first(row.compaction_default, literal_members(Compaction)),
+            ),
             context_size=prices[size],
         ),
     )
     # Each default is picked alone; a pairing of them can still be refused.
     capability.check(capability.default)
     return capability
+
+
+def _narrowed[T: SupportsRichComparison](
+    name: str,
+    offered: frozenset[T],
+    *,
+    allowed: frozenset[T],
+    model_id: str,
+    section: str,
+) -> frozenset[T]:
+    """Return what the model offers of what its section allows of setting ``name``."""
+    kept = offered & allowed
+    if offered and not kept:
+        raise ValueError(
+            f"Model {model_id!r} offers none of the {name} section {section!r}"
+            f" allows: {sorted(allowed)}.",
+        )
+    return kept
 
 
 def _unsent_fixed(
@@ -798,6 +991,9 @@ def _unsent_fixed(
         manage_context_server_side=capability.manage_context_server_side
         if "manage_context_server_side" in sends
         else frozenset({d.manage_context_server_side}),
+        compaction=capability.compaction
+        if "compaction" in sends
+        else frozenset({d.compaction}),
     )
 
 
@@ -814,8 +1010,9 @@ def _effort_ladder(
 
 def _default_first[T](default: T | None, ladder: tuple[T, ...]) -> tuple[T, ...]:
     """Return ``ladder`` with ``default``, when one is given, tried first."""
-    # A ``None`` tried first changes nothing: no row offers ``None``.
-    return ladder if default is None else (default, *ladder)  # pragma: no mutate
+    # pragma: no mutate start -- A ``None`` tried first changes nothing: no row offers it.
+    return ladder if default is None else (default, *ladder)
+    # pragma: no mutate end
 
 
 def _lowest[T](name: str, offered: Collection[T], ladder: Sequence[T]) -> T:
@@ -868,23 +1065,20 @@ def _check_limits(row: _ModelRow) -> None:
 
 
 def _check_cutoff(row: _ModelRow) -> None:
-    """Reject a knowledge cutoff that is not an ISO year-month or date."""
+    """Reject a knowledge cutoff that is not an ISO date."""
     cutoff = row.knowledge_cutoff
     if cutoff is None:
         return
-    if re.fullmatch(r"\d{4}-\d{2}(?:-\d{2})?", cutoff):
-        # A year-month is checked as its first day: ``2025-13`` fails as ``2025-13-01``.
+    # ``fromisoformat`` also reads ``20250501`` and week dates: only one spelling.
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", cutoff):
         try:
-            date.fromisoformat(
-                cutoff if len(cutoff) > len("2026-05") else f"{cutoff}-01",
-            )
+            date.fromisoformat(cutoff)
         except ValueError:
             pass
         else:
             return
     raise ValueError(
-        f"Model {row.model_id!r} has knowledge_cutoff {cutoff!r};"
-        " write it as YYYY-MM or YYYY-MM-DD.",
+        f"Model {row.model_id!r} has knowledge_cutoff {cutoff!r}; write it as YYYY-MM-DD.",
     )
 
 

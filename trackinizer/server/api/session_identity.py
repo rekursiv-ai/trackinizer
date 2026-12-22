@@ -9,9 +9,10 @@ import uuid
 
 from fastapi import HTTPException
 
-from trackinizer.server.access_policy import Principal
+from trackinizer.server import auth
+from trackinizer.server.access_policy import ChangePings, Principal
 from trackinizer.server.api._deps import get_assistant, get_chat_orgs, get_store
-from trackinizer.server.audience import SessionReader, caller_reader
+from trackinizer.server.audience import SessionReader, TranscriptPings, caller_reader
 from trackinizer.server.auth import Role
 from trackinizer.server.config import Config
 from trackinizer.types.inquiries import AgentSession
@@ -20,6 +21,7 @@ from trackinizer.wire.audience import AUDIENCES
 
 if TYPE_CHECKING:
     from fastapi import FastAPI, Request
+    from starlette.requests import HTTPConnection
 
     from trackinizer.server.auth import AuthIdentity
     from trackinizer.server.config import Assistant
@@ -39,6 +41,7 @@ class Asker:
       read_audiences: The audiences they hold as a person, which no key narrows.
       hosted_domain: Google's ``hd`` claim from their last login, if any.
       chat: The conversation the assistant reads into for them, if it names one.
+      groups: The access policy's groups for them, as a request of their own finds.
 
     """
 
@@ -47,6 +50,7 @@ class Asker:
     read_audiences: frozenset[str]
     hosted_domain: str | None = None
     chat: uuid.UUID | None = None
+    groups: frozenset[str] = frozenset()
 
 
 async def require_session(store: Store, session_id: uuid.UUID) -> AgentSession:
@@ -65,7 +69,7 @@ async def require_session(store: Store, session_id: uuid.UUID) -> AgentSession:
     """
     row = await store.get_inquiry(session_id)
     if not isinstance(row, AgentSession):
-        raise HTTPException(status_code=404, detail=f"unknown session {session_id}")
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
     return row
 
 
@@ -104,6 +108,53 @@ async def request_principal(request: Request, identity: AuthIdentity) -> Princip
     )
     request.state.access_principal = principal
     return principal
+
+
+async def transcript_reader(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    hidden: bool = True,
+) -> SessionReader:
+    """Describe ``identity`` as each read of a transcript for this request tests it.
+
+    Args:
+      request: The request, which carries the configuration and the access policy.
+      identity: Authenticated caller.
+      hidden: Keep private sessions; a listing passes False unless asked for them.
+
+    Returns:
+      reader: :func:`session_reader`'s; where the access policy owns chats, the one
+        :func:`request_principal` holds, which reads a science chat by its rule.
+
+    """
+    return session_reader(request, identity, hidden=hidden)
+
+
+async def change_pings(request: Request, identity: AuthIdentity) -> ChangePings:
+    """Say which changes a live stream opened by ``identity`` tells them of.
+
+    A row's change by its read grant, as :func:`request_principal` finds the caller
+    when the stream opens; a write to a session's transcript by the transcript test.
+
+    Args:
+      request: The request opening the stream, which carries the store.
+      identity: Authenticated viewer.
+
+    Returns:
+      pings: Whose ``hears`` a change stream asks of each change.
+
+    """
+    store = get_store(request)
+    return ChangePings(
+        engine=store.engine,
+        policy=store.access_policy,
+        principal=await request_principal(request, identity),
+        transcripts=TranscriptPings(
+            engine=store.engine,
+            reader=await transcript_reader(request, identity),
+        ).hears,
+    )
 
 
 def session_reader(
@@ -177,7 +228,8 @@ def asker_reader(request: Request, asker: Asker) -> SessionReader:
       asker: The person, as ``session_access.resolve_asker`` finds them.
 
     Returns:
-      reader: Their reader on this server.
+      reader: Their reader on this server, reading a science chat by the access
+        policy's rule for them when it has one.
 
     """
     assistant = get_assistant(request)
@@ -188,4 +240,33 @@ def asker_reader(request: Request, asker: Asker) -> SessionReader:
         orgs=get_chat_orgs(request),
         assistant="" if assistant is None else assistant.email,
         hosted_domain=asker.hosted_domain,
+    )
+
+
+# Asked again of a socket or a stream that outlives the request that opened it: a key
+# since revoked, a cookie expired or signed out (``auth.end_session``), or a disabled
+# account no longer opens it, so it ends. Its handshake is the one it opened with.
+async def still_signed_in(
+    connection: HTTPConnection,
+    *,
+    identity: AuthIdentity,
+) -> bool:
+    """Whether ``connection``, authenticated again, is still ``identity``.
+
+    Args:
+      connection: The request or socket handshake, whose cookie or key is read again.
+      identity: Who it was opened as.
+
+    Returns:
+      signed_in: Whether it is still the same account, by the same key, or by a
+        browser when it was opened by one.
+
+    """
+    try:
+        now = await auth.request_user(connection)
+    except HTTPException:
+        return False
+    return (
+        now.api_key_id == identity.api_key_id
+        and now.email.lower() == identity.email.lower()
     )

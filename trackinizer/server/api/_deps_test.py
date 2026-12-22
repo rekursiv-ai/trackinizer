@@ -53,6 +53,8 @@ from trackinizer.server.api._deps import (
     host_closed,
     host_idle_sec,
     hosts_changed,
+    hosts_follower,
+    session_relay,
     tag_kind,
     tag_row,
     terminal_relay,
@@ -80,6 +82,7 @@ from trackinizer.types.inquiries import (
     WebResult,
     WebSearch,
 )
+from trackinizer.wire.wire_session_relay import ProcessSpec
 from trackinizer.wire.wire_tools import ToolMux
 
 
@@ -124,9 +127,7 @@ def _sample(annotation: object) -> object:
     if origin is types.UnionType:
         # Reached only via a nested annotation (a tuple of optionals, say);
         # ``_samples`` is what expands a union at the field level.
-        return _sample(
-            next(a for a in _type_args(annotation) if a is not type(None)),
-        )
+        return _sample(next(a for a in _type_args(annotation) if a is not type(None)))
     if origin is tuple:
         return (_sample(_type_args(annotation)[0]),)
     if origin is dict:
@@ -246,9 +247,7 @@ class TestGetAssistant:
 
 
 class TestGetChatOrgs:
-    def test_a_server_is_individual_unless_its_config_says_otherwise(
-        self,
-    ) -> None:
+    def test_a_server_is_individual_unless_its_config_says_otherwise(self) -> None:
         app = FastAPI()
         assert get_chat_orgs(_request(app)) == "individual"
         app.state.config = "not a config"
@@ -369,10 +368,7 @@ def test_get_staff_is_the_configs_patterns_or_nobody() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("live", [True, False])
-async def test_a_terminal_is_alive_while_its_host_and_owner_are(
-    *,
-    live: bool,
-) -> None:
+async def test_a_terminal_is_alive_while_its_host_and_owner_are(*, live: bool) -> None:
     conn = make_conn()
     conn.fetchval.return_value = live
     store, _engine = make_store(conn)
@@ -419,6 +415,57 @@ def test_host_changes_are_made_once_and_a_write_bumps_its_owner() -> None:
     assert changes.version("ada@example.com") == before + 1
 
 
+@pytest.mark.asyncio
+async def test_a_stream_follows_its_openers_hosts_and_none_with_authentication_off() -> (
+    None
+):
+    app = FastAPI()
+    follower = hosts_follower(_request(app), owner="ada@example.com")
+    assert follower is not None
+    hosts_changed(_request(app), owner="ada@example.com")
+    async with asyncio.timeout(5):
+        assert await anext(follower) == host_changes(app).version("ada@example.com")
+    await follower.aclose()
+
+    app.state.config = Config(auth_disabled=True)
+    assert hosts_follower(_request(app), owner="ada@example.com") is None
+
+
+@pytest.mark.asyncio
+async def test_a_run_change_bumps_its_hosts_owner() -> None:
+    """The relay tells the host; the app reads its owner after the request, and bumps."""
+    app = FastAPI()
+    store, engine = make_store()
+    app.state.store = store
+    app.state.later = Later(sleep=_no_wait)
+    engine.conn.fetchval.return_value = "ada@example.com"
+    host = uuid4()
+    since = host_changes(app).version("ada@example.com")
+
+    _ = session_relay(app).start(
+        uuid4(),
+        ProcessSpec(login_host="laptop"),
+        process_id=uuid4(),
+        host_id=host,
+        host="lab-box",
+        token=f"key-{host.hex}",
+        remote=False,
+        watcher=False,
+    )
+
+    async with asyncio.timeout(5):
+        moved = await host_changes(app).wait("ada@example.com", since=since, wait_sec=5)
+    assert moved == since + 1
+    read = engine.conn.fetchval.call_args
+    assert read is not None
+    assert read.args == ("SELECT owner FROM hosts WHERE id = $1", host)
+
+
+async def _no_wait(delay_sec: float) -> None:
+    """Wait for nothing."""
+    del delay_sec
+
+
 class TestTheTerminalHub:
     def test_it_is_made_once_and_kept(self) -> None:
         app = FastAPI()
@@ -463,10 +510,7 @@ def _pipe(*, instance: UUID | None = None) -> ToolConnection:
     )
 
 
-_KB = Assistant(actor="scout", email="kb@example.com")
-
-
-def _app_with_assistant(
+def _app_with_rule(
     monkeypatch: pytest.MonkeyPatch,
     failed: Check | None = None,
     *,
@@ -475,7 +519,6 @@ def _app_with_assistant(
     """Return an app on ``conn`` whose rule fails ``failed``, and the rule as asked."""
     app = FastAPI()
     app.state.store, _engine = make_store(conn)
-    app.state.config = Config(assistant=_KB)
     rule = AsyncMock(return_value=ToolAccess(host_id=uuid4(), failed=failed))
     monkeypatch.setattr(_deps, "tool_access", rule)
     return app, rule
@@ -485,7 +528,7 @@ def _app_with_assistant(
 async def test_the_connection_relay_is_made_once_and_asks_if_a_connection_still_qualifies(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    app, rule = _app_with_assistant(monkeypatch)
+    app, rule = _app_with_rule(monkeypatch)
 
     relay = tool_relay(app)
 
@@ -556,10 +599,7 @@ async def test_a_host_closed_ends_its_connections_terminals_and_agent_processes(
     monkeypatch.setattr(TerminalRelay, "close_host", terminals_closed)
     monkeypatch.setattr(SessionRelay, "stop_host", processes_stopped)
     monkeypatch.setattr(Store, "forget_bearer_identities_for_host", keys_forgotten)
-    app.state.tool_relay = ToolRelay(
-        alive=AsyncMock(),
-        line_bytes=1 << 10,
-    )
+    app.state.tool_relay = ToolRelay(alive=AsyncMock(), line_bytes=1 << 10)
     app.state.terminals = TerminalRelay(alive=AsyncMock())
     app.state.store, _engine = make_store()
     host_id = uuid4()
@@ -688,7 +728,7 @@ async def test_the_sweep_asks_the_browser_form_of_a_connection_a_browser_opened(
     monkeypatch: pytest.MonkeyPatch,
     failed: Check | None,
 ) -> None:
-    app, rule = _app_with_assistant(monkeypatch, failed)
+    app, rule = _app_with_rule(monkeypatch, failed)
     connection = dataclasses.replace(
         _pipe(instance=uuid4()),
         api_key_id=None,
@@ -713,7 +753,7 @@ async def test_the_sweep_asks_a_browser_no_longer_signed_in_as_one_with_no_key(
     signed_in: AsyncMock | None,
 ) -> None:
     """The rule then fails ``key``, as for a revoked key."""
-    app, rule = _app_with_assistant(monkeypatch, "key")
+    app, rule = _app_with_rule(monkeypatch, "key")
     connection = dataclasses.replace(
         _pipe(instance=uuid4()),
         api_key_id=None,
@@ -727,24 +767,11 @@ async def test_the_sweep_asks_a_browser_no_longer_signed_in_as_one_with_no_key(
 
 
 @pytest.mark.asyncio
-async def test_without_an_assistant_the_sweep_asks_the_rule_of_the_keys_own_account(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app, rule = _app_with_assistant(monkeypatch)
-    app.state.config = Config()
-
-    assert await _deps._connection_alive(_pipe(), app=app) is True
-
-    assert rule.await_args is not None
-    assert rule.await_args.kwargs["assistant"] is None
-
-
-@pytest.mark.asyncio
 async def test_the_sweep_asks_the_rule_of_a_connections_key_asker_host_and_instance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     conn = make_conn()
-    app, rule = _app_with_assistant(monkeypatch, conn=conn)
+    app, rule = _app_with_rule(monkeypatch, conn=conn)
     connection = _pipe(instance=uuid4())
 
     assert await _deps._connection_alive(connection, app=app) is True
@@ -752,7 +779,6 @@ async def test_the_sweep_asks_the_rule_of_a_connections_key_asker_host_and_insta
     assert rule.await_args is not None
     assert rule.await_args.args == (conn,)
     assert rule.await_args.kwargs == {
-        "assistant": _KB,
         "api_key_id": connection.api_key_id,
         "asker": connection.asker,
         "host": connection.host_id,
@@ -767,7 +793,7 @@ async def test_a_connection_no_longer_allowed_warns_once_naming_the_check_it_fai
     caplog: pytest.LogCaptureFixture,
     failed: Check | None,
 ) -> None:
-    app, _ = _app_with_assistant(monkeypatch, failed)
+    app, _ = _app_with_rule(monkeypatch, failed)
     connection = _pipe()
 
     assert await _deps._connection_alive(connection, app=app) is (failed is None)

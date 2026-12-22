@@ -1,10 +1,39 @@
-"""The capture script added to an HTML Artifact page."""
+"""What the server adds to an HTML Artifact page: the scrollbar style and the capture script."""
 
 from __future__ import annotations
 
 import pytest
 
-from trackinizer.server.artifact_capture import with_capture_script
+from trackinizer.server.artifact_capture import (
+    with_capture_script,
+    with_scrollbar_style,
+)
+
+
+def test_the_scrollbar_style_is_added_once_before_the_last_closing_body_tag() -> None:
+    page = "<!doctype html><body><pre>&lt;/body&gt;</pre></body></html>"
+
+    served = with_scrollbar_style(page)
+
+    assert served.count("<style>") == 1
+    assert served.index("<style>") > served.index("</pre>")
+    assert served.endswith("</style></body></html>")
+    assert served.startswith("<!doctype html><body>")
+
+
+def test_the_scrollbar_is_thin_in_a_layer_the_pages_own_rules_beat() -> None:
+    style = with_scrollbar_style("")
+
+    assert style.startswith("<style>@layer ")
+    assert "scrollbar-width:thin" in style
+    assert "transparent" in style
+
+
+def test_a_page_with_no_closing_body_tag_gets_the_style_at_the_end() -> None:
+    served = with_scrollbar_style("<h1>Hi</h1>")
+
+    assert served.startswith("<h1>Hi</h1><style>")
+    assert served.endswith("</style>")
 
 
 def test_the_script_is_added_once_before_the_last_closing_body_tag() -> None:

@@ -210,8 +210,7 @@ def redactor_from_environ(
     missing = [name for name in names if name not in environ]
     if missing:
         raise SystemExit(
-            f"TRAX_REDACT_NAMES names {', '.join(missing)}, "
-            "which the environment lacks",
+            f"TRAX_REDACT_NAMES names {', '.join(missing)}, which the environment lacks",
         )
     short = [name for name in names if len(environ[name]) < MIN_SECRET_LENGTH]
     if short:

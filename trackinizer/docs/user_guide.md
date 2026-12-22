@@ -97,6 +97,15 @@ a touch screen.
 - **The terminal icon** flips Chat over to a terminal on your own computer
   ([section 3](#3-a-terminal-on-your-own-host)).
 - **▷ or ◁** docks Chat on the other side.
+- **The share button** opens Sharing, for the chat's starter, then Export, for
+  anyone who reads the chat:
+  - **Public workspace** or **Private workspace**: the ticked one is what the
+    chat is; a click on the other switches it.
+  - **Share workspace with…** adds people by email and lists them under the
+    starter's own row, Owner. A person added reads the chat; the menu by their
+    name sets **Can read** or **Can write**, or **Remove**s them. It also holds
+    **Let people copy this chat** (below) and **Copy link**.
+  - **Export** copies the session's number or downloads the session.
 - **⋯** opens the chat's menu:
   - **Clear chat** starts a new chat on the same canvas.
   - **Hide panel** hides the Chat column; **Pin panel** brings it back.
@@ -104,10 +113,6 @@ a touch screen.
     only poster, and for admins.
   - **Info** shows the chat's ids and, for a chat made for an agent session,
     that session ("Made for"), live or ended.
-  - **Public** or **Private** shows for the chat's starter. It says which the
-    chat is; a click switches it.
-  - **Share** shows for the chat's starter. It adds people by email, and each
-    person listed has Remove.
 
 ### Who reads a chat
 
@@ -117,11 +122,22 @@ server: everyone signed in, or the starter's organization, or only the starter
 and the people they share it with. A private chat is read only by its starter
 and the people they share it with. Do not type secrets into Chat.
 
-A chat's starter and the people they share it with post in it, and so does the
+A chat's starter and the people they let write post in it, and so does the
 starter's organization on a server that groups people by organization; their lines
-go to the starter's own agent. Anyone else who reads a public chat cannot post in
-it: what they type starts their own copy, a fork. **Fork from here**, on an answer
-in a public chat, starts a new chat holding the lines up to that answer.
+go to the starter's own agent. Anyone else who reads a chat cannot post in it: what
+they type starts their own copy, a fork. Someone who posts may fork too: ⌥⌘↵, or
+**Send message in a forked session** in ⌘K, sends the box's line into a new copy
+instead. A copy holds every line so far. A copy is yours, like a copied
+document: you may share it or make it public. A copy of a private chat is private,
+yours alone, and it holds only the agents you could read in the original.
+
+### Letting people copy a chat
+
+The starter's **Share workspace with…** holds **Let people copy this chat**. It is on
+for every new chat, public or private. Turned off, only the people who may post in
+the chat can copy it; everyone else who reads it still reads every line, and the
+copies made before stay their makers'. A copy starts with copying on, whatever its
+original says.
 
 ### Talking to the assistant
 
@@ -262,14 +278,14 @@ that chat.
   than one is ready; × on its tab closes it and ends its shell.
 - In a terminal, Ctrl+Shift+T opens a tab, Ctrl+Shift+W closes one, and
   Ctrl+Shift+PageDown and Ctrl+Shift+PageUp switch tabs. **Your settings** →
-  Appearance → "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal
+  Terminal → "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal
   tabs" adds the short forms. Chrome keeps those in a plain tab and gives them
   to the page only in the installed app.
 - Every key typed in a terminal goes to the shell, the app's shortcuts
   included, but Ctrl+`, which opens another terminal: click outside the
   terminal to use ⌘K or Ctrl+\\.
 - ⤢ makes a terminal fill the canvas, and ⤡ restores it. **Your settings** →
-  Appearance → Terminal font size sets its text size.
+  Terminal → Font size sets its text size.
 - The assistant can open a Terminal tile on a host it names; the terminal
   then says "Opened at NAME's request."
 

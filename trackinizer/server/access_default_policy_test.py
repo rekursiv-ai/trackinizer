@@ -61,20 +61,13 @@ if TYPE_CHECKING:
     from fastapi import Request
 
     from trackinizer.lib.postgres import Conn, PGliteEngine
-    from trackinizer.server.access_policy import (
-        AccessPolicy,
-        Action,
-        ResourceKind,
-    )
+    from trackinizer.server.access_policy import AccessPolicy, Action, ResourceKind
     from trackinizer.server.auth import Role
 
 
 type _Client = tuple[httpx2.AsyncClient, Store]
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 ADA: Final = TEST_USER_EMAIL
 BOB: Final = OTHER_EMAIL
@@ -111,6 +104,16 @@ class _RecordingPolicy:
         del kind, alias, params, principal
         self.calls.append(("read_filter", None))
         return "FALSE" if self.hide_reads else "TRUE"
+
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: uuid.UUID,
+    ) -> dict[str, frozenset[str]]:
+        del conn
+        self.calls.append(("chat_reader_groups", conversation))
+        return {}
 
     async def check(
         self,
@@ -162,6 +165,17 @@ class _RecordingPolicy:
     ) -> None:
         del conn
         self.calls.append(("on_audience", (principal, resource)))
+
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: uuid.UUID | None,
+    ) -> None:
+        del conn
+        self.calls.append(("on_purge", (resource, actor, api_key_id)))
 
     def of(self, name: str) -> list[object]:
         """Return the recorded arguments of every call to ``name``, in order."""
@@ -271,10 +285,7 @@ async def test_each_guarded_write_asks_the_policy_once_about_its_row(
     ]
     _as(ROOT, user_id=ROOT_ID, role="admin")
     answers.append(
-        await client.put(
-            f"/api/admin/inquiries/{row}/lock",
-            json={"locked": False},
-        ),
+        await client.put(f"/api/admin/inquiries/{row}/lock", json={"locked": False}),
     )
     _as(ADA)
     answers.append(await client.request("DELETE", f"/api/inquiries/{row}", json={}))
@@ -348,10 +359,7 @@ async def test_an_account_move_is_validated_in_its_transaction(
     row = await _issue(client, "Ada's row")
 
     policy.refuse_states = True
-    refused = await client.put(
-        f"/api/inquiries/{row}/account",
-        json={"value": VIEWER},
-    )
+    refused = await client.put(f"/api/inquiries/{row}/account", json={"value": VIEWER})
     kept = await client.get(f"/api/inquiries/{row}")
     policy.refuse_states = False
     moved = await client.put(f"/api/inquiries/{row}/account", json={"value": BOB})
@@ -437,10 +445,7 @@ async def test_every_audience_move_tells_the_policy_who_made_it(
     ]
     assert (
         policy.of("on_audience")
-        == [
-            (viewer, Resource(kind="session", id=session, account=VIEWER)),
-        ]
-        * 3
+        == [(viewer, Resource(kind="session", id=session, account=VIEWER))] * 3
     )
     prepare, hear = "prepare_audience_change", "on_audience"
     assert [name for name, _ in policy.calls if name in {prepare, hear}] == [
@@ -521,10 +526,7 @@ async def _serve(
     """Serve the app over a fresh store asking ``policy``, with everyone seeded."""
     store = Store(engine, access_policy=policy)
     await _seed_people(store)
-    for name, value in (
-        ("engine", engine),
-        ("store", store),
-    ):
+    for name, value in (("engine", engine), ("store", store)):
         patch_state(monkeypatch, name, value)
     transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
     try:

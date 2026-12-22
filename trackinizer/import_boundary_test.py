@@ -29,14 +29,7 @@ if TYPE_CHECKING:
 # The top-level ``loop.<package>`` names core may import. Each is exported, or
 # is a public sibling package core depends on.
 _ALLOWED: Final = frozenset(
-    {
-        "configgle",
-        "copybarista",
-        "lib",
-        "sagent",
-        "trackinizer",
-        "treekle",
-    },
+    {"configgle", "copybarista", "lib", "sagent", "trackinizer", "treekle"},
 )
 
 
@@ -186,10 +179,7 @@ def test_every_spelling_of_an_import_is_caught(tmp_path: Path) -> None:
     )
     assert (
         _violations(tmp_path, package=("loop", "trackinizer"))
-        == [
-            "module.py imports loop.paywall",
-        ]
-        * 5
+        == ["module.py imports loop.paywall"] * 5
     )
 
 
@@ -206,18 +196,12 @@ def test_single_file_preserves_nested_relative_import_resolution(
         "from . import neighbor\n",
     )
     assert (
-        _violations(
-            module,
-            package=("loop", "trackinizer", "nested"),
-        )
+        _violations(module, package=("loop", "trackinizer", "nested"))
         == ["module.py imports loop.paywall"] * 2
     )
     assert (
         _violations(tmp_path, package=("loop", "trackinizer"))
-        == [
-            "nested/module.py imports loop.paywall",
-        ]
-        * 2
+        == ["nested/module.py imports loop.paywall"] * 2
     )
 
 

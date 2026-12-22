@@ -11,10 +11,10 @@ opening key always passes, whatever the audience, so a key whose owner lost ``st
 still run the session it opened; its account must read it too. Only the transcript is
 gated: a hidden session still has an open envelope, and the rows it files stay open.
 
-The configured assistant acts for the person it answers, the ``asker`` it names, on
+The configured assistant reads for the person it answers, the ``asker`` it names, on
 that person's rights and none of its own, and the server finds them in its own
-tables. It relays input only for a writer whose account holds the target session,
-even when its own key opened that session. It reads a session for an asker into the
+tables. It sends no input for anyone: input, like a host, is reached only with the
+account's own credentials. It reads a session for an asker into the
 chat it answers them in, the ``chat`` it names, when the asker reads both. What it reads
 lands in the chat, so every destination reader must be allowed to read it; a
 ``staff`` session only once the chat is ``staff`` too
@@ -42,14 +42,16 @@ other account rewrites its lines. A chat is known by its ``chat:`` id alone, who
 opened it and whether or not an assistant is configured.
 
 Every rule above stays where it is. On top of them, a field edit, a lock and a
-purge by id ask the deployment's access policy (:func:`require_row_write`), whose
-default allows what these rules allow. A write naming a row the caller may not read
+purge by id ask the deployment's access policy inside the write's transaction
+(:func:`checked_row_writes`), whose default allows what these rules allow. A write naming a row the caller may not read
 answers 404, as a read of it does (:func:`require_readable`).
 """
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 
 import uuid
@@ -57,29 +59,18 @@ import uuid
 from fastapi import HTTPException
 from treekle import from_plain
 
-from trackinizer.server.access_policy import (
-    Principal,
-    Resource,
-    inquiry_read_filter,
-)
-from trackinizer.server.api._deps import (
-    get_assistant,
-    get_staff,
-    get_store,
-)
+from trackinizer.server.access_policy import Principal, Resource, inquiry_read_filter
+from trackinizer.server.api._deps import get_assistant, get_staff, get_store
 from trackinizer.server.api.session_identity import (
     Asker,
     asker_reader,
     hidden_session,
     is_the_assistant,
     request_principal,
-    session_reader,
+    transcript_reader,
 )
-from trackinizer.server.audience import (
-    person_audiences,
-    reads_session,
-)
-from trackinizer.server.notify import tx
+from trackinizer.server.audience import person_audiences, reads_session
+from trackinizer.server.notify import guard_transactions
 from trackinizer.server.values import vetted_sql
 from trackinizer.types.errors import NotFoundError
 from trackinizer.wire.audience import OPEN, PRIVATE
@@ -87,7 +78,7 @@ from trackinizer.wire.wire_service_accounts import is_service_address
 
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import AsyncGenerator, Collection
 
     from fastapi import Request
     from starlette.requests import HTTPConnection
@@ -100,19 +91,24 @@ if TYPE_CHECKING:
 
 __all__ = [
     "SessionAccess",
+    "UncheckedWriteError",
     "check_row_write",
+    "checked_row_writes",
     "granted_audience",
     "require_attributable",
     "require_readable",
     "require_row_account",
     "require_row_purge",
-    "require_row_write",
     "require_session_access",
     "require_session_id_change",
     "require_session_row_write",
     "require_session_write_access",
     "resolve_asker",
 ]
+
+
+class UncheckedWriteError(RuntimeError):
+    """A :func:`checked_row_writes` block opened no transaction, so asked nothing."""
 
 
 type SessionAccess = Literal["read", "write", "input", "post"]
@@ -127,11 +123,11 @@ async def resolve_asker(
     email: str | None,
     chat: uuid.UUID | None = None,
 ) -> Asker | None:
-    """Find the user the assistant says it acts for, if the caller is the assistant.
+    """Find the user the assistant says it reads for, if the caller is the assistant.
 
-    The assistant is trusted to say whom it speaks or reads for, and no further: what
-    that user may do the server reads from its own tables. Anyone else's naming an
-    asker is ignored, since it gives them nothing.
+    The assistant is trusted to say whom it reads for, and no further: what that user
+    may read the server reads from its own tables. Anyone else's naming an asker is
+    ignored, since it gives them nothing.
 
     Args:
       request: The request, which carries the store and the configuration.
@@ -140,17 +136,30 @@ async def resolve_asker(
       chat: The conversation the assistant reads into for them, if it names one.
 
     Returns:
-      asker: The named user, holding nothing when the account is unknown, disabled or
-        blank; ``None`` when no one is named or the caller is not the assistant.
+      asker: The named user, with the access policy's groups for them, holding
+        nothing when the account is unknown, disabled or blank; ``None`` when no one
+        is named or the caller is not the assistant.
 
     """
     if email is None or not is_the_assistant(identity, get_assistant(request)):
         return None
-    async with get_store(request).engine.acquire() as conn:
+    store = get_store(request)
+    async with store.engine.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT email, role, hosted_domain FROM users "
             "WHERE email = $1 AND status = 'active'",
             email.lower(),
+        )
+        groups = (
+            frozenset[str]()
+            if row is None
+            else await store.access_policy.groups(
+                conn,
+                Principal(
+                    email=from_plain(row["email"], str),
+                    role=cast("Role", row["role"]),
+                ),
+            )
         )
     # Not ``None``: a read for an asker is the asker's alone, so one the server does
     # not hold must not fall back to what the assistant reads as itself.
@@ -173,6 +182,7 @@ async def resolve_asker(
         ),
         hosted_domain=hosted_domain,
         chat=chat,
+        groups=groups,
     )
 
 
@@ -264,16 +274,16 @@ async def require_session_access(
     """Refuse a caller who may not do ``mode`` to this session.
 
     Input requires the session's account or opening key; transcript visibility,
-    organisation membership and admin status grant no input rights. When the
-    assistant names an asker, only a writer whose account holds the session passes.
-    A post asks the same, but of a science chat, which takes a line from whoever may
-    post into it (:func:`~trackinizer.server.api.private.chat_sessions.require_poster`).
+    organisation membership and admin status grant no input rights, and neither does
+    an asker. A post asks the same, but of a science chat, which takes a line from
+    whoever may post into it
+    (:func:`~trackinizer.server.api.private.chat_sessions.require_poster`).
     Reading asks the database's transcript rule, with the opening key exempt; writing
     asks it of the session's account, for the reason input does. A science chat's own
     rules (:mod:`~trackinizer.server.api.private.chat_sessions`) narrow a reader's
     writes instead.
 
-    The configured assistant acts for an ``asker`` on the asker's rights alone: it
+    The configured assistant reads for an ``asker`` on the asker's rights alone: it
     reads a session for one only if they read it.
 
     Args:
@@ -281,9 +291,9 @@ async def require_session_access(
       identity: Authenticated caller and the audiences it reads.
       session: Target session with its audience and opening key.
       mode: What the caller is about to do.
-      asker: The user the assistant reads or sends this input for, as the server
-        finds them (:func:`resolve_asker`); ``None`` when none was named. It lends
-        nothing to a caller that is not the assistant.
+      asker: The user the assistant reads this for, as the server finds them
+        (:func:`resolve_asker`); ``None`` when none was named. It lends nothing to a
+        caller that is not the assistant, nor to any input.
 
     Raises:
       HTTPException: 403 ``session_audience``: the caller may not do ``mode`` there,
@@ -293,56 +303,68 @@ async def require_session_access(
     assistant = get_assistant(request)
     lender = asker if is_the_assistant(identity, assistant) else None
     if mode in {"input", "post"}:
-        _require_input(identity, session=session, asker=lender)
+        _require_input(identity, session=session)
         return
     if mode == "read" and lender is not None:
-        await _require_asker_reads(
-            request,
-            asker=lender,
-            session=session,
-        )
+        await _require_asker_reads(request, asker=lender, session=session)
         return
     if _opened_by(identity, session.opened_by_api_key_id):
         return
+    # Read before the connection is held: a policy that owns chats is asked on its own.
+    reader = await transcript_reader(request, identity)
     async with get_store(request).engine.acquire() as conn:
         if (
             mode == "read" or _holds(identity, account=session.account)
-        ) and await reads_session(
-            conn,
-            reader=session_reader(request, identity),
-            session_id=session.id,
-        ):
+        ) and await reads_session(conn, reader=reader, session_id=session.id):
             return
     raise hidden_session(session.audience)
 
 
-async def require_row_write(
+@asynccontextmanager
+async def checked_row_writes(
     request: Request,
     identity: AuthIdentity,
-    target_id: uuid.UUID,
-) -> None:
-    """Ask the access policy whether the caller may write the row ``target_id``.
+    target_ids: Collection[uuid.UUID],
+) -> AsyncGenerator[None]:
+    """Ask the access policy, inside each write the block makes, about these rows.
 
-    Runs before the route's write, on a transaction of its own; a route that
-    already holds a connection calls :func:`check_row_write` on it instead.
+    Each transaction the block opens asks first whether the caller may write every
+    row of ``target_ids`` (axiom A8), so a refusal rolls the write back and a grant
+    the check read cannot move before the write commits. A read's transaction asks
+    too. A block that ends without opening one wrote, if at all, unasked, so it
+    fails closed. A route that already holds a connection calls
+    :func:`check_row_write` on it instead.
 
     Args:
       request: The request, which carries the store and its policy.
       identity: Authenticated caller.
-      target_id: The row a route is about to change or delete.
+      target_ids: The rows the block is about to change or delete.
+
+    Yields:
+      item: (nothing; the block's writes are checked).
 
     Raises:
       AccessDeniedError: The policy refuses; the app answers 403.
+      UncheckedWriteError: The block ended without opening a transaction; the app
+        answers 500, as for any defect.
 
     """
     principal = await request_principal(request, identity)
-    store = get_store(request)
-    async with store.engine.acquire() as conn, tx(conn):
-        await check_row_write(
-            conn,
-            store.access_policy,
+    asked = _Asked()
+    async with guard_transactions(
+        partial(
+            _check_rows,
+            policy=get_store(request).access_policy,
             principal=principal,
-            target_id=target_id,
+            target_ids=tuple(target_ids),
+            asked=asked,
+        ),
+    ):
+        yield
+    # Reached only when the block ended without raising.
+    if not asked.ran:
+        raise UncheckedWriteError(
+            "A checked write opened no transaction to check it in.",
         )
 
 
@@ -574,12 +596,33 @@ class _Row:
     audience: str | None
 
 
+@dataclass(slots=True, kw_only=True)
+class _Asked:
+    """Whether one :func:`checked_row_writes` block's check has run."""
+
+    ran: bool = False
+
+
 def _not_held(audience: str) -> HTTPException:
     """Build the refusal of a session opened into an audience the caller may not."""
     return HTTPException(
         status_code=403,
         detail={"code": "audience_not_held", "audience": audience},
     )
+
+
+async def _check_rows(
+    conn: Conn,
+    *,
+    policy: AccessPolicy,
+    principal: Principal,
+    target_ids: tuple[uuid.UUID, ...],
+    asked: _Asked,
+) -> None:
+    """Ask ``policy`` on ``conn`` whether ``principal`` may write each row."""
+    asked.ran = True
+    for target_id in target_ids:
+        await check_row_write(conn, policy, principal=principal, target_id=target_id)
 
 
 async def _require_asker_reads(
@@ -631,20 +674,10 @@ def _holds(identity: AuthIdentity, *, account: str) -> bool:
     return account.lower() == identity.email.lower()
 
 
-def _require_input(
-    identity: AuthIdentity,
-    *,
-    session: AgentSession,
-    asker: Asker | None,
-) -> None:
-    """Allow input only from the account, its delegated writer, or the opening key."""
+def _require_input(identity: AuthIdentity, *, session: AgentSession) -> None:
+    """Allow input only from the account or the opening key."""
     # Reading a transcript grants no control of the host that consumes its input.
-    if asker is not None:
-        if asker.role in {"writer", "admin"} and (
-            asker.email.lower() == session.account.lower()
-        ):
-            return
-    elif _opened_by(identity, session.opened_by_api_key_id) or _holds(
+    if _opened_by(identity, session.opened_by_api_key_id) or _holds(
         identity,
         account=session.account,
     ):

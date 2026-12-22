@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
+from trackinizer.sagent.journal.types import SessionRecord, UncategorizedRecord
 from trackinizer.sagent.scripts.convert_session import claude, codex
 from trackinizer.sagent.scripts.convert_session.convert import _Adapter, detect_format
 from trackinizer.sagent.scripts.convert_session.testdata.capture import (
@@ -22,7 +23,6 @@ from trackinizer.sagent.scripts.convert_session.testdata.capture import (
     _emit,
     _scrub_secrets,
 )
-from trackinizer.sagent.session.types import SessionRecord, UncategorizedRecord
 
 
 if TYPE_CHECKING:
@@ -126,9 +126,7 @@ def test_a_captured_session_carries_no_credential(path: Path) -> None:
     assert [p.pattern for p in _SECRETS if p.search(text)] == []
 
 
-def test_the_capture_script_refuses_to_write_a_leaked_fixture(
-    tmp_path: Path,
-) -> None:
+def test_the_capture_script_refuses_to_write_a_leaked_fixture(tmp_path: Path) -> None:
     # Proves the guard bites: without it, `_emit` writes whatever the CLI
     # produced, and a key reaches disk with nothing to catch it.
     source = tmp_path / "rollout.jsonl"

@@ -21,15 +21,9 @@ from dataclasses import dataclass, fields
 from functools import cache
 from typing import Final, Literal, cast, get_args, get_origin, get_type_hints
 
-from trackinizer.types.columns import (
-    FlatColumn,
-    flat_column_specs,
-)
+from trackinizer.types.columns import FlatColumn, flat_column_specs
 from trackinizer.types.edges import Edge
-from trackinizer.types.inquiries import (
-    INQUIRY_CLASSES,
-    InquiryEdge,
-)
+from trackinizer.types.inquiries import INQUIRY_CLASSES, InquiryEdge
 
 
 # Prefix of the flattened cost axes. These are numeric deltas routed

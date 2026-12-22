@@ -96,20 +96,14 @@ class TestReapSession:
         assert await store.silent_sessions(before=_LATER) == []
         assert await store.reap_session(session, before=_LATER, actor="reaper") is None
 
-    async def test_a_session_heard_from_since_is_left_alone(
-        self,
-        store: Store,
-    ) -> None:
+    async def test_a_session_heard_from_since_is_left_alone(self, store: Store) -> None:
         session = await polled_session(store, at=_SEEN)
         await store.record_session_seen(session, at=_LATER, polled=False)
 
         assert await store.reap_session(session, before=_SEEN, actor="reaper") is None
         assert await _status(store, session) == ("active", None)
 
-    async def test_a_session_its_run_ended_is_left_alone(
-        self,
-        store: Store,
-    ) -> None:
+    async def test_a_session_its_run_ended_is_left_alone(self, store: Store) -> None:
         session = await polled_session(store, at=_SEEN)
         _ = await store.end_session(session, ended=_LATER, actor="agent")
 

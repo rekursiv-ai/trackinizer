@@ -12,7 +12,6 @@ import contextlib
 import functools
 import json
 import os
-import selectors
 import shutil
 import signal
 import stat
@@ -41,7 +40,9 @@ from trackinizer.lib.posix.host import (
 )
 from trackinizer.lib.posix.relay import ThreadedRelay, terminal_size
 from trackinizer.lib.posix.sockets import accepts
+from trackinizer.lib.posix.systemd import Scoping
 from trackinizer.lib.posix.terminal import Terminal
+from trackinizer.lib.testing.clock_fake import FakeClockLoop
 
 
 if TYPE_CHECKING:
@@ -177,10 +178,7 @@ class TestHost:
         assert seen.count(b"early") == 1
         assert seen.index(b"early") < seen.index(b"ECHO:go")
 
-    def test_output_while_detached_is_in_the_next_replay(
-        self,
-        short_dir: Path,
-    ) -> None:
+    def test_output_while_detached_is_in_the_next_replay(self, short_dir: Path) -> None:
         """Leaving does not stop the child, and coming back shows what it did."""
 
         async def run() -> tuple[bool, bytes, bool]:
@@ -321,10 +319,7 @@ class TestHost:
 
         assert b"WINCH" in asyncio.run(run())
 
-    def test_stop_ends_the_child_and_reports_its_status(
-        self,
-        short_dir: Path,
-    ) -> None:
+    def test_stop_ends_the_child_and_reports_its_status(self, short_dir: Path) -> None:
         async def run() -> tuple[int | None, int]:
             async with _hosted(_SLEEPER, short_dir) as (spec, serving):
                 await _wait_for(lambda: b"ready" in _read(spec.scrollback), 5.0)
@@ -859,7 +854,7 @@ class _ClosingWriter(asyncio.StreamWriter):
     @override
     async def wait_closed(self) -> None:
         # Models a slow peer close; the code under test bounds it by a duration.
-        await asyncio.sleep(self._delay_sec)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(self._delay_sec)  # house-ignore[sleep] -- Slow close.
         if self._error is not None:
             raise self._error
         self.closed = True
@@ -868,12 +863,7 @@ class _ClosingWriter(asyncio.StreamWriter):
 class _FakeTerminal(Terminal):
     """A terminal whose child never runs; records each lifecycle call."""
 
-    def __init__(
-        self,
-        *,
-        pid: int | None = None,
-        chunks: Sequence[bytes] = (),
-    ) -> None:
+    def __init__(self, *, pid: int | None = None, chunks: Sequence[bytes] = ()) -> None:
         super().__init__(["true"])
         self._fake_pid = pid
         self._chunks = tuple(chunks)
@@ -962,10 +952,7 @@ class _UnservedHost(Host):
 class TestOffsetAttach:
     """A viewer that numbers the output continues it exactly where it left off."""
 
-    @pytest.mark.parametrize(
-        ("offset", "resume"),
-        [(0, 0), (3, 3), (10_000, 13)],
-    )
+    @pytest.mark.parametrize(("offset", "resume"), [(0, 0), (3, 3), (10_000, 13)])
     def test_it_acks_where_the_stream_resumes_then_sends_every_byte_from_there(
         self,
         short_dir: Path,
@@ -1027,7 +1014,7 @@ class TestChildExit:
         async def run() -> int:
             return await asyncio.wait_for(host.serve(), 5.0)
 
-        assert asyncio.run(run(), loop_factory=_JumpingLoop) == 3
+        assert asyncio.run(run(), loop_factory=FakeClockLoop) == 3
         assert (short_dir / "log").read_bytes() == b"bye"
 
 
@@ -1042,7 +1029,7 @@ class TestUnattended:
             ):
                 return await asyncio.wait_for(serving, 5.0)
 
-        assert asyncio.run(run(), loop_factory=_JumpingLoop) != 0
+        assert asyncio.run(run(), loop_factory=FakeClockLoop) != 0
 
     def test_a_connected_client_keeps_it_and_its_leaving_starts_the_clock(
         self,
@@ -1059,7 +1046,7 @@ class TestUnattended:
                 writer.close()
                 return kept, await asyncio.wait_for(serving, 5.0)
 
-        kept, status = asyncio.run(run(), loop_factory=_JumpingLoop)
+        kept, status = asyncio.run(run(), loop_factory=FakeClockLoop)
         assert kept
         assert status != 0
 
@@ -1069,45 +1056,7 @@ class TestUnattended:
                 await asyncio.wait({serving}, timeout=3600)
                 return serving.done()
 
-        assert not asyncio.run(run(), loop_factory=_JumpingLoop)
-
-
-class _JumpingSelector(selectors.DefaultSelector):
-    """A selector that skips a wait no file can end, counting the time it skipped."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.skipped_sec = 0.0
-
-    @override
-    def select(
-        self,
-        timeout: float | None = None,
-    ) -> list[tuple[selectors.SelectorKey, int]]:
-        ready = super().select(0)
-        if ready or timeout == 0:
-            return ready
-        if timeout is None:
-            return super().select(None)
-        self.skipped_sec += timeout
-        return []
-
-
-class _JumpingLoop(asyncio.SelectorEventLoop):
-    """An event loop whose clock jumps to its next timer once nothing else can run.
-
-    Every file it watches is this process's own socket or pipe, ready the moment
-    the other end writes; so a wait no file ends is only a timer's, and it costs
-    no wall time. A real child's output would arrive late, so none may run here.
-    """
-
-    def __init__(self) -> None:
-        self._jumps = _JumpingSelector()
-        super().__init__(self._jumps)
-
-    @override
-    def time(self) -> float:
-        return super().time() + self._jumps.skipped_sec
+        assert not asyncio.run(run(), loop_factory=FakeClockLoop)
 
 
 class _RecordingTransport(asyncio.WriteTransport):
@@ -1226,8 +1175,7 @@ async def _wait_for(predicate: Callable[[], bool], timeout_sec: float) -> None:
     while loop.time() < deadline:
         if predicate():
             return
-        # Its predicates read other processes, which signal nothing here.
-        await asyncio.sleep(0.01)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(0.01)  # house-ignore[sleep] -- Other processes: no event.
     raise TimeoutError(f"condition not met within {timeout_sec}s")
 
 
@@ -1407,13 +1355,14 @@ def test_launch_runs_this_module_with_its_arguments_then_the_command(
             winsize=(30, 100),
             timeout_sec=0.01,
             hosting=hosting,
-            wrap=lambda argv: ["wrapper", *argv],
+            scoping=Scoping(_systemd),
         )
     finally:
         for fd in held:
             os.close(fd)
-    ((wrapper, *argv),) = argvs
-    assert wrapper == "wrapper"
+    (scoped,) = argvs
+    assert list(scoped[:5]) == ["systemd-run", "--user", "--scope", "--quiet", "--"]
+    argv = scoped[5:]
     assert host_module._hosting(stdins[0]) == hosting
     executable, *flags, address, write_fd = argv[:6]
     assert (executable, flags, address) == (
@@ -1423,6 +1372,58 @@ def test_launch_runs_this_module_with_its_arguments_then_the_command(
     )
     assert write_fd.isdecimal()
     assert list(argv[6:]) == ["30", "100", "--", "cmd", "--flag"]
+
+
+@pytest.mark.parametrize(
+    ("unit", "named"),
+    [("", []), ("demo-1", ["--unit", "demo-1"])],
+    ids=["unnamed", "named"],
+)
+def test_launch_starts_the_host_in_a_systemd_scope_of_its_own_by_default(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unit: str,
+    named: list[str],
+) -> None:
+    """The host outlives its terminal: closing one stops the terminal's scope."""
+    held: list[int] = []
+    argvs: list[Sequence[str]] = []
+
+    def spawn(
+        argv: Sequence[str],
+        *,
+        log: Path,
+        pass_fds: Sequence[int],
+        stdin: bytes,
+    ) -> int:
+        argvs.append(argv)
+        return _hold(held, argv, log=log, pass_fds=pass_fds, stdin=stdin)
+
+    monkeypatch.setattr(host_module, "spawn_detached", spawn)
+    monkeypatch.setattr(host_module, "Scoping", functools.partial(Scoping, _systemd))
+    try:
+        _ = launch(
+            tmp_path / "s",
+            ["cmd"],
+            log=tmp_path / "log",
+            winsize=(24, 80),
+            timeout_sec=0.01,
+            unit=unit,
+        )
+    finally:
+        for fd in held:
+            os.close(fd)
+
+    scope = ["systemd-run", "--user", "--scope", "--quiet", *named, "--"]
+    assert [list(argv[: len(scope) + 1]) for argv in argvs] == [
+        [*scope, sys.executable],
+    ]
+
+
+def _systemd(argv: Sequence[str]) -> tuple[int, str]:
+    """Answer as a host whose user manager gives a process a scope."""
+    del argv
+    return 0, ""
 
 
 def _hold(

@@ -9,7 +9,7 @@ tool connection use one bridge.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final, Protocol, override
-from urllib.parse import quote, urlencode
+from urllib.parse import quote
 
 import asyncio
 import contextlib
@@ -30,13 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
 
-__all__ = [
-    "Streams",
-    "ToolsRefusedError",
-    "Websocket",
-    "bridged",
-    "dial_tools",
-]
+__all__ = ["Streams", "ToolsRefusedError", "Websocket", "bridged", "dial_tools"]
 
 type Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 """The pair sagent's ``Link`` dials for and ``Server.adopt`` takes."""
@@ -82,22 +76,13 @@ class _Reader(asyncio.StreamReader):
         return line
 
 
-async def dial_tools(
-    url: str,
-    *,
-    api_key: str,
-    host: str,
-    asker: str | None = None,
-    limit: int,
-) -> Streams:
+async def dial_tools(url: str, *, api_key: str, host: str, limit: int) -> Streams:
     """Open the agent's socket of ``host``'s tool connection, as streams.
 
     Args:
         url: The server's ``http://`` or ``https://`` base URL.
-        api_key: Sent as a bearer token.
+        api_key: Sent as a bearer token; it reaches its own account's host alone.
         host: The host whose tools to reach.
-        asker: The email the assistant opens the tool connection for; ``None`` for
-            the key's own account.
         limit: The longest line the reader takes: the agent's own, as a ``Read`` of a
             large image needs; the relay caps only the lines it reads, the agent's.
 
@@ -114,12 +99,12 @@ async def dial_tools(
     if not base.startswith(("http://", "https://")):
         msg = f"server URL must start with http:// or https://: {url!r}"
         raise ValueError(msg)
-    # Letters are always safe, so a mutant's ``safe`` of letters is this same one.
-    path = TOOLS_WS_PATH.format(name=quote(host, safe=""))  # pragma: no mutate
-    query = "" if asker is None else f"?{urlencode({'asker': asker})}"
+    # pragma: no mutate start -- quote() never escapes letters, so a letters safe= is alike.
+    path = TOOLS_WS_PATH.format(name=quote(host, safe=""))
+    # pragma: no mutate end
     try:
         socket_ = await connect(
-            f"{base.replace('http', 'ws', 1)}{path}{query}",
+            f"{base.replace('http', 'ws', 1)}{path}",
             additional_headers={"Authorization": f"Bearer {api_key}"},
             max_size=None,
             ping_interval=20,

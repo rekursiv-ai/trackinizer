@@ -6,6 +6,11 @@ unset reuse the inquiry field bodies (``FieldSet``, ``FieldMutation``),
 and add/sub on ``labels`` reuses ``FieldOp``. The scalar annotations
 ``priority``, ``note``, and ``valence`` accept ``PUT`` to set and
 ``DELETE`` to clear, but not ``PATCH``.
+
+Every write asks the access policy whether the caller may write the edge's source
+(:func:`~trackinizer.server.api.session_access.checked_row_writes`), inside the
+write's transaction: an edge mutation needs source-write and target-read, and
+:func:`require_writable` has already refused an end the caller may not read.
 """
 
 from __future__ import annotations
@@ -18,26 +23,24 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from trackinizer.server.access_policy import AccessDeniedError
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.locks import require_writable
+from trackinizer.server.api.session_access import (
+    UncheckedWriteError,
+    check_row_write,
+    checked_row_writes,
+)
 from trackinizer.server.api.session_identity import request_principal
 from trackinizer.server.auth import AuthIdentity, require_role
+from trackinizer.server.notify import tx
 from trackinizer.types.edges import Edge
 from trackinizer.types.errors import ConflictError, ValidationError
 from trackinizer.types.inquiries import Issue
-from trackinizer.wire.bodies import (
-    ActorMixin,
-    FieldMutation,
-    FieldOp,
-    FieldSet,
-)
+from trackinizer.wire.bodies import ActorMixin, FieldMutation, FieldOp, FieldSet
 from trackinizer.wire.edge_bodies import CreateEdge, CreateEdgeBatch
 from trackinizer.wire.json_types import MutableJSON
-from trackinizer.wire.routes import (
-    EdgeFieldRoute,
-    edge_field_path,
-    edge_field_routes,
-)
+from trackinizer.wire.routes import EdgeFieldRoute, edge_field_path, edge_field_routes
 
 
 if TYPE_CHECKING:
@@ -102,21 +105,38 @@ async def create_edge_batch_route(
         [row for item in req.items for row in (item.from_id, item.to_id)],
     )
     store = get_store(request)
+    # Every source first, so a refusal writes nothing; each edge's own write asks
+    # again, so a grant moved since cannot let it through.
+    principal = await request_principal(request, identity)
+    async with store.engine.acquire() as conn, tx(conn):
+        for source in dict.fromkeys(item.from_id for item in req.items):
+            await check_row_write(
+                conn,
+                store.access_policy,
+                principal=principal,
+                target_id=source,
+            )
     items: list[_EdgeBatchSuccess | _EdgeBatchFailure] = []
     for index, item in enumerate(req.items):
         try:
-            await store.add_edge(
-                from_id=item.from_id,
-                to_id=item.to_id,
-                edge_kind=item.edge_kind,
-                priority=item.priority,
-                note=item.note,
-                valence=item.valence,
-                labels=item.labels or (),
-                reason=item.reason,
-                api_key_id=identity.api_key_id,
-                actor=_audit_actor(item, identity),
-            )
+            async with checked_row_writes(request, identity, [item.from_id]):
+                await store.add_edge(
+                    from_id=item.from_id,
+                    to_id=item.to_id,
+                    edge_kind=item.edge_kind,
+                    priority=item.priority,
+                    note=item.note,
+                    valence=item.valence,
+                    labels=item.labels or (),
+                    reason=item.reason,
+                    api_key_id=identity.api_key_id,
+                    actor=_audit_actor(item, identity),
+                )
+        # Only a grant moved since the check above refuses here; the items written
+        # before it stay, as they do after any other failure. A write that went
+        # unchecked is a defect, not an item's failure.
+        except (AccessDeniedError, UncheckedWriteError):
+            raise
         except Exception as err:  # noqa: BLE001 -- batch response preserves partial success context.
             items.append(_EdgeBatchFailure(index=index, error=_safe_batch_error(err)))
             items.extend(
@@ -154,18 +174,19 @@ async def create_edge_route(
     """
     await require_writable(request, identity, [from_id, to_id])
     store = get_store(request)
-    change_id, created = await store.add_edge(
-        from_id=from_id,
-        to_id=to_id,
-        edge_kind=edge_kind,
-        priority=req.priority,
-        note=req.note,
-        valence=req.valence,
-        labels=req.labels or (),
-        reason=req.reason,
-        api_key_id=identity.api_key_id,
-        actor=_audit_actor(req, identity),
-    )
+    async with checked_row_writes(request, identity, [from_id]):
+        change_id, created = await store.add_edge(
+            from_id=from_id,
+            to_id=to_id,
+            edge_kind=edge_kind,
+            priority=req.priority,
+            note=req.note,
+            valence=req.valence,
+            labels=req.labels or (),
+            reason=req.reason,
+            api_key_id=identity.api_key_id,
+            actor=_audit_actor(req, identity),
+        )
     return _edge_response(change_id, created=created)
 
 
@@ -195,14 +216,15 @@ async def delete_edge_route(
     """
     await require_writable(request, identity, [from_id, to_id])
     store = get_store(request)
-    change_id = await store.remove_edge(
-        from_id=from_id,
-        to_id=to_id,
-        edge_kind=edge_kind,
-        reason=req.reason,
-        api_key_id=identity.api_key_id,
-        actor=_audit_actor(req, identity),
-    )
+    async with checked_row_writes(request, identity, [from_id]):
+        change_id = await store.remove_edge(
+            from_id=from_id,
+            to_id=to_id,
+            edge_kind=edge_kind,
+            reason=req.reason,
+            api_key_id=identity.api_key_id,
+            actor=_audit_actor(req, identity),
+        )
     return _edge_response(change_id)
 
 
@@ -233,15 +255,16 @@ async def patch_edge_labels_route(
     await require_writable(request, identity, [from_id, to_id])
     store = get_store(request)
     method = store.add_edge_label if req.op == "add" else store.remove_edge_label
-    change_id = await method(
-        from_id=from_id,
-        to_id=to_id,
-        edge_kind=edge_kind,
-        label=req.value,
-        reason=req.reason,
-        api_key_id=identity.api_key_id,
-        actor=_audit_actor(req, identity),
-    )
+    async with checked_row_writes(request, identity, [from_id]):
+        change_id = await method(
+            from_id=from_id,
+            to_id=to_id,
+            edge_kind=edge_kind,
+            label=req.value,
+            reason=req.reason,
+            api_key_id=identity.api_key_id,
+            actor=_audit_actor(req, identity),
+        )
     return _edge_response(change_id)
 
 
@@ -367,7 +390,9 @@ def _safe_batch_error(err: Exception) -> str:
     return "edge could not be created"
 
 
-def _make_edge_put(route: EdgeFieldRoute) -> Callable[..., Awaitable[MutableJSON]]:
+def _make_edge_put(
+    route: EdgeFieldRoute,
+) -> Callable[..., Awaitable[MutableJSON]]:  # pragma: no mutate block -- Import time.
     """Build the typed ``PUT`` handler that sets one edge annotation field."""
 
     async def handler(
@@ -381,17 +406,18 @@ def _make_edge_put(route: EdgeFieldRoute) -> Callable[..., Awaitable[MutableJSON
     ) -> MutableJSON:
         await require_writable(request, identity, [from_id, to_id])
         store = get_store(request)
-        change_id = await _set_edge_annotation(
-            store,
-            route.column,
-            body.value,
-            from_id=from_id,
-            to_id=to_id,
-            edge_kind=edge_kind,
-            reason=body.reason,
-            api_key_id=identity.api_key_id,
-            actor=_audit_actor(body, identity),
-        )
+        async with checked_row_writes(request, identity, [from_id]):
+            change_id = await _set_edge_annotation(
+                store,
+                route.column,
+                body.value,
+                from_id=from_id,
+                to_id=to_id,
+                edge_kind=edge_kind,
+                reason=body.reason,
+                api_key_id=identity.api_key_id,
+                actor=_audit_actor(body, identity),
+            )
         return _edge_response(change_id)
 
     handler.__name__ = f"set_edge_{route.column}_route"
@@ -400,7 +426,9 @@ def _make_edge_put(route: EdgeFieldRoute) -> Callable[..., Awaitable[MutableJSON
     return handler
 
 
-def _make_edge_delete(route: EdgeFieldRoute) -> Callable[..., Awaitable[MutableJSON]]:
+def _make_edge_delete(
+    route: EdgeFieldRoute,
+) -> Callable[..., Awaitable[MutableJSON]]:  # pragma: no mutate block -- Import time.
     """Build the ``DELETE`` handler that clears one edge annotation field."""
 
     async def handler(
@@ -414,17 +442,18 @@ def _make_edge_delete(route: EdgeFieldRoute) -> Callable[..., Awaitable[MutableJ
     ) -> MutableJSON:
         await require_writable(request, identity, [from_id, to_id])
         store = get_store(request)
-        change_id = await _set_edge_annotation(
-            store,
-            route.column,
-            None,
-            from_id=from_id,
-            to_id=to_id,
-            edge_kind=edge_kind,
-            reason=body.reason,
-            api_key_id=identity.api_key_id,
-            actor=_audit_actor(body, identity),
-        )
+        async with checked_row_writes(request, identity, [from_id]):
+            change_id = await _set_edge_annotation(
+                store,
+                route.column,
+                None,
+                from_id=from_id,
+                to_id=to_id,
+                edge_kind=edge_kind,
+                reason=body.reason,
+                api_key_id=identity.api_key_id,
+                actor=_audit_actor(body, identity),
+            )
         return _edge_response(change_id)
 
     handler.__name__ = f"unset_edge_{route.column}_route"
@@ -432,7 +461,7 @@ def _make_edge_delete(route: EdgeFieldRoute) -> Callable[..., Awaitable[MutableJ
     return handler
 
 
-def _register_edge_field_routes() -> None:
+def _register_edge_field_routes() -> None:  # pragma: no mutate block -- Import time.
     """Attach one PUT and one DELETE per annotation column to ``router``."""
     for edge_route in edge_field_routes():
         path = edge_field_path(edge_route.column)

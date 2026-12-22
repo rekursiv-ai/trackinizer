@@ -32,15 +32,8 @@ if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
 from trackinizer.lib.postgres import Conn
-from trackinizer.server.values import (
-    byline_strs,
-    canonical_strs,
-)
-from trackinizer.types.columns import (
-    ColumnSpec,
-    column_specs,
-    storage_name,
-)
+from trackinizer.server.values import byline_strs, canonical_strs
+from trackinizer.types.columns import ColumnSpec, column_specs, storage_name
 from trackinizer.types.inquiries import (
     AccessGroup,
     AgentSession,
@@ -101,7 +94,7 @@ def _canonical_tuple(value: object) -> object:
     assert isinstance(value, Iterable)
     items = list(value)
     if not all(isinstance(item, str) for item in items):
-        raise ValueError("Expected all(isinstance(item, str) for item in items).")
+        raise ValueError(f"A list column holds only strings, got {items!r}.")
     strings = [item for item in items if isinstance(item, str)]
     return canonical_strs(strings)
 
@@ -166,9 +159,7 @@ RUNTIME_HOOKS: dict[str, _RuntimeHooks] = {
         # entry) while keeping order and legitimate duplicates -- the same
         # normalizer the submit path uses, so create and edit agree.
         normalize=lambda value: (
-            byline_strs(
-                [item for item in value if isinstance(item, str)],
-            )
+            byline_strs([item for item in value if isinstance(item, str)])
             if isinstance(value, Iterable)
             else value
         ),

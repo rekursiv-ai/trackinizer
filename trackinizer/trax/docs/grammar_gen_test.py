@@ -18,10 +18,7 @@ from lark import Lark, LarkError
 import pytest
 
 from trackinizer.trax.docs import grammar_check, grammar_gen
-from trackinizer.trax.docs.grammar_gen import (
-    grammar_path,
-    render_grammar,
-)
+from trackinizer.trax.docs.grammar_gen import grammar_path, render_grammar
 
 
 def test_committed_grammar_is_current() -> None:

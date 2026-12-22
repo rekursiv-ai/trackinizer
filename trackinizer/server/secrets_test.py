@@ -297,9 +297,7 @@ def test_parse_rejects_anything_else_naming_the_forms(spec: str) -> None:
         parse_secrets(spec)
 
 
-def test_parse_hands_the_rest_of_a_scheme_spec_to_its_factory(
-    tmp_path: Path,
-) -> None:
+def test_parse_hands_the_rest_of_a_scheme_spec_to_its_factory(tmp_path: Path) -> None:
     made: list[str] = []
     backend = FileSecrets(tmp_path)
 
@@ -360,12 +358,7 @@ def test_validate_ref_refuses_a_bad_layer_or_name(
         validate_ref(_ref(name, layer=layer))
 
 
-def _ref(
-    name: str = "API_TOKEN",
-    *,
-    layer: str = "org",
-    owner: str = "",
-) -> SecretRef:
+def _ref(name: str = "API_TOKEN", *, layer: str = "org", owner: str = "") -> SecretRef:
     return SecretRef(layer=cast("Layer", layer), owner=owner, name=name)
 
 

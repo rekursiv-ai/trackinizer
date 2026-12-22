@@ -22,7 +22,13 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
 
-__all__ = ["PROCESS_KEY_ROUTES", "RECORDS_ROUTES", "WEBSOCKET", "listed_route"]
+__all__ = [
+    "PROCESS_KEY_ROUTES",
+    "RECORDS_ROUTES",
+    "RECORD_WRITE_ROUTES",
+    "WEBSOCKET",
+    "listed_route",
+]
 
 
 WEBSOCKET: Final = "WEBSOCKET"
@@ -35,9 +41,9 @@ RECORDS_ROUTES: Final[Mapping[tuple[str, str], Scope]] = MappingProxyType(
     {
         # Its agents' record reads, which run trax's read commands: every route those
         # commands call, each a GET, and no write. A read trax sends as a POST (metrics
-        # query and rank) is not listed. Each applies the caller's read filter. Routes
-        # listed for other tools keep their scope here: a session's parts and records
-        # stay its own tree's.
+        # query and rank) is not listed. Each applies the caller's read filter, and a
+        # session's parts and records the transcript test (``require_session_access``):
+        # the key reads every transcript its person reads, beyond its own tree.
         ("GET", "/api/inquiries"): "account",
         ("GET", "/api/inquiries/{kind}/{seq}"): "account",
         ("GET", "/api/inquiries/next_issue"): "account",
@@ -50,11 +56,40 @@ RECORDS_ROUTES: Final[Mapping[tuple[str, str], Scope]] = MappingProxyType(
         ("GET", "/api/web/search_sessions"): "account",
         ("GET", "/api/web/search_inquiries"): "account",
         ("GET", "/api/version"): "account",
-        ("GET", "/api/sessions/{session_id}/parts"): "tree",
-        ("GET", "/api/sessions/{session_id}/records"): "tree",
+        ("GET", "/api/sessions/{session_id}/parts"): "account",
+        ("GET", "/api/sessions/{session_id}/records"): "account",
     },
 )
 """The routes an agent's record reads call, by method and path, with their scopes."""
+
+RECORD_WRITE_ROUTES: Final[Mapping[tuple[str, str], Scope]] = MappingProxyType(
+    {
+        # Every route trax's write verbs call to file, edit, label, cost, link, unlink,
+        # claim and delete a row; each route holds a writer to its own access, and a
+        # delete to an unclaimed row of its account's. Left off, so a leaked key cannot
+        # reach them: a row's ``account`` and ``cli_session_id``, the org's variables,
+        # the export, metric writes and every admin route.
+        ("POST", "/api/inquiries/batch"): "account",
+        ("POST", "/api/inquiries/lookup"): "account",
+        ("POST", "/api/inquiries/next_issue"): "account",
+        ("DELETE", "/api/inquiries/{target_id}"): "account",
+        ("PUT", "/api/inquiries/{target_id}/title"): "account",
+        ("PUT", "/api/inquiries/{target_id}/status"): "account",
+        ("PUT", "/api/inquiries/{target_id}/owner"): "account",
+        ("PUT", "/api/inquiries/{target_id}/description"): "account",
+        ("PUT", "/api/inquiries/{target_id}/app"): "account",
+        ("PUT", "/api/issue/{target_id}/priority"): "account",
+        ("PUT", "/api/issue/{target_id}/validation"): "account",
+        ("PUT", "/api/belief/{target_id}/judgement"): "account",
+        ("PATCH", "/api/inquiries/{target_id}/labels"): "account",
+        ("PATCH", "/api/inquiries/{target_id}/marginal_cost_agent_usd"): "account",
+        ("POST", "/api/edges/{from_id}/{edge_kind}/{to_id}"): "account",
+        ("DELETE", "/api/edges/{from_id}/{edge_kind}/{to_id}"): "account",
+        # The one annotation trax sends after an edge's upsert: a clear of its labels.
+        ("PUT", "/api/edges/{from_id}/{edge_kind}/{to_id}/labels"): "account",
+    },
+)
+"""The routes an agent's record writes call, by method and path, with their scopes."""
 
 
 def _route_union(
@@ -74,10 +109,11 @@ def _route_union(
 
 PROCESS_KEY_ROUTES: Final[Mapping[tuple[str, str], Scope]] = _route_union(
     {
-        # Its own session: the parts and records it restores its journal from, the
-        # records it saves, and its socket.
-        ("GET", "/api/sessions/{session_id}/parts"): "tree",
-        ("GET", "/api/sessions/{session_id}/records"): "tree",
+        # Its own session: the parts and records it restores its journal from (read
+        # account-wide, as :data:`RECORDS_ROUTES` lists them), the records it saves,
+        # and its socket.
+        ("GET", "/api/sessions/{session_id}/parts"): "account",
+        ("GET", "/api/sessions/{session_id}/records"): "account",
         ("POST", "/api/sessions/{session_id}/records"): "tree",
         (WEBSOCKET, "/api/sessions/{session_id}/process/ws"): "tree",
         # The session of each agent its agents spawn, which the start route opens
@@ -102,12 +138,22 @@ PROCESS_KEY_ROUTES: Final[Mapping[tuple[str, str], Scope]] = _route_union(
         # whether that spend is final; the routes read the caller's own alone.
         ("GET", "/api/addons/knowspend/campaigns"): "account",
         ("GET", "/api/addons/jobs/jobs"): "account",
+        # Its account's spend today and what of its allowance and credit is left, which
+        # it tells the person before it starts work that spends them.
+        ("GET", "/api/addons/knowspend/today"): "account",
+        # Its account's campaign iterations: a lead stamps each one's score, checked;
+        # the route refuses another account's row.
+        ("POST", "/api/addons/campaignscores/iterations/{seq}"): "account",
         # Its account's hosts, which its agents' tools run on.
         ("GET", "/api/terminals/hosts"): "account",
         ("GET", "/api/terminals/hosts/changes"): "account",
         (WEBSOCKET, "/api/hosts/{name}/tools/ws"): "account",
         # Its agents' messages to another session's agents, sent as its own session's.
         ("POST", "/api/messages"): "account",
+        # Its chat's head, which the agent reads at its start: a copy names the chat it
+        # copied. The route reads the head of any chat for any caller, its lines for
+        # the chat's members alone.
+        ("GET", "/api/chats/{conversation_id}"): "account",
         # Its agents' canvas tools (``know/op/client/tools/canvas.py``): the canvas
         # whose Chat shows its session, and no other (``canvas_store``), and a row
         # named ``Kind#seq``, as the account reads it.
@@ -128,12 +174,14 @@ PROCESS_KEY_ROUTES: Final[Mapping[tuple[str, str], Scope]] = _route_union(
         ("GET", "/api/me/preferences/agent"): "account",
     },
     RECORDS_ROUTES,
+    RECORD_WRITE_ROUTES,
 )
 """Every route an agent process calls with the key a start minted for it, by method
 and path, with its scope. A route nobody lists is refused to that key until someone
 does: an agent gets an ability by a tool, and the tool's routes are listed with it.
-:data:`RECORDS_ROUTES` joins its own entries; a route both list keeps one scope, so
-joining a tool's list never widens what the key reaches."""
+:data:`RECORDS_ROUTES` and :data:`RECORD_WRITE_ROUTES` join their own entries; a route
+two lists name keeps one scope, so joining a tool's list never widens what the key
+reaches."""
 
 
 def listed_route(

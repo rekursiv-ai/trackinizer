@@ -47,7 +47,8 @@ Each frame on the process socket is one text message of at most
 :data:`MAX_FRAME_BYTES`. The server ends the socket with a close code of
 ``wire_terminals`` and a reason: ``CLOSE_ENDED`` when a person stopped the process,
 ``CLOSE_TAKEN_OVER`` when another process holds the session, ``CLOSE_REFUSED`` when
-the key may not serve it, and ``CLOSE_HOST_REVOKED`` when its host was revoked. A
+the key may not serve it or the process speaks another :data:`PROTOCOL`, and
+``CLOSE_HOST_REVOKED`` when its host was revoked. A
 process ends on any of them and reconnects on every other close; one that ends
 itself closes with 1000.
 
@@ -57,7 +58,7 @@ not import ``server`` / ``trax`` / fastapi (see ``import_purity_test``).
 Typical usage example:
 
   frame = pydantic.TypeAdapter(ProcessFrame).validate_json(message)
-  line = EventLine(kind="ModelResponsePartial", payload=payload).model_dump_json()
+  line = EventLine(kind="ModelResponseTextStreamed", payload=payload).model_dump_json()
 """
 
 from __future__ import annotations
@@ -83,6 +84,7 @@ __all__ = [
     "MAX_REASON_CHARS",
     "NOT_LIVE",
     "NO_PLACE",
+    "PROTOCOL",
     "REMOTE_AGENTS_FACT",
     "REMOTE_AGENT_FLAGS",
     "SESSIONS_FACT",
@@ -91,6 +93,7 @@ __all__ = [
     "SESSION_PROCESS_PATH",
     "SESSION_PROCESS_WS_PATH",
     "STALE_PART",
+    "UP_WITHIN_SEC",
     "AgentProcess",
     "AgentState",
     "BackgroundJob",
@@ -115,7 +118,15 @@ __all__ = [
     "TeamMember",
     "ViewerFrame",
     "remote_flags_refused",
+    "start_failure",
 ]
+
+UP_WITHIN_SEC: Final = 600.0
+"""How long a start whose process said :class:`Hello` has before its agent comes up,
+saying what it does (a :class:`StateLine`): it restores the session, a long one's
+agents too, and builds its agent. The server gives such a start up after it; a client
+that waits on a start waits as long. Kubernetes gives a rollout as long before it
+counts it failed (``progressDeadlineSeconds``)."""
 
 SESSION_LINES_PATH: Final = "/api/sessions/{session_id}/lines"
 """``GET``: a viewer's stream, each frame a :data:`ViewerFrame`."""
@@ -174,7 +185,12 @@ keep-alive. A reader that hears nothing for 2.5 times this has lost the stream."
 MAX_REASON_CHARS: Final = 4_096
 """The most characters a daemon reports of why a process ended, and of its output."""
 
-type InputKind = Literal["UserMessage", "Halt", "Command"]
+PROTOCOL: Final = 1
+"""The process socket's frames, numbered: raise it when a frame changes in a way a
+process started before the deploy would misread, and the server refuses that process.
+One that sends no number predates the field."""
+
+type InputKind = Literal["UserMessage", "ModelHalt", "Command"]
 """What a person may send the root agent: a line, a stop of the turn, or a slash
 line."""
 
@@ -193,6 +209,9 @@ class Hello(BaseModel):
 
     host: str
     """The name of the host it runs on."""
+
+    protocol: int = PROTOCOL
+    """The frames the process speaks, as :data:`PROTOCOL` numbers them."""
 
 
 class BackgroundJob(BaseModel):
@@ -221,6 +240,10 @@ class BackgroundJob(BaseModel):
     awaited: bool = False
     """Whether its agent waits for it, by a ``BackgroundTask`` foreground call; that
     call is no job of its own."""
+
+    runs_until_stopped: bool = False
+    """Whether it ends only when it is stopped, as a watch for news does: it is
+    listed, and is no work the session is still to finish."""
 
 
 class TeamMember(BaseModel):
@@ -273,18 +296,26 @@ class AgentState(BaseModel):
     turn_ended: UtcDatetime | None = None
     """When the root agent last ended a turn: left with nothing to do, failed, or
     halted; ``None`` before its first. One that leaves a background job running has
-    not ended: it ends once the turn the job's result starts does."""
+    not ended: it ends once the turn the job's result starts does. A job that runs
+    until it is stopped, as a watch for news does, holds no turn open."""
+
+    lost: tuple[str, ...] = ()
+    """The label of each agent that ran in the session and that the process restoring
+    it could not bring back: its records read, but it takes no message. Empty from a
+    process too old to say."""
 
     @computed_field
     @property
     def working(self) -> bool:
         """Whether anything of the session works: the root, a job, or a child agent.
 
-        A process too old to name its jobs and agents works while its root does.
+        A job that runs until it is stopped is none: it would hold the session
+        working for as long as it lives. A process too old to name its jobs and
+        agents works while its root does.
         """
         return (
             self.busy
-            or bool(self.jobs)
+            or any(not job.runs_until_stopped for job in self.jobs or ())
             or any(member.busy for member in self.team or ())
         )
 
@@ -302,15 +333,18 @@ class AgentProcess(BaseModel):
     login_host: str = ""
     """The name of the host whose login makes its model calls; empty for its own."""
 
+    remote: bool = False
+    """Whether a remote agent service runs it, rather than a person's own host."""
+
     state: Literal["starting", "attached", "detached"]
     reason: str = ""
     """Why it is ``detached``: ``stopped``, ``exited``, ``disconnected``, or what its
     daemon reported; empty otherwise."""
 
     failed: bool = False
-    """Whether it is ``detached`` as a failure: given up on before its ``Hello``, ended
-    while still starting, or reported by its daemon with an exit code other than 0,
-    or none. A person's stop is no failure."""
+    """Whether it is ``detached`` as a failure: given up on before its agent came up,
+    ended while still starting, or reported by its daemon with an exit code other than
+    0, or none. A person's stop is no failure."""
 
     version: str = ""
     """Its client's version, once it has said :class:`Hello`."""
@@ -322,6 +356,23 @@ class AgentProcess(BaseModel):
     """The end of its output, as its daemon reported it when it ended: answered by
     ``GET`` :data:`SESSION_PROCESS_PATH` to a writer of the session alone, and empty
     for anyone else and in every line a viewer reads."""
+
+
+# The agent's own ``Error:`` line says why it would not start, as sagent prints one; a
+# start that never ran said nothing, and its reason says why.
+def start_failure(failed: AgentProcess, output: str) -> str:
+    """Return why ``failed`` did not start: its last ``Error:`` line, else its reason.
+
+    Args:
+      failed: The process, detached.
+      output: The end of its output, as its daemon reported it; empty for none.
+
+    Returns:
+      why: One line, for the agent the server restarts and for whoever started it.
+
+    """
+    errors = [line for line in output.splitlines() if line.startswith("Error:")]
+    return errors[-1] if errors else failed.reason
 
 
 class EventLine(BaseModel):
@@ -445,8 +496,13 @@ class Command(BaseModel):
     message, which names no sender."""
 
 
+def _for_the_root(recipient: str) -> bool:
+    """Return whether a post is for the root agent alone: it names no recipient."""
+    return not recipient
+
+
 class NewInput(BaseModel):
-    """What a person posts for the session's root agent."""
+    """What a person posts for the session's root agent or one agent of it, or a stop for every agent."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -459,11 +515,32 @@ class NewInput(BaseModel):
     payload: JSON
     """That sagent message in the events' codec; for ``Command``, a :class:`Command`."""
 
+    recipient: str = Field(
+        default="",
+        pattern=r"^[A-Za-z0-9_-]{0,64}$",
+        exclude_if=_for_the_root,
+    )
+    """``all`` for a ``ModelHalt`` alone, as an app's Stop: every agent of the process
+    halts, and every call each runs is stopped. An agent's label, as sagent's team
+    names it, for a ``UserMessage`` alone: the person's line goes to that agent of the
+    process, under their name, as a line to the root does
+    (``know/op/client/process/codec.py``). Empty for the root's, and then left off the
+    wire, as a server older than the field refuses it."""
+
     @model_validator(mode="after")
     def _a_command_is_a_slash_line(self) -> Self:
         """Refuse a ``Command`` whose payload is not one slash line."""
         if self.kind == "Command":
             _ = Command.model_validate(self.payload)
+        return self
+
+    @model_validator(mode="after")
+    def _only_a_halt_is_for_all_and_a_line_for_one(self) -> Self:
+        """Refuse ``all`` on anything but a ``ModelHalt``, and a label on anything but a line."""
+        if self.recipient == "all" and self.kind != "ModelHalt":
+            raise ValueError("only a ModelHalt may be for all agents")
+        if self.recipient not in {"", "all"} and self.kind != "UserMessage":
+            raise ValueError("only a UserMessage may be for one agent")
         return self
 
 
@@ -490,8 +567,9 @@ class Input(BaseModel):
     payload: JSON
     recipient: str = ""
     """The agent it is for, by its label in the session; empty for the root. A
-    ``Halt`` for ``all`` halts every agent of the process: the server's, when the
-    deployment's agent policy asks it to."""
+    ``ModelHalt`` for ``all`` halts every agent of the process and stops every call
+    each runs: the server's, when the deployment's agent policy asks it to, or an
+    app's Stop."""
 
     booked: MessageKind | None = None
     """How the sending agent's team booked it; ``None`` for a person's input."""
@@ -582,6 +660,10 @@ class ServeSession(BaseModel):
     remote: bool = False
     """Whether the server placed it with a remote agent service, whose daemon must
     confine it: one that confines nothing refuses it."""
+
+    watcher: bool = False
+    """Whether the person's ``watcher`` setting is on, which a remote agent service
+    tells its agent to start a watcher for."""
 
 
 class StopProcess(BaseModel):

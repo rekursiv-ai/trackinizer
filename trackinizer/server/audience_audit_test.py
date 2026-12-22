@@ -27,7 +27,6 @@ import ast
 import bisect
 import dataclasses
 import functools
-import gc
 import re
 
 from fastapi import FastAPI
@@ -87,6 +86,7 @@ _CONTENT_METHODS: Final = frozenset(
         "append_session_part",
         "append_session_records",
         "read_recent_session_turns",
+        "read_session_history",
         "read_session_manifests",
         "read_session_records",
         "read_session_slash_commands",
@@ -135,11 +135,7 @@ class Reader:
 """
 
 
-_PREFIXES: Final = (
-    "/api/sessions/",
-    "/api/web/feed",
-    "/api/messages",
-)
+_PREFIXES: Final = ("/api/sessions/", "/api/web/feed", "/api/messages")
 _EXACT: Final = (
     "/api/sessions",
     "/api/web/search_sessions",
@@ -353,9 +349,7 @@ def _scopes(body: list[ast.stmt], *, prefix: str) -> Iterator[tuple[ast.stmt, st
                 yield statement, f"{prefix}{name}"
             case (
                 ast.Assign(targets=[ast.Name(id=name)])
-                | ast.AnnAssign(
-                    target=ast.Name(id=name),
-                )
+                | ast.AnnAssign(target=ast.Name(id=name))
             ):
                 yield statement, name
             case _:
@@ -454,17 +448,11 @@ def _modules(root: Path) -> Iterator[Path]:
 @functools.cache
 def _repository_scopes() -> tuple[tuple[str, _Reader], ...]:
     """Return ``(path, reader)`` for each scope with SQL on a session table."""
-    # The trees die with each module; the collector would rescan the live ones
-    # again and again, which is half the cost of the audit.
-    gc.disable()
-    try:
-        return tuple(
-            (path.relative_to(_TRACKINIZER).as_posix(), reader)
-            for path in _modules(_TRACKINIZER)
-            for reader in _classified(path.read_text(encoding="utf-8"))
-        )
-    finally:
-        gc.enable()
+    return tuple(
+        (path.relative_to(_TRACKINIZER).as_posix(), reader)
+        for path in _modules(_TRACKINIZER)
+        for reader in _classified(path.read_text(encoding="utf-8"))
+    )
 
 
 def _repository_gated() -> frozenset[tuple[str, str]]:
@@ -500,11 +488,7 @@ def _relative_id(path: Path) -> str:
     return path.relative_to(_TRACKINIZER).as_posix()
 
 
-@pytest.mark.parametrize(
-    "path",
-    list(_modules(_TRACKINIZER)),
-    ids=_relative_id,
-)
+@pytest.mark.parametrize("path", list(_modules(_TRACKINIZER)), ids=_relative_id)
 def test_every_function_on_session_tables_says_how_it_is_gated(path: Path) -> None:
     unclassified = unmarked_readers(path.read_text(encoding="utf-8"))
 

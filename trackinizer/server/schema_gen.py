@@ -478,12 +478,7 @@ def _bare_field(col: str, spec: ColumnSpec) -> str:
     return col.removeprefix(prefix)
 
 
-def _edge_column_check_body(
-    col: str,
-    spec: ColumnSpec,
-    *,
-    edge_kind_col: str,
-) -> str:
+def _edge_column_check_body(col: str, spec: ColumnSpec, *, edge_kind_col: str) -> str:
     body = column_check_body(col, spec)
     if spec.applies_to_edge_kinds is None:
         return body

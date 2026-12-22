@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Final
 from unittest.mock import AsyncMock
 from uuid import NAMESPACE_DNS, UUID, uuid4, uuid5
@@ -22,12 +23,13 @@ from treekle import from_plain
 
 import pytest
 
-from trackinizer.conftest import make_store
-from trackinizer.server.access_policy import Principal
+from trackinizer.conftest import RecordingPolicy, executed_sql, make_store
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
 from trackinizer.server.api import code_routes
 from trackinizer.server.api.conftest import install_identity, make_test_identity
 from trackinizer.server.api.session_identity import session_reader
 from trackinizer.server.auth import AuthIdentity
+from trackinizer.server.notify import tx
 from trackinizer.server.store.code_store import SnapshotOwnerError
 from trackinizer.wire.audience import AUDIENCES, OPEN, PRIVATE
 from trackinizer.wire.wire_code import (
@@ -49,6 +51,7 @@ from trackinizer.wire.wire_code import (
 if TYPE_CHECKING:
     import httpx2
 
+    from trackinizer.lib.postgres import DatabaseEngine
     from trackinizer.server.auth import Role
     from trackinizer.server.store.core import Store
 
@@ -70,7 +73,13 @@ async def test_a_writer_files_code_that_a_viewer_reads_without_its_owner(
 
     asked = await client.post(
         CODE_MISSING_PATH,
-        json={"owner": _ADA, "sha256": [_sha("1\n"), _sha("2\n")]},
+        json={
+            "owner": _ADA,
+            "sha256": [
+                hashlib.sha256(b"1\n").hexdigest(),
+                hashlib.sha256(b"2\n").hexdigest(),
+            ],
+        },
     )
     sent = await client.post(
         CODE_BLOBS_PATH,
@@ -83,7 +92,12 @@ async def test_a_writer_files_code_that_a_viewer_reads_without_its_owner(
     text = await client.get(_file(new), params={"path": "a.py"})
     diff = await client.get(CODE_DIFF_PATH, params={"from": str(old), "to": str(new)})
 
-    assert asked.json() == {"missing": [_sha("1\n"), _sha("2\n")]}
+    assert asked.json() == {
+        "missing": [
+            hashlib.sha256(b"1\n").hexdigest(),
+            hashlib.sha256(b"2\n").hexdigest(),
+        ],
+    }
     assert sent.json() == {"stored": 2}
     assert CodeSnapshotHead.model_validate_json(filed.text).file_count == 1
     snapshot = CodeSnapshot.model_validate_json(read.text)
@@ -131,7 +145,7 @@ async def test_code_is_filed_under_the_callers_own_email_unless_staff(
     ]
     own = await client.post(
         CODE_MISSING_PATH,
-        json={"owner": _ADA.upper(), "sha256": [_sha("")]},
+        json={"owner": _ADA.upper(), "sha256": [hashlib.sha256(b"").hexdigest()]},
     )
     await _as(store, _CAROL, staff=True)
     stored = await client.post(
@@ -141,7 +155,10 @@ async def test_code_is_filed_under_the_callers_own_email_unless_staff(
     filed = await client.put(_snapshot(record), json=_put({"a.py": ""}, owner=_BOB))
 
     assert [r.status_code for r in refused] == [403, 403, 403]
-    assert (own.status_code, own.json()) == (200, {"missing": [_sha("")]})
+    assert (own.status_code, own.json()) == (
+        200,
+        {"missing": [hashlib.sha256(b"").hexdigest()]},
+    )
     assert (stored.status_code, stored.json()) == (200, {"stored": 1})
     assert filed.status_code == 200
 
@@ -214,7 +231,10 @@ async def test_each_refusal_answers_its_status_and_code(
 
     mismatch = await client.post(
         CODE_BLOBS_PATH,
-        json={"owner": _ADA, "blobs": [{"sha256": _sha("x"), "text": "y"}]},
+        json={
+            "owner": _ADA,
+            "blobs": [{"sha256": hashlib.sha256(b"x").hexdigest(), "text": "y"}],
+        },
     )
     unstored = await client.put(_snapshot(record), json=_put({"a.py": "never\n"}))
     orphan = await client.put(
@@ -236,12 +256,8 @@ async def test_each_refusal_answers_its_status_and_code(
     assert wide.status_code == 422
 
 
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
 def _blob(text: str) -> dict[str, str]:
-    return {"sha256": _sha(text), "text": text}
+    return {"sha256": hashlib.sha256(text.encode()).hexdigest(), "text": text}
 
 
 def _put(
@@ -255,7 +271,10 @@ def _put(
         "owner": owner,
         "private": private,
         "parent_record_id": None if parent is None else str(parent),
-        "files": {path: _sha(text) for path, text in texts.items()},
+        "files": {
+            path: hashlib.sha256(text.encode()).hexdigest()
+            for path, text in texts.items()
+        },
     }
 
 
@@ -328,17 +347,20 @@ async def test_blob_routes_forward_the_normalized_owner_and_body(
     app.state.store = store
     request = Request({"type": "http", "app": app})
     identity = make_test_identity(email=_ADA.upper())
-    missing = AsyncMock(return_value=[_sha("x")])
+    missing = AsyncMock(return_value=[hashlib.sha256(b"x").hexdigest()])
     put = AsyncMock(return_value=1)
     monkeypatch.setattr(code_routes, "missing_blobs", missing)
     monkeypatch.setattr(code_routes, "put_blobs", put)
-    body = CodeMissingRequest(owner=_ADA.upper(), sha256=[_sha("x")])
+    body = CodeMissingRequest(
+        owner=_ADA.upper(),
+        sha256=[hashlib.sha256(b"x").hexdigest()],
+    )
     blobs = CodeBlobsPut.model_validate({"owner": _ADA, "blobs": [_blob("x")]})
 
     asked = await code_routes.code_missing_route(body, request, identity)
     stored = await code_routes.code_put_blobs_route(blobs, request, identity)
 
-    assert asked.missing == [_sha("x")]
+    assert asked.missing == [hashlib.sha256(b"x").hexdigest()]
     assert stored.stored == 1
     missing.assert_awaited_once_with(engine, owner=_ADA, hashes=body.sha256)
     put.assert_awaited_once_with(engine, owner=_ADA, blobs=blobs.blobs)
@@ -375,7 +397,7 @@ async def test_snapshot_write_checks_both_records_and_staff_replacement(
     )
     head = _unit_snapshot(record)
     readable = AsyncMock()
-    put = AsyncMock(return_value=head)
+    put = AsyncMock(side_effect=partial(_written, head))
     monkeypatch.setattr(code_routes, "require_readable", readable)
     monkeypatch.setattr(code_routes, "put_snapshot", put)
 
@@ -404,6 +426,50 @@ async def test_snapshot_write_checks_both_records_and_staff_replacement(
     )
 
 
+@pytest.mark.parametrize("deny", [False, True], ids=["allowed", "refused"])
+async def test_a_snapshot_write_asks_the_policy_about_its_record_inside_it(
+    monkeypatch: pytest.MonkeyPatch,
+    deny: bool,
+) -> None:
+    """First in the write's transaction, so a refusal files no code."""
+    store, engine = make_store()
+    policy = RecordingPolicy(deny_writes=deny)
+    store.access_policy = policy
+    engine.conn.fetchval.return_value = _BOB
+    app = FastAPI()
+    app.state.store = store
+    request = Request({"type": "http", "app": app})
+    principal = Principal(email=_ADA, role="writer")
+    request.state.access_principal = principal
+    record = UUID(int=1)
+    body = CodeSnapshotPut(owner=_ADA, private=False, parent_record_id=None, files={})
+    monkeypatch.setattr(code_routes, "require_readable", AsyncMock())
+    monkeypatch.setattr(
+        code_routes,
+        "put_snapshot",
+        AsyncMock(side_effect=partial(_written, _unit_snapshot(record))),
+    )
+    identity = make_test_identity(email=_ADA)
+
+    if deny:
+        with pytest.raises(AccessDeniedError):
+            await code_routes.code_put_snapshot_route(record, body, request, identity)
+    else:
+        await code_routes.code_put_snapshot_route(record, body, request, identity)
+
+    engine.conn.fetchval.assert_awaited_once_with(
+        "SELECT account FROM inquiries WHERE id = $1",
+        record,
+    )
+    assert policy.of("check") == [
+        (principal, Resource(kind="inquiry", id=str(record), account=_BOB), "write"),
+    ]
+    assert policy.sent == [["BEGIN"]]
+    assert executed_sql(engine.conn) == (
+        ["BEGIN", "ROLLBACK"] if deny else ["BEGIN", "UPDATE written", "COMMIT"]
+    )
+
+
 @pytest.mark.parametrize("found", [False, True])
 async def test_code_reads_forward_access_context_and_hide_missing_resources(
     monkeypatch: pytest.MonkeyPatch,
@@ -418,7 +484,7 @@ async def test_code_reads_forward_access_context_and_hide_missing_resources(
     request.state.access_principal = principal
     record, other = UUID(int=1), UUID(int=2)
     snapshot = _unit_snapshot(record)
-    file = CodeFile(path="a.py", sha256=_sha("x"), text="x")
+    file = CodeFile(path="a.py", sha256=hashlib.sha256(b"x").hexdigest(), text="x")
     diff = CodeDiff(files=[], more=True)
     read_snapshot = AsyncMock(return_value=snapshot if found else None)
     read_file = AsyncMock(return_value=file if found else None)
@@ -448,7 +514,7 @@ async def test_code_reads_forward_access_context_and_hide_missing_resources(
             await code_routes.code_file_route(record, "a.py", request, identity)
         assert (absent.value.status_code, absent.value.detail) == (
             404,
-            "No such file in a code snapshot.",
+            "File not found in this snapshot.",
         )
         with pytest.raises(HTTPException) as absent:
             await code_routes.code_diff_route(record, other, request, identity, 2)
@@ -483,6 +549,19 @@ def _unit_snapshot(record: UUID) -> CodeSnapshot:
         updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         files=[],
     )
+
+
+async def _written(
+    result: object,
+    engine: DatabaseEngine,
+    *args: object,
+    **kwargs: object,
+) -> object:
+    """Answer ``result`` from a transaction on ``engine``, as ``put_snapshot`` does."""
+    del args, kwargs
+    async with engine.acquire() as conn, tx(conn):
+        await conn.execute("UPDATE written")
+        return result
 
 
 if __name__ == "__main__":

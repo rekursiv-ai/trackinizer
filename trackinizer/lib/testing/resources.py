@@ -31,6 +31,8 @@ nothing.
 - Threads: ``cap_math_threads`` gives each process one math thread.
 - Stack depth: ``recursion_headroom`` caps how deep a test may recurse.
 - Encoding: ``ascii_locale`` makes the default text encoding ASCII.
+- Garbage: ``young_cycles`` lets a test collect what it made without walking
+  the process's whole heap.
 - Time and services: ``pytest_collection_modifyitems`` turns each resource
   marker into a timeout, family markers, and a skip where the resource is
   absent.
@@ -45,9 +47,10 @@ from functools import cache
 from importlib import machinery
 from itertools import compress, islice, product
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, ClassVar, Final, Protocol, cast
 
 import ast
+import gc
 import inspect
 import locale
 import os
@@ -55,11 +58,14 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import traceback
 
 from _pytest.mark.expression import Expression
 
 import pytest
+
+from trackinizer.lib.userdirs import browser_caches
 
 
 if TYPE_CHECKING:
@@ -78,8 +84,10 @@ _KEYWORDS: Final = frozenset(("and", "or", "not", "True", "False"))
 
 
 _LAST_ROOT: Final = pytest.StashKey[Path]()
-_MARKED: Final = pytest.StashKey[None]()
 """The XDG root ``isolate_user_dirs`` made for this process's previous test."""
+
+_MARKED: Final = pytest.StashKey[list[pytest.Item]]()
+"""The item list the hook last marked; a lazily collecting worker passes one per file."""
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -181,23 +189,33 @@ def isolate_user_dirs(
     parent = tmp_path_factory.getbasetemp() / "userdirs"
     parent.mkdir(mode=0o700, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="isolate-", dir=parent))
-    # This IS the fixture that repoints userdirs, so it spells the variables.
-    for leaf in ("config", "data", "cache", "state"):
-        (root / leaf).mkdir(mode=0o700)
-        variable = f"XDG_{leaf.upper()}_HOME"  # house-ignore[xdg-literal] -- This IS the fixture that repoints userdirs, so it spells the variables.
-        monkeypatch.setenv(variable, str(root / leaf))
     # Vendors keep logins at fixed paths under ``~`` (``~/.claude``,
     # ``~/.codex``), which no XDG variable moves: a test that forgot its own
     # moved a user's real Claude logins (2026-11-17).
     # Toolchains are not logins: rustup's ``cargo`` proxy finds its toolchain
     # under ``~`` unless told where, so a tmp ``~`` failed every Rust wheel
-    # build (treekle CI, 2026-11-17). Pinned before ``HOME`` moves.
-    for variable, leaf in (("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")):
-        real = os.environ.get(variable) or str(Path("~", leaf).expanduser())
-        monkeypatch.setenv(variable, real)
+    # build (treekle CI, 2026-11-17). A Chrome for Testing that Playwright or
+    # Puppeteer downloaded is one too: without it a browser test on macOS
+    # launched the user's own Chrome, which takes their link clicks (2026-12-03).
+    # Pinned before ``HOME`` and the cache root move.
+    for variable, default in (
+        ("RUSTUP_HOME", Path.home() / ".rustup"),
+        ("CARGO_HOME", Path.home() / ".cargo"),
+        # Each vendor's own rule, which the browser transport reads too.
+        *browser_caches().items(),
+    ):
+        monkeypatch.setenv(variable, os.environ.get(variable) or str(default))
+    for leaf in ("config", "data", "cache", "state"):
+        (root / leaf).mkdir(mode=0o700)
+        variable = f"XDG_{leaf.upper()}_HOME"  # house-ignore[xdg-literal] -- This IS the fixture that repoints userdirs, so it spells the variables.
+        monkeypatch.setenv(variable, str(root / leaf))
     (root / "home").mkdir(mode=0o700)
     monkeypatch.setenv("HOME", str(root / "home"))
     monkeypatch.setenv("USERPROFILE", str(root / "home"))
+    _isolate_hugging_face_token(root / "cache" / "huggingface" / "token", monkeypatch)
+    # The system keyring is per-user state no tmp root moves: a developer who
+    # chose it would have every saved-key test write their real keyring.
+    monkeypatch.delenv("SAGENT_KEY_STORE", raising=False)
     request.config.stash[_LAST_ROOT] = root
     return root
 
@@ -325,6 +343,43 @@ def ascii_locale() -> Generator[None]:
         locale.setlocale(locale.LC_CTYPE, before)
 
 
+@contextmanager
+def young_cycles() -> Generator[None]:
+    """Keep what the block allocates young, so ``gc.collect(0)`` frees its cycles.
+
+    A test that proves an object is collectible must collect, and a full
+    ``gc.collect()`` walks every unfrozen object in the process: 0.3 s once
+    another test had unfrozen the collected heap, 6.9 s late in a serial run.
+    With automatic collection off, nothing the block makes leaves the young
+    generation, so a young collection inside it frees what a full one would.
+    Only a class, always a cycle, needs this; whatever reference counting frees
+    needs no collection at all.
+
+    The collector is the process's, so blocks in different threads run one at a
+    time and a nested block only counts; the outermost exit collects and restores.
+    A ``gc.collect`` outside any block, or an asyncio task interleaving in this
+    thread, can still promote what a block holds.
+
+    Yields:
+      None: The outermost block's exit runs a last young collection and
+        restores automatic collection as it found it.
+
+    """
+    with _Young.lock:
+        if not _Young.depth:
+            _Young.enabled = gc.isenabled()
+            gc.disable()
+        _Young.depth += 1
+        try:
+            yield
+        finally:
+            _Young.depth -= 1
+            if not _Young.depth:
+                gc.collect(0)
+                if _Young.enabled:
+                    gc.enable()
+
+
 class MarkedItem(Protocol):
     """The marker surface the rollup reads and writes on a collected test.
 
@@ -389,9 +444,9 @@ def resource_marker_family(
     """
     family, separator, _specific = marker.partition("_")
     if not separator:
-        raise ValueError("Expected separator.")
+        raise ValueError(f"Resource marker {marker!r} needs a <family>_ prefix.")
     if family not in resource_families:
-        raise ValueError("Expected family in resource_families.")
+        raise ValueError(f"Resource marker {marker!r} has an unknown family.")
     return family
 
 
@@ -410,16 +465,13 @@ def pytest_collection_modifyitems(
     # Every package conftest re-exports this hook so its export runs it, and pytest
     # calls each binding on the session's whole item list: five in the monorepo,
     # each walking all ~100k items again.
-    if _MARKED in config.stash:
+    if config.stash.get(_MARKED, None) is items:
         return
-    config.stash[_MARKED] = None
+    config.stash[_MARKED] = items
     marker = "golden: tests that assert against a golden"
     if marker not in config.getini("markers"):
         config.addinivalue_line("markers", marker)
-    apply_resource_markers(
-        items,
-        resource_markers=registered_resource_markers(config),
-    )
+    apply_resource_markers(items, resource_markers=registered_resource_markers(config))
     # The mark exists only for ``-m`` selection, and the call-graph walk costs
     # tens of seconds over the whole tree, so a run that cannot select on it
     # skips it.
@@ -708,6 +760,17 @@ class _NumbaConfig(Protocol):
     def reload_config(self) -> None: ...
 
 
+class _Young:
+    """``young_cycles``' state, one per process as the collector is."""
+
+    lock: ClassVar[threading.RLock] = threading.RLock()
+    depth: ClassVar[int] = 0
+    """Blocks entered and not yet left, all in the thread holding ``lock``."""
+
+    enabled: ClassVar[bool] = False
+    """Whether automatic collection was on when the outermost block entered."""
+
+
 # A ``cuda`` test also carries other markers (``slow``, ``gpu_cuda_runtime``), so
 # testing an item holding ``cuda`` alone hid the GPU from ``-m "cuda and slow"``.
 # Every other name the expression mentions is tried both ways instead.
@@ -770,10 +833,7 @@ class _ModuleSource:
                     )
             elif isinstance(node, ast.ImportFrom) and node.module is not None:
                 for alias in node.names:
-                    self.imports[alias.asname or alias.name] = (
-                        node.module,
-                        alias.name,
-                    )
+                    self.imports[alias.asname or alias.name] = (node.module, alias.name)
 
 
 def _apply_skip_policy(
@@ -972,3 +1032,20 @@ def _is_golden_symbol(module_name: str, symbol: str) -> bool:
     return module_name.rpartition(".")[2] in {"golden", "bfb"} and (
         symbol.startswith("assert_") or symbol == "expect_golden_mismatch"
     )
+
+
+# The token is a per-user credential, and its default sits in ``HF_HOME``, which a host
+# may share: another user's 0600 token there failed every Hub call with PermissionError,
+# and a refresh rewrites the file. ``huggingface_hub`` fixes the path when it is
+# imported, so a process that already loaded it is repointed too.
+def _isolate_hugging_face_token(token: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point Hugging Face's token file into the isolated cache root."""
+    monkeypatch.setenv("HF_TOKEN_PATH", str(token))
+    constants = sys.modules.get("huggingface_hub.constants")
+    if constants is not None:
+        monkeypatch.setattr(constants, "HF_TOKEN_PATH", str(token))
+        monkeypatch.setattr(
+            constants,
+            "HF_STORED_TOKENS_PATH",
+            str(token.with_name("stored_tokens")),
+        )

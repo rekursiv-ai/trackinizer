@@ -9,11 +9,7 @@ import uuid
 import pydantic
 import pytest
 
-from trackinizer.wire.wire_code import (
-    CodeBlobsPut,
-    CodeMissingRequest,
-    CodeSnapshotPut,
-)
+from trackinizer.wire.wire_code import CodeBlobsPut, CodeMissingRequest, CodeSnapshotPut
 
 
 _SHA: Final = "ab" * 32

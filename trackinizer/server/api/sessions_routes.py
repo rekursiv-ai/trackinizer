@@ -19,11 +19,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from trackinizer.server.api._deps import (
-    get_replays,
-    get_session_relay,
-    get_store,
-)
+from trackinizer.server.api._deps import get_replays, get_session_relay, get_store
 from trackinizer.server.api._routes_shared import refusal
 from trackinizer.server.api.agent_policy_gate import refuse_line
 from trackinizer.server.api.session_access import (
@@ -31,13 +27,9 @@ from trackinizer.server.api.session_access import (
     require_attributable,
     require_session_access,
     require_session_write_access,
-    resolve_asker,
 )
-from trackinizer.server.api.session_identity import (
-    request_principal,
-    require_session,
-)
-from trackinizer.server.api.session_relay_routes import stop_process
+from trackinizer.server.api.session_identity import request_principal, require_session
+from trackinizer.server.api.session_relay_routes import handed_input, stop_process
 from trackinizer.server.auth import (
     AuthIdentity,
     assert_account_active,
@@ -60,6 +52,8 @@ from trackinizer.wire.wire_sessions import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from trackinizer.wire.json_types import JSONValue
 
 
 router = APIRouter()
@@ -100,11 +94,14 @@ async def session_start_route(
     key, the assistant's or its starter's attach to a chat. An unknown id is 404.
 
     ``spawned_by`` names the session whose agent spawned this one, which the caller
-    must write (403 else; 404 for no session). The start re-opens the session already
+    must write, and, a science chat, may run or serve as its process (403 else; 404
+    for no session). The start re-opens the session already
     ``produced_by`` it under ``cli_session_id``, whichever key opened that, else opens
     one in its audience; either way it links this one ``produced_by`` it, ``note``
-    the edge's note. An agent process's key starts only such a session, spawned by a
-    session it acts for (``auth.process_reaches``).
+    the edge's note. A session it mints so takes a tab, opening nothing, in Chat on
+    each canvas of the chat it works for, unless it is a chat of its own (a
+    ``chat:`` id); one it re-opens takes none. An agent process's key starts only
+    such a session, spawned by a session it acts for (``auth.process_reaches``).
 
     Args:
       body: Session metadata (title, cli, cli_session_id, attach, started, rooms,
@@ -190,6 +187,8 @@ async def session_start_route(
         keep_audience=body.keep_audience or spawner is not None,
         principal=await request_principal(request, identity),
     )
+    row = await require_session(store, session_id)
+    require_session_write_access(identity, row)
     if spawner is not None:
         _ = await store.add_edge(
             from_id=session_id,
@@ -199,8 +198,6 @@ async def session_start_route(
             api_key_id=identity.api_key_id,
             actor=_actor(identity, body.actor),
         )
-    row = await require_session(store, session_id)
-    require_session_write_access(identity, row)
     return SessionStartResponse(
         id=session_id,
         # The event log's continuation seq: 0 for a fresh session, ``max(seq)+1``
@@ -236,14 +233,14 @@ async def send_message_route(
     its socket with, else 403 ``not_its_process``; the session's number then follows
     ``from_label``. A key minted for an agent process must name it, and is 403
     ``not_its_process`` without. An unknown number or UUID in ``to`` is 404
-    ``no_session``.
+    ``no_session``. Its ``extra`` reaches the process as a Chat line's does, what it
+    names for the session's own account alone (``handed_input``).
 
     Policy: only the session's account or opening key may send input; a science
     chat takes a message from whoever may post a line into it, as
-    ``POST .../inputs`` does. The configured
-    assistant may relay for a writer ``asker`` whose account holds the session, on
-    that user's rights alone. Reading a session, sharing an organisation or being
-    an admin grants no input rights. Same-account cross-agent messaging remains.
+    ``POST .../inputs`` does. No sender relays for another person. Reading a
+    session, sharing an organisation or being an admin grants no input rights.
+    Same-account cross-agent messaging remains.
     When any live session the target resolves to is one the sender may not message,
     the whole send is 403 ``session_audience`` and nothing is sent, so a send never
     reports a delivery that did not happen; one to a remote agent the agent policy
@@ -263,8 +260,7 @@ async def send_message_route(
     once the session is live -- still delivers instead of replaying nothing.
 
     Args:
-      body: The target, the text, the user the assistant sends it for, and an
-        agent's own session, label and booking.
+      body: The target, the text, and an agent's own session, label and booking.
       request: Starlette request object.
       identity: Authenticated user (sender is attested, not from body).
 
@@ -275,9 +271,7 @@ async def send_message_route(
     store = get_store(request)
     relay = get_session_relay(request)
     author = await _author(request, identity, body=body)
-    # Once for every session the name reaches: the asker's rights do not vary by session.
-    asker = await resolve_asker(request, identity, email=body.asker)
-    targets: list[UUID] = []
+    targets: list[tuple[UUID, str]] = []
     for session_id in await _sessions(request, body):
         # Re-check liveness immediately before building the target: ``resolve``
         # and the send are separate steps, and a concurrent ``end`` between
@@ -291,7 +285,6 @@ async def send_message_route(
                 identity,
                 session=cast(AgentSession, session),
                 mode="post",
-                asker=asker,
             )
         if session is None or cast(AgentSession, session).ended is not None:
             continue
@@ -300,7 +293,7 @@ async def send_message_route(
             continue
         # As the access check, before anything is sent: one refusal refuses the send.
         await refuse_line(request, identity, session_id=session_id)
-        targets.append(session_id)
+        targets.append((session_id, cast(AgentSession, session).account))
     key = _idempotency_key(request)
     # One receipt per key: a replay answers what the first send answered, and two
     # concurrent sends under one key send once.
@@ -308,7 +301,14 @@ async def send_message_route(
         delivered=await get_replays(request).messages.run(
             None if key is None else (identity.user_id, identity.api_key_id, key),
             fingerprint="",
-            operation=partial(_sent, request, targets, body=body, author=author),
+            operation=partial(
+                _sent,
+                request,
+                targets,
+                body=body,
+                sender=identity.email,
+                author=author,
+            ),
         ),
     )
 
@@ -446,10 +446,7 @@ async def _author(
     return f"{body.from_label}#{sender.seq}"
 
 
-async def _sessions(
-    request: Request,
-    body: SendMessage,
-) -> list[UUID]:
+async def _sessions(request: Request, body: SendMessage) -> list[UUID]:
     """Return the sessions ``body``'s target names."""
     store = get_store(request)
     if body.to is None:
@@ -481,22 +478,27 @@ async def _sessions(
 # A send no target took and one refused is that refusal, 409 ``input_refused``.
 async def _sent(
     request: Request,
-    targets: Sequence[UUID],
+    targets: Sequence[tuple[UUID, str]],
     *,
     body: SendMessage,
+    sender: str,
     author: str,
 ) -> list[UUID]:
     """Send ``body``'s text to each target's agent process; return those sent to."""
     relay = get_session_relay(request)
     sent: list[UUID] = []
     refused: InputRefusedError | None = None
-    for session_id in targets:
+    payload: dict[str, JSONValue] = {"py/object": "UserMessage", "content": body.text}
+    if body.extra is not None:
+        payload["extra"] = body.extra
+    for session_id, account in targets:
         try:
             _ = relay.send_input(
                 session_id,
-                NewInput(
-                    kind="UserMessage",
-                    payload={"py/object": "UserMessage", "content": body.text},
+                handed_input(
+                    NewInput(kind="UserMessage", payload=payload),
+                    sender=sender,
+                    account=account,
                 ),
                 author=author,
                 recipient="" if body.to is None else body.to.label,

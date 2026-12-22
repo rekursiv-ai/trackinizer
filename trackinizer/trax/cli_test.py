@@ -444,9 +444,7 @@ def test_create_shows_uuid_with_flag(
     assert str(client.target_id) in out
 
 
-def test_help_topic_unknown_verb_raises(
-    client: FakeClient,
-) -> None:
+def test_help_topic_unknown_verb_raises(client: FakeClient) -> None:
     """``trax help <unknown>`` raises ``ClientError``."""
     with pytest.raises(ClientError, match="unknown verb"):
         cli.parse_and_run(
@@ -474,18 +472,13 @@ def test_main_handles_client_error_with_exit_2(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``cli.main`` traps ``ClientError`` and returns exit code 2."""
-    monkeypatch.setattr(
-        "sys.argv",
-        ["trax", "issue", "notakindorseq"],
-    )
+    monkeypatch.setattr("sys.argv", ["trax", "issue", "notakindorseq"])
     assert cli.main() == 2
     err = capsys.readouterr().err
     assert err.startswith("trax: ")
 
 
-def test_main_with_explicit_argv(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_main_with_explicit_argv(capsys: pytest.CaptureFixture[str]) -> None:
     """``cli.main`` accepts an explicit argv override."""
     cli.main(["help"])
     out = capsys.readouterr().out
@@ -558,9 +551,7 @@ def test_a_form_that_moved_out_of_trax_exits_2_saying_so(
     assert err.count("\n") == 1
 
 
-def test_help_says_what_moved_out_of_trax(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_help_says_what_moved_out_of_trax(capsys: pytest.CaptureFixture[str]) -> None:
     cli.parse_and_run(["help"])
 
     out = capsys.readouterr().out

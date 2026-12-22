@@ -61,17 +61,11 @@ class ExperimentMetric:
     experiment_id: UUID = field(default_factory=uuid4)
     """The :class:`Experiment` (an ``inquiries`` row) this point belongs to."""
 
-    key: str = field(
-        default="",
-        metadata=ColumnSpec(sql_type="TEXT", required=True),
-    )
+    key: str = field(default="", metadata=ColumnSpec(sql_type="TEXT", required=True))
     """The metric name (``"loss"``, ``"val/acc"``, ``"gpu.0.mem"``). System
     metrics are ordinary keys, not a separate table."""
 
-    step: int = field(
-        default=0,
-        metadata=ColumnSpec(sql_type="BIGINT", required=True),
-    )
+    step: int = field(default=0, metadata=ColumnSpec(sql_type="BIGINT", required=True))
     """The x-axis ordinal for this point, caller-assigned and monotonic per
     key. With ``experiment_id`` and ``key`` it is the primary key and the
     dedup key."""

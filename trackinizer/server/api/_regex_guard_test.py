@@ -54,10 +54,7 @@ class TestRegexFailuresAs400:
 
     @pytest.mark.parametrize(
         "cls",
-        [
-            asyncpg.InvalidTextRepresentationError,
-            asyncpg.NumericValueOutOfRangeError,
-        ],
+        [asyncpg.InvalidTextRepresentationError, asyncpg.NumericValueOutOfRangeError],
     )
     def test_a_bad_order_operand_becomes_400(
         self,

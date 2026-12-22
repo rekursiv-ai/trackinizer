@@ -147,10 +147,7 @@ def main() -> int:
     _print_table(rows, stream)
     print(f"\nserver {sha} at {url}\nwrote {path}")
     if flags.baseline:
-        changes = moved(
-            rows,
-            json_loads(flags.baseline.read_text(), dict[str, object]),
-        )
+        changes = moved(rows, json_loads(flags.baseline.read_text(), dict[str, object]))
         print(f"\nmoved more than 2x from {flags.baseline}: {len(changes) or 'none'}")
         for name, what, before, after in changes:
             print(f"  {name}: {what} {before:g} -> {after:g}")
@@ -185,9 +182,7 @@ def measure(
                 .content.decode(),
             ),
             dict[str, object],
-        ).get(
-            "inquiry_kind_all",
-        ),
+        ).get("inquiry_kind_all"),
         list[str],
     )
     issues = from_plain(
@@ -234,8 +229,14 @@ def sample_stream(http: httpx2.Client, *, seconds: float) -> Stream:
             status = response.status_code
             if response.is_error:
                 return Stream(seconds=0.0, frames=0, distinct_ids=0, status=status)
+            # A named event (``ping``, ``hosts``) carries data that is no id.
+            named = False  # pragma: no mutate[truthiness] -- Read only as `not named`.
             for line in response.iter_lines():
-                if line.startswith("data:"):
+                if not line:
+                    named = False  # pragma: no mutate[truthiness] -- Read only as `not named`.
+                elif line.startswith("event:"):
+                    named = True
+                elif line.startswith("data:") and not named:
                     frame = json_loads(line.removeprefix("data:"), dict[str, object])
                     ids.append(from_plain(frame.get("id"), str))
                 if time.perf_counter() - start >= seconds:
@@ -416,12 +417,7 @@ def _boot_rows(http: httpx2.Client, *, repeats: int) -> list[Row]:
     ]
 
 
-def _list_rows(
-    http: httpx2.Client,
-    *,
-    kinds: Sequence[str],
-    repeats: int,
-) -> list[Row]:
+def _list_rows(http: httpx2.Client, *, kinds: Sequence[str], repeats: int) -> list[Row]:
     profile = from_plain(
         json_loads(
             http.get("/api/me/profile", params=()).raise_for_status().content.decode(),

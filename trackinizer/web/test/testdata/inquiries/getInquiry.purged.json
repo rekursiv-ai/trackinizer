@@ -5,7 +5,7 @@
   },
   "response": {
     "body": {
-      "detail": "not found"
+      "detail": "Record not found"
     },
     "headers": {
       "content-type": "application/json"

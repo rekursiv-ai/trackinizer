@@ -83,11 +83,7 @@ async def reap_silent_sessions(store: Store, *, now: datetime) -> int:
     before = now - STALE_AFTER
     closed = 0
     for session_id in await store.silent_sessions(before=before):
-        ended = await store.reap_session(
-            session_id,
-            before=before,
-            actor=REAPER_ACTOR,
-        )
+        ended = await store.reap_session(session_id, before=before, actor=REAPER_ACTOR)
         if ended is None:
             # Heard from, or ended by its own run, since the list was read.
             continue
@@ -126,8 +122,7 @@ async def session_reaper_loop(
 
     """
     while True:
-        # A periodic sweep; the interval is the schedule.
-        await asyncio.sleep(interval_sec)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(interval_sec)  # house-ignore[sleep] -- The sweep period.
         try:
             _ = await reap_silent_sessions(store, now=datetime.now(UTC))
         except Exception:

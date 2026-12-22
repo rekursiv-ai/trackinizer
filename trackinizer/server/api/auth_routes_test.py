@@ -256,13 +256,7 @@ class TestCreateTokenAudiences:
         assert body["open_into"] == "open"
         assert _insert_pin(engine) == "open"
 
-    @pytest.mark.parametrize(
-        "limits",
-        [
-            {"open_into": "gold"},
-            {"open_into": ""},
-        ],
-    )
+    @pytest.mark.parametrize("limits", [{"open_into": "gold"}, {"open_into": ""}])
     def test_a_name_that_is_no_audience_is_422(
         self,
         limits: dict[str, object],
@@ -408,10 +402,7 @@ class TestSetTokenRole:
         client, _store, engine = route_client
         engine.conn.fetchval = AsyncMock(return_value="writer")
         engine.conn.execute = AsyncMock(return_value="UPDATE 1")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "writer"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "writer"})
         assert r.status_code == 200, r.text
         assert r.json() == {"ok": True, "role": "writer"}
         sqls = [_sql(c) for c in engine.conn.execute.call_args_list]
@@ -425,10 +416,7 @@ class TestSetTokenRole:
         # runs -- the ceiling check is the trust boundary.
         client, _store, engine = route_client
         engine.conn.fetchval = AsyncMock(return_value="writer")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 403
         sqls = [_sql(c) for c in engine.conn.execute.call_args_list]
         assert not any("UPDATE api_keys SET role" in s for s in sqls)
@@ -442,10 +430,7 @@ class TestSetTokenRole:
         client, _store, engine = route_client
         engine.conn.fetchval = AsyncMock(return_value="writer")
         engine.conn.execute = AsyncMock(return_value="UPDATE 0")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "viewer"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "viewer"})
         assert r.status_code == 404
 
     def test_scoped_key_cannot_retier_above_its_ceiling(
@@ -472,10 +457,7 @@ class TestSetTokenRole:
         app.dependency_overrides[current_user] = viewer_key_of_admin_user
         # User role "admin"; existence probe finds the owned live key.
         engine.conn.fetchval = AsyncMock(side_effect=["admin", 1])
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 403, r.text
         sqls = [_sql(c) for c in engine.conn.execute.call_args_list]
         assert not any("UPDATE api_keys SET role" in s for s in sqls)
@@ -498,10 +480,7 @@ class TestSetTokenRole:
 
         engine.conn.fetchval = AsyncMock(side_effect=_fetchval)
         engine.conn.execute = AsyncMock(return_value="UPDATE 0")
-        r = client.put(
-            f"/api/me/tokens/{uuid.uuid4()}/role",
-            json={"role": "admin"},
-        )
+        r = client.put(f"/api/me/tokens/{uuid.uuid4()}/role", json={"role": "admin"})
         assert r.status_code == 404
 
     def test_rejects_bogus_role(
@@ -549,35 +528,16 @@ class TestProfile:
             "theme": "light",
             "skin": "default",
             "scanlines": True,
-            "terminal_colors": {
-                "text": "#00ff00",
-                "background": "#000000",
-                "bold": None,
-                "palette": [
-                    "#171421",
-                    "#c01c28",
-                    "#26a269",
-                    "#a2734c",
-                    "#12488b",
-                    "#a347ba",
-                    "#2aa1b3",
-                    "#d0cfcc",
-                    "#5e5c64",
-                    "#f66151",
-                    "#33d17a",
-                    "#e9ad0c",
-                    "#2a7bde",
-                    "#c061cb",
-                    "#33c7de",
-                    "#ffffff",
-                ],
-                "bold_is_bright": True,
-            },
+            "terminal_colors": None,
+            "theme_colors": None,
             "chat_side": "left",
+            "chat_align": "center",
+            "chat_width": 52,
             "app_bar": "top",
             "app_bar_width": 220,
             "app_bar_folded": False,
             "app_bar_pinned": True,
+            "reduce_motion": False,
             "font": "system",
             "interface_text_size": 14,
             "chat_text_size": 13,
@@ -586,18 +546,25 @@ class TestProfile:
             "highlight_mentions": True,
             "terminal_font_size": "13px",
             "terminal_tab_chords": False,
+            "keys_ctrl_p": True,
+            "keys_ctrl_c_interrupts": False,
             "home": "graph",
             "assistant_prompt": "sagent",
             "cli_folder": "",
+            "default_host": "",
             "chat_view": {
                 "view": "chat",
                 "density": "auto",
                 "thinking": False,
                 "output_lines": "tool",
                 "times": False,
+                "tool_groups": "folded",
+                "nested": False,
+                "tool_label": "command",
             },
             "autofix": True,
             "automerge": False,
+            "watcher": True,
             "hide_closed_pulls": True,
             **_EMPTY_USER_DATA,
         }
@@ -625,6 +592,7 @@ _EMPTY_USER_DATA: dict[str, object] = {
     "collapsed": [],
     "dismissed": [],
     "unread_tabs": [],
+    "viewed_tabs": [],
     "lens": None,
     "drafts": {},
     "create_draft": None,
@@ -753,35 +721,16 @@ class TestPreferences:
             "theme": "light",
             "skin": "default",
             "scanlines": True,
-            "terminal_colors": {
-                "text": "#00ff00",
-                "background": "#000000",
-                "bold": None,
-                "palette": [
-                    "#171421",
-                    "#c01c28",
-                    "#26a269",
-                    "#a2734c",
-                    "#12488b",
-                    "#a347ba",
-                    "#2aa1b3",
-                    "#d0cfcc",
-                    "#5e5c64",
-                    "#f66151",
-                    "#33d17a",
-                    "#e9ad0c",
-                    "#2a7bde",
-                    "#c061cb",
-                    "#33c7de",
-                    "#ffffff",
-                ],
-                "bold_is_bright": True,
-            },
+            "terminal_colors": None,
+            "theme_colors": None,
             "chat_side": "left",
+            "chat_align": "center",
+            "chat_width": 52,
             "app_bar": "top",
             "app_bar_width": 220,
             "app_bar_folded": False,
             "app_bar_pinned": True,
+            "reduce_motion": False,
             "font": "system",
             "interface_text_size": 14,
             "chat_text_size": 13,
@@ -790,18 +739,25 @@ class TestPreferences:
             "highlight_mentions": True,
             "terminal_font_size": "13px",
             "terminal_tab_chords": False,
+            "keys_ctrl_p": True,
+            "keys_ctrl_c_interrupts": False,
             "home": "graph",
             "assistant_prompt": "sagent",
             "cli_folder": "",
+            "default_host": "",
             "chat_view": {
                 "view": "chat",
                 "density": "auto",
                 "thinking": False,
                 "output_lines": "tool",
                 "times": False,
+                "tool_groups": "folded",
+                "nested": False,
+                "tool_label": "command",
             },
             "autofix": True,
             "automerge": False,
+            "watcher": True,
             "hide_closed_pulls": True,
             **_EMPTY_USER_DATA,
         }

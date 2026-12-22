@@ -48,12 +48,6 @@ pytestmark = [
 _ACCOUNTS = "/api/admin/service-accounts"
 
 
-@pytest.fixture
-def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hash secrets at the smallest accepted cost so a test pays no scrypt round."""
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
-
-
 @pytest_asyncio.fixture(loop_scope="session")
 async def served(integ_store: Store) -> AsyncIterator[httpx2.AsyncClient]:
     """Serve the whole app on the real engine, as an admin who has an account."""

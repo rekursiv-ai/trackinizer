@@ -145,10 +145,7 @@ def test_non_decimal_digits_are_not_reference_heads(seq: str) -> None:
 def test_non_decimal_subject_fails_without_requests(seq: str) -> None:
     client = FakeClient()
     with pytest.raises(ClientError):
-        cli.parse_and_run(
-            ["issue", seq],
-            client_factory=lambda: cast(Client, client),
-        )
+        cli.parse_and_run(["issue", seq], client_factory=lambda: cast(Client, client))
     assert client.calls == []
 
 
@@ -247,10 +244,7 @@ def test_parse_list_query_without_kind_rejects_an_unowned_field() -> None:
         parse_list_query(None, ["nonsense", "re", "x"])
 
 
-@pytest.mark.parametrize(
-    "tokens",
-    [["1..3"], ["1,3"], ["title", "re", "x", "1..3"]],
-)
+@pytest.mark.parametrize("tokens", [["1..3"], ["1,3"], ["title", "re", "x", "1..3"]])
 def test_kindless_range_requires_a_preceding_kind(tokens: list[str]) -> None:
     with pytest.raises(ClientError, match=r"range.*preceding kind"):
         parse_list_query(None, tokens)
@@ -269,18 +263,7 @@ def test_kindless_query_binds_ranges_after_explicit_kinds() -> None:
 @pytest.mark.parametrize("op", ["isnull", "notnull"])
 def test_export_selector_presence_clauses_preserve_neighbors(op: FilterOp) -> None:
     assert parse_export_selector(
-        [
-            "label",
-            "is",
-            "Research",
-            "kind",
-            op,
-            "owner",
-            "is",
-            "Ada",
-            "subscriber",
-            op,
-        ],
+        ["label", "is", "Research", "kind", op, "owner", "is", "Ada", "subscriber", op],
     ) == (
         Filter(field="labels", op="is", value="Research"),
         Filter(field="issue_kind", op=op, value=""),
@@ -1541,17 +1524,7 @@ def test_collision_word_in_create_body_is_a_vertex_field() -> None:
 def test_edge_marker_in_create_body_sets_the_producer_edge() -> None:
     """`edge priority` in a create body annotates the PRODUCER edge, not the row."""
     actions = parse_actions(
-        [
-            "produced",
-            "issue",
-            "title",
-            "to",
-            "X",
-            "edge",
-            "priority",
-            "to",
-            "high",
-        ],
+        ["produced", "issue", "title", "to", "X", "edge", "priority", "to", "high"],
     )
     outer = actions[0]
     assert isinstance(outer, EdgeAction)

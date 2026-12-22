@@ -160,12 +160,7 @@ class Edge:
     the endpoint rows' own priorities apply.
     """
 
-    note: str | None = field(
-        default=None,
-        metadata=ColumnSpec(
-            sql_type="TEXT",
-        ),
-    )
+    note: str | None = field(default=None, metadata=ColumnSpec(sql_type="TEXT"))
     """Free text saying what ``to_id`` means in this relationship.
 
     The live ``edges`` row stores NULL for an absent note. On the audit
@@ -194,10 +189,7 @@ class Edge:
 
     labels: tuple[str, ...] | None = field(
         default=None,
-        metadata=ColumnSpec(
-            sql_type="TEXT[]",
-            list_verb_stem="label",
-        ),
+        metadata=ColumnSpec(sql_type="TEXT[]", list_verb_stem="label"),
     )
     """Edge-local labels for why this relationship matters here.
 
@@ -231,11 +223,11 @@ class Edge:
         assert isinstance(from_id, UUID)
         assert isinstance(to_id, UUID)
         if priority is not None and not isinstance(priority, int):
-            raise ValueError("Expected priority is None or isinstance(priority, int).")
+            raise ValueError(f"Edge priority must be an int, got {priority!r}.")
         if note is not None and not isinstance(note, str):
-            raise ValueError("Expected note is None or isinstance(note, str).")
+            raise ValueError(f"Edge note must be a str, got {note!r}.")
         if valence is not None and not isinstance(valence, float):
-            raise ValueError("Expected valence is None or isinstance(valence, float).")
+            raise ValueError(f"Edge valence must be a float, got {valence!r}.")
         return cls(
             from_id=from_id,
             from_kind=cast(Inquiry.InquiryKind, row["from_kind"]),

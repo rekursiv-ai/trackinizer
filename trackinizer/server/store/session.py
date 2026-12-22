@@ -38,11 +38,7 @@ from trackinizer.server.store.change_id_slot import (
     set_client_change_id,
 )
 from trackinizer.server.store.edit import _EditMixin
-from trackinizer.server.store.session_feed import (
-    CONVERSATION,
-    WHOLE_FEED,
-    FeedScope,
-)
+from trackinizer.server.store.session_feed import CONVERSATION, WHOLE_FEED, FeedScope
 from trackinizer.server.store.session_ir import _decoded_payload
 from trackinizer.server.store.submit import _SubmitMixin
 from trackinizer.server.values import vetted_sql
@@ -50,16 +46,13 @@ from trackinizer.server.visuals.session_runs import opener_email
 from trackinizer.types.change_log import Snapshot
 from trackinizer.types.errors import ConflictError, NotFoundError
 from trackinizer.types.inquiries import Inquiry
-from trackinizer.types.session_records import served_payload
+from trackinizer.types.session_records import served_kind, served_payload
+from trackinizer.wire import wire_science_chat
 from trackinizer.wire.audience import OPEN, PRIVATE
 from trackinizer.wire.wire_sessions import FeedEvent
 
 
-__all__ = [
-    "PastRun",
-    "RunPlace",
-    "_SessionMixin",
-]
+__all__ = ["SPAWN_EDGE_SQL", "PastRun", "RunPlace", "_SessionMixin", "spawned_below"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -119,6 +112,54 @@ _SEEN_AGAIN_SQL: Final = (
     "WHERE session_id = $1 AND last_seen < $3"
 )
 
+# A chat's fork is ``produced_by`` its original too (``wire_science_chat``), and any row
+# may be ``produced_by`` a session. The label is as trusted as the edge: whoever may
+# strip it may add an unlabelled edge between the two sessions.
+SPAWN_EDGE_SQL: Final = (
+    "edges.edge_kind = 'produced_by' AND edges.from_kind = 'AgentSession' "
+    "AND edges.to_kind = 'AgentSession' "
+    "AND NOT COALESCE($3::text = ANY(edges.labels), FALSE)"
+)
+"""Whether an ``edges`` row links a session to the session whose agent spawned it:
+not labelled ``FORK_EDGE_LABEL``, which the query binds as ``$3``."""
+
+# ``UNION`` drops a session seen before, so a cycle of edges ends the walk.
+_SPAWNED_BELOW_SQL: Final = vetted_sql(
+    "WITH RECURSIVE up(id) AS ("
+    "SELECT edges.to_id FROM edges WHERE edges.from_id = $1 AND ",
+    SPAWN_EDGE_SQL,
+    " UNION SELECT edges.to_id FROM edges JOIN up ON edges.from_id = up.id WHERE ",
+    SPAWN_EDGE_SQL,
+    ") SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
+)
+"""Whether spawns lead from session $1 up to $2, link by link."""
+
+
+async def spawned_below(conn: Conn, session_id: UUID, *, root: UUID) -> bool:
+    """Return whether ``session_id`` was spawned by ``root``'s session, at any depth.
+
+    It reads on ``conn``, so a caller inside a transaction asks there.
+
+    Args:
+      conn: The connection to read on.
+      session_id: The session asked about.
+      root: The session at the top.
+
+    Returns:
+      below: Whether a chain of spawns (``SPAWN_EDGE_SQL``) leads from ``session_id``
+        up to ``root``; ``False`` for ``root`` itself.
+
+    """
+    return from_plain(
+        await conn.fetchval(
+            _SPAWNED_BELOW_SQL,
+            session_id,
+            root,
+            wire_science_chat.FORK_EDGE_LABEL,
+        ),
+        bool,
+    )
+
 
 class _SessionMixin(_SubmitMixin, _EditMixin):
     """Agent-session lifecycle and the cross-session event feed.
@@ -129,7 +170,12 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
     the MRO; it is kept as documentation of the direct dependency.
     """
 
-    async def reserve_session_actor(self, requested: str) -> str:
+    async def reserve_session_actor(
+        self,
+        requested: str,
+        *,
+        conn: Conn | None = None,
+    ) -> str:
         """Return a routing name reserved for the session's lifetime, never reused.
 
         The routing handle is the session ``owner`` (an :class:`Inquiry.Actor`
@@ -149,20 +195,18 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
 
         Args:
           requested: Desired routing name (e.g., "claude", "gemini").
+          conn: The caller's connection, inside its transaction, so the names of the
+            sessions it inserted are taken too; ``None`` reads on one of its own.
 
         Returns:
           granted: Requested name or name#N if requested is taken.
 
         """
-        async with self.engine.acquire() as conn:
-            taken = {
-                row["owner"]
-                for row in await conn.fetch(
-                    "SELECT owner FROM inquiries WHERE kind = 'AgentSession' "
-                    "AND (owner = $1 OR starts_with(owner, $1 || '#'))",
-                    requested,
-                )
-            }
+        if conn is not None:
+            taken = await _owners_named(conn, requested)
+        else:
+            async with self.engine.acquire() as own_conn:
+                taken = await _owners_named(own_conn, requested)
         if requested not in taken:
             return requested
         suffix = 2
@@ -393,11 +437,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
         principal: Principal | None = None,
     ) -> tuple[UUID, str, int] | None:
         """Re-attach (and re-open if ended) the session by CLI session id or by id."""
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             if hide:
                 await self.access_policy.prepare_audience_change(conn)
             if attach is None:
@@ -539,13 +579,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
                 where.cli,
             )
 
-    async def past_runs(
-        self,
-        *,
-        host: str,
-        account: str,
-        limit: int,
-    ) -> list[PastRun]:
+    async def past_runs(self, *, host: str, account: str, limit: int) -> list[PastRun]:
         """Return the runs of ``account``'s sessions that last said they ran on ``host``.
 
         Args:
@@ -588,7 +622,10 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
         *,
         cli_session_id: str,
     ) -> UUID | None:
-        """Return the session ``produced_by`` ``spawner`` under ``cli_session_id``, if any.
+        """Return the session ``spawner`` spawned under ``cli_session_id``, if any.
+
+        A spawn is a ``produced_by`` edge as ``SPAWN_EDGE_SQL`` reads one, so a chat's
+        fork, which is ``produced_by`` its original, is never re-opened as a child.
 
         Args:
           spawner: The session whose agent spawned it.
@@ -600,18 +637,20 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
         """
         async with self.engine.acquire() as conn:
             found = await conn.fetchval(
-                "SELECT child.id FROM edges "
-                "JOIN inquiries AS child ON child.id = edges.from_id "
-                "WHERE edges.to_id = $1 AND edges.edge_kind = 'produced_by' "
-                "AND child.kind = 'AgentSession' "
-                "AND child.agentsession_cli_session_id = $2 "
-                "ORDER BY child.seq LIMIT 1",
+                vetted_sql(
+                    "SELECT child.id FROM edges "
+                    "JOIN inquiries AS child ON child.id = edges.from_id "
+                    "WHERE edges.to_id = $1 AND ",
+                    SPAWN_EDGE_SQL,
+                    " AND child.agentsession_cli_session_id = $2 "
+                    "ORDER BY child.seq LIMIT 1",
+                ),
                 spawner,
                 cli_session_id,
+                wire_science_chat.FORK_EDGE_LABEL,
             )
         return None if found is None else _uuid(found)
 
-    # ``UNION`` drops a session seen before, so a cycle of edges ends the walk.
     async def is_spawned_below(self, session_id: UUID, *, root: UUID) -> bool:
         """Return whether ``session_id`` was spawned by ``root``'s session, at any depth.
 
@@ -620,23 +659,12 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           root: The session at the top.
 
         Returns:
-          below: Whether a chain of ``produced_by`` edges between sessions leads
-            from ``session_id`` up to ``root``; ``False`` for ``root`` itself.
+          below: Whether a chain of spawns (``SPAWN_EDGE_SQL``) leads from
+            ``session_id`` up to ``root``; ``False`` for ``root`` itself.
 
         """
         async with self.engine.acquire() as conn:
-            below = await conn.fetchval(
-                "WITH RECURSIVE up(id) AS ("
-                "SELECT to_id FROM edges WHERE from_id = $1 "
-                "AND edge_kind = 'produced_by' AND to_kind = 'AgentSession' "
-                "UNION SELECT edges.to_id FROM edges JOIN up ON edges.from_id = up.id "
-                "WHERE edges.edge_kind = 'produced_by' "
-                "AND edges.to_kind = 'AgentSession') "
-                "SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
-                session_id,
-                root,
-            )
-        return from_plain(below, bool)
+            return await spawned_below(conn, session_id, root=root)
 
     async def silent_sessions(self, *, before: datetime) -> list[UUID]:
         """Return each live session last heard from at or before ``before``.
@@ -680,17 +708,10 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           ended: The end time stamped, or ``None`` if the session was not closed.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             # The session row first, then its liveness: the order ``end_session``
             # takes them in, so a concurrent clean end cannot deadlock with this.
-            row = await conn.fetchrow(
-                _LOCK_SESSION_SQL,
-                session_id,
-            )
+            row = await conn.fetchrow(_LOCK_SESSION_SQL, session_id)
             last_seen = await conn.fetchval(
                 "SELECT last_seen FROM session_liveness WHERE session_id = $1 "
                 "AND NOT reaped AND last_seen <= $2 FOR UPDATE",
@@ -736,15 +757,8 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
             for one its own run ended, or a live one.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
-            row = await conn.fetchrow(
-                _LOCK_SESSION_SQL,
-                session_id,
-            )
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
+            row = await conn.fetchrow(_LOCK_SESSION_SQL, session_id)
             reaped = await conn.fetchval(
                 "SELECT reaped FROM session_liveness WHERE session_id = $1 FOR UPDATE",
                 session_id,
@@ -863,11 +877,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           sessions: (session_id, rooms) tuples for matching live sessions, oldest first.
 
         """
-        clauses = [
-            "kind = 'AgentSession'",
-            "agentsession_ended IS NULL",
-            "owner = $1",
-        ]
+        clauses = ["kind = 'AgentSession'", "agentsession_ended IS NULL", "owner = $1"]
         params: list[object] = [actor]
         if room is not None:
             params.append(room)
@@ -973,11 +983,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
 
         """
         moved: list[UUID] = []
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             await self.access_policy.prepare_audience_change(conn)
             rows = await conn.fetch(
                 "SELECT id, account, agentsession_audience AS audience, "
@@ -1208,15 +1214,8 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
           ConflictError: Row is not an AgentSession, or already ended by a different key.
 
         """
-        async with (
-            notify_after_commit(),
-            self.engine.acquire() as conn,
-            tx(conn),
-        ):
-            row = await conn.fetchrow(
-                _LOCK_SESSION_SQL,
-                session_id,
-            )
+        async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
+            row = await conn.fetchrow(_LOCK_SESSION_SQL, session_id)
             if row is None:
                 raise NotFoundError(f"inquiry {session_id} not found")
             if row["kind"] != "AgentSession":
@@ -1360,16 +1359,13 @@ def _feed_event(row: asyncpg.Record) -> FeedEvent:
         cli=_optional_str(row["agentsession_cli"]),
         part=from_plain(row["part"], int),
         seq=from_plain(row["idx"], int),
-        kind=kind,
+        kind=served_kind(kind),
         created=_datetime(row["created"]),
         timestamp=_optional_datetime(row["timestamp"]),
         model=_optional_str(row["model"]),
-        # The console reads only the current ``ToolResult`` shape, so a legacy
+        # The console reads only the current ``ToolMessage`` shape, so a legacy
         # tool-call payload is converted here, as the records route converts it.
-        message=served_payload(
-            kind,
-            _decoded_payload(from_plain(row["payload"], str)),
-        ),
+        message=served_payload(kind, _decoded_payload(from_plain(row["payload"], str))),
         text=from_plain(row["text"], str),
     )
 
@@ -1386,11 +1382,23 @@ def _datetime(value: object) -> datetime:
 
 def _optional_datetime(value: object) -> datetime | None:
     if value is not None and not isinstance(value, datetime):
-        raise ValueError("Expected value is None or isinstance(value, datetime).")
+        raise ValueError(f"Stored column must be a datetime, got {value!r}.")
     return value
 
 
 def _optional_str(value: object) -> str | None:
     if value is not None and not isinstance(value, str):
-        raise ValueError("Expected value is None or isinstance(value, str).")
+        raise ValueError(f"Stored column must be a str, got {value!r}.")
     return value
+
+
+async def _owners_named(conn: Conn, requested: str) -> set[str]:
+    """Return every session handle that is ``requested`` or it with a ``#N`` suffix."""
+    return {
+        from_plain(row["owner"], str)
+        for row in await conn.fetch(
+            "SELECT owner FROM inquiries WHERE kind = 'AgentSession' "
+            "AND (owner = $1 OR starts_with(owner, $1 || '#'))",
+            requested,
+        )
+    }

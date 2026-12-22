@@ -113,12 +113,12 @@ def test_the_record_tile_is_offered_once_and_is_no_default_visual() -> None:
 
 def test_default_visual_requiring_a_record_is_rejected() -> None:
     """A new canvas cannot open on a tile that has no record to render."""
-    with pytest.raises(ValueError, match="record"):
+    with pytest.raises(ValueError, match=r"^Default visual cannot require a record\.$"):
         Canvas.Config(default_visual="trax.subgraph").make()
 
 
 def test_default_visual_that_is_not_registered_is_rejected() -> None:
-    with pytest.raises(ValueError, match="Default visual must be registered"):
+    with pytest.raises(ValueError, match=r"^Default visual must be registered\.$"):
         Canvas.Config(default_visual="x.nowhere").make()
 
 
@@ -131,12 +131,7 @@ def test_context_graph_bounds_its_reach_and_its_highlight() -> None:
         "wide",
     )
     hops = described.parameter_schema["hops"]
-    assert (hops.type, hops.default, hops.minimum, hops.maximum) == (
-        "integer",
-        2,
-        1,
-        3,
-    )
+    assert (hops.type, hops.default, hops.minimum, hops.maximum) == ("integer", 2, 1, 3)
     highlight = described.parameter_schema["highlight"]
     assert (highlight.type, highlight.default, highlight.max_length) == (
         "string",
@@ -276,12 +271,12 @@ def test_a_parameter_whose_default_its_type_cannot_hold_is_rejected(
 
 def test_two_visuals_of_one_type_are_rejected() -> None:
     notes = StaticVisual.Config(type="x.notes", title="Notes")
-    with pytest.raises(ValueError, match="Visual types must be unique"):
+    with pytest.raises(ValueError, match=r"^Visual types must be unique\.$"):
         Canvas.Config(visuals=[notes, notes], default_visual="x.notes").make()
 
 
 def test_an_unregistered_default_visual_is_rejected() -> None:
-    with pytest.raises(ValueError, match="Default visual must be registered"):
+    with pytest.raises(ValueError, match=r"^Default visual must be registered\.$"):
         Canvas.Config(default_visual="x.absent").make()
 
 

@@ -8,21 +8,12 @@ import pytest
 
 from trackinizer.conftest import new_uuid
 from trackinizer.wire.bodies import BATCH_MAX_ITEMS
-from trackinizer.wire.edge_bodies import (
-    CreateEdge,
-    CreateEdgeBatch,
-    CreateEdgeItem,
-)
+from trackinizer.wire.edge_bodies import CreateEdge, CreateEdgeBatch, CreateEdgeItem
 
 
 def test_bare_body_creates_an_unannotated_edge() -> None:
     body = CreateEdge.model_validate({})
-    assert (body.priority, body.note, body.valence, body.reason) == (
-        None,
-        "",
-        None,
-        "",
-    )
+    assert (body.priority, body.note, body.valence, body.reason) == (None, "", None, "")
     assert body.actor is None
 
 

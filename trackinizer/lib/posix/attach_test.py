@@ -43,22 +43,28 @@ from trackinizer.lib.posix.terminal import Terminal
 _CWD: Final[Path] = Path(__file__).resolve().parent
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        Awaitable,
-        Callable,
-        Generator,
-        Iterator,
-    )
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Iterator
 
 
+# SIGINT and SIGWINCH are blocked before ``early`` and taken by ``sigwait`` on a thread
+# of their own, so a signal sent the moment ``early`` shows stays pending. A Python
+# handler loses it: CPython runs the handler at its next bytecode check, so a signal
+# caught after the last check but before the stdin read blocks waits for the next
+# line. The SIGWINCH handler never runs; without one, macOS discards a SIGWINCH it
+# would ignore even while it is blocked.
 _ECHO = (
-    "import os, signal, sys\n"
-    "signal.signal(signal.SIGINT, lambda *_: print('INT', flush=True))\n"
-    "def _size(*_):\n"
-    "    size = os.get_terminal_size()\n"
-    "    print(f'SIZE {size.lines} {size.columns}', flush=True)\n"
-    "signal.signal(signal.SIGWINCH, _size)\n"
+    "import os, signal, sys, threading\n"
+    "taken = {signal.SIGINT, signal.SIGWINCH}\n"
+    "def report():\n"
+    "    while True:\n"
+    "        if signal.sigwait(taken) == signal.SIGINT:\n"
+    "            print('INT', flush=True)\n"
+    "        else:\n"
+    "            size = os.get_terminal_size()\n"
+    "            print(f'SIZE {size.lines} {size.columns}', flush=True)\n"
+    "signal.signal(signal.SIGWINCH, lambda *_: None)\n"
+    "signal.pthread_sigmask(signal.SIG_BLOCK, taken)\n"
+    "threading.Thread(target=report, daemon=True).start()\n"
     "print('early', flush=True)\n"
     "for line in sys.stdin:\n"
     "    print('ECHO:' + line.strip(), flush=True)\n"
@@ -267,7 +273,7 @@ class TestAttach:
                             seen.append(count)
                             return True
                         # Another process writes the file; nothing signals the write.
-                        await asyncio.sleep(0.01)  # house-ignore[sleep] -- See above.
+                        await asyncio.sleep(0.01)  # house-ignore[sleep] -- File poll.
                     return False
 
                 async def arrived() -> None:
@@ -405,7 +411,7 @@ class TestAttach:
                 remote = RemoteTerminal(spec.address)
                 await remote.start()
                 try:
-                    # Its SIGWINCH handler is up once it says ``early``.
+                    # It takes SIGWINCH once it says ``early``.
                     await _wait_for_bytes(spec.scrollback, b"early")
                     before = spec.scrollback.read_bytes().count(b"SIZE")
                     remote.redraw()
@@ -413,7 +419,7 @@ class TestAttach:
                         if spec.scrollback.read_bytes().count(b"SIZE") > before:
                             break
                         # Another process writes the file; nothing signals the write.
-                        await asyncio.sleep(0.01)  # house-ignore[sleep] -- See above.
+                        await asyncio.sleep(0.01)  # house-ignore[sleep] -- File poll.
                     assert spec.scrollback.read_bytes().count(b"SIZE") > before
                 finally:
                     await remote.close()
@@ -489,6 +495,10 @@ def _shell(address: Path, follower: int, go: int) -> int:
         code = 1
         try:
             os.setpgid(0, 0)
+            # Taken here too, as a shell's child does: the attach sets raw mode
+            # at once, and from the background, before the parent's tcsetpgrp,
+            # that stops it with SIGTTOU. SIGTTOU is still ignored here.
+            os.tcsetpgrp(0, os.getpgrp())
             _ = signal.signal(signal.SIGTTOU, signal.SIG_DFL)
             status = asyncio.run(attach(address, stdin=_Fd(0), stdout=_Fd(1)))
             code = 0 if status is None else status
@@ -562,12 +572,12 @@ class _Shell:
                 while wanted not in self.seen[start:]:
                     await ready.wait()
                     ready.clear()
-                    try:
-                        self.seen += os.read(self._leader, 65_536)
-                    except BlockingIOError:
-                        continue
-                    except OSError:
-                        raise AssertionError(bytes(self.seen)) from None
+                    self._take()
+        # The screen says where the shell or its job stopped; the timeout alone does not.
+        except TimeoutError:
+            raise AssertionError(
+                f"{wanted!r} not shown in {timeout_sec}s: {bytes(self.seen)!r}",
+            ) from None
         finally:
             loop.remove_reader(self._leader)
         return bytes(self.seen[start:])
@@ -614,6 +624,15 @@ class _Shell:
     def job(self) -> int:
         """The attach's pid, which leads its job's process group."""
         return int(self.seen.split(b"JOB ", 1)[1].split()[0])
+
+    def _take(self) -> None:
+        """Add what the screen holds now to ``seen``; nothing if it holds nothing yet."""
+        try:
+            self.seen += os.read(self._leader, 65_536)
+        except BlockingIOError:
+            pass
+        except OSError:
+            raise AssertionError(bytes(self.seen)) from None
 
 
 @contextlib.contextmanager
@@ -710,6 +729,8 @@ class TestTheTerminalBehavesAsBeforeHosting:
             async with _hosted(short_dir) as (spec, serving):
                 shell.start()
                 _ = await shell.until(b"early")
+                # The job draws ``early`` without waiting for the shell to name it.
+                _ = await shell.line(b"JOB ")
                 os.kill(shell.job, signal.SIGTERM)
                 ended = await shell.line(b"EXIT")
                 alive = await submit(spec.address, text="after")
@@ -1034,10 +1055,7 @@ class TestOneShotClients:
         assert submitted
         assert status == 128 + 15
 
-    def test_submit_to_an_exiting_child_reports_failure(
-        self,
-        short_dir: Path,
-    ) -> None:
+    def test_submit_to_an_exiting_child_reports_failure(self, short_dir: Path) -> None:
         async def run() -> bool:
             async with _hosted(short_dir) as (spec, serving):
                 assert await submit(spec.address, text="quit")
@@ -1131,8 +1149,7 @@ async def _attach_typing(
         async with asyncio.timeout(5.0):
             while shown not in mirrored:
                 mirrored += _read_available(out_r)
-                # The pipe is another process's output; nothing here wakes on it.
-                await asyncio.sleep(0.01)  # house-ignore[sleep] -- See above.
+                await asyncio.sleep(0.01)  # house-ignore[sleep] -- Pipe: no event.
             if until is not None:
                 await until()
         # Guarded like `typed`: when the child has already exited, the attach has
@@ -1153,8 +1170,7 @@ async def _viewers_reach(address: Path, count: int) -> int | None:
         seen = await viewers(address)
         if seen == count:
             return seen
-        # The host is another process; only its socket reports the count.
-        await asyncio.sleep(0.01)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(0.01)  # house-ignore[sleep] -- Only its socket counts.
     raise TimeoutError(f"viewers never reached {count}")
 
 
@@ -1173,8 +1189,7 @@ async def _wait_for_bytes(path: Path, needle: bytes) -> None:
     while loop.time() < deadline:
         if needle in _read(path):
             return
-        # Another process writes the file; nothing signals the write.
-        await asyncio.sleep(0.01)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(0.01)  # house-ignore[sleep] -- Nothing announces the write.
     raise TimeoutError(f"{needle!r} not in {path} within 5s")
 
 

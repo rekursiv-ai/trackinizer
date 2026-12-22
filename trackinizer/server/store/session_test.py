@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
+import json
 import re
 
 from treekle import from_plain
@@ -23,11 +24,10 @@ from trackinizer.conftest import (
     set_field_row,
 )
 from trackinizer.mock_test_support import AsyncMockProtocol
-from trackinizer.server.access_policy import (
-    AccessDeniedError,
-    Principal,
-    Resource,
-)
+from trackinizer.sagent.journal.types import AgentMessage, ToolMessage, stored_names
+from trackinizer.server.access_policy import AccessDeniedError, Principal, Resource
+from trackinizer.server.primitives import insert_inquiry
+from trackinizer.server.store import session
 from trackinizer.server.store.change_id_slot import (
     _peek_client_change_id,
     set_client_change_id,
@@ -48,6 +48,7 @@ from trackinizer.types.change_log import Snapshot
 from trackinizer.types.errors import ConflictError, NotFoundError
 from trackinizer.types.inquiries import AgentSession
 from trackinizer.wire.bodies import SubmitAgentSession
+from trackinizer.wire.wire_science_chat import FORK_EDGE_LABEL, fork_point_label
 
 
 if TYPE_CHECKING:
@@ -268,16 +269,10 @@ async def test_a_spawned_session_is_found_under_its_spawner_by_its_cli_id(
     store, _ = make_store(conn)
 
     assert await store.spawned_session(UUID(int=1), cli_session_id="a/b") == found
-    conn.fetchval.assert_awaited_once_with(
-        "SELECT child.id FROM edges "
-        "JOIN inquiries AS child ON child.id = edges.from_id "
-        "WHERE edges.to_id = $1 AND edges.edge_kind = 'produced_by' "
-        "AND child.kind = 'AgentSession' "
-        "AND child.agentsession_cli_session_id = $2 "
-        "ORDER BY child.seq LIMIT 1",
-        UUID(int=1),
-        "a/b",
-    )
+    asked = conn.fetchval.await_args
+    assert asked is not None
+    assert session.SPAWN_EDGE_SQL in cast(str, asked.args[0])
+    assert asked.args[1:] == (UUID(int=1), "a/b", FORK_EDGE_LABEL)
 
 
 @pytest.mark.parametrize("below", [False, True])
@@ -288,17 +283,54 @@ async def test_a_session_is_below_another_as_the_database_answers(below: bool) -
     store, _ = make_store(conn)
 
     assert await store.is_spawned_below(UUID(int=2), root=UUID(int=1)) is below
-    conn.fetchval.assert_awaited_once_with(
-        "WITH RECURSIVE up(id) AS ("
-        "SELECT to_id FROM edges WHERE from_id = $1 "
-        "AND edge_kind = 'produced_by' AND to_kind = 'AgentSession' "
-        "UNION SELECT edges.to_id FROM edges JOIN up ON edges.from_id = up.id "
-        "WHERE edges.edge_kind = 'produced_by' "
-        "AND edges.to_kind = 'AgentSession') "
-        "SELECT EXISTS (SELECT 1 FROM up WHERE id = $2)",
-        UUID(int=2),
-        UUID(int=1),
-    )
+    asked = conn.fetchval.await_args
+    assert asked is not None
+    assert cast(str, asked.args[0]).count(session.SPAWN_EDGE_SQL) == 2
+    assert asked.args[1:] == (UUID(int=2), UUID(int=1), FORK_EDGE_LABEL)
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_only_a_session_spawned_link_by_link_is_below_its_spawner(
+    store: Store,
+) -> None:
+    """A chat's fork is ``produced_by`` its original too, and so is any row of any kind.
+
+    Neither is a spawn, and neither is the fork's own agent: every link up is one.
+    """
+    root, child, fork, forks_child = [
+        await _open(store, cli_session_id=name) for name in ("r", "r/c", "f", "f/c")
+    ]
+    issue = uuid4()
+    async with store.engine.acquire() as conn:
+        await insert_inquiry(
+            conn,
+            issue,
+            "Issue",
+            values={"title": "I", "account": "t@e"},
+        )
+        for produced, producer, labels in (
+            (child, root, None),
+            (fork, root, [FORK_EDGE_LABEL, fork_point_label(part=0, idx=1)]),
+            (forks_child, fork, None),
+            (issue, root, None),
+        ):
+            await conn.execute(
+                "INSERT INTO edges (from_id, from_kind, to_id, to_kind, edge_kind, labels) "
+                "SELECT f.id, f.kind, t.id, t.kind, 'produced_by', $3 "
+                "FROM inquiries f, inquiries t WHERE f.id = $1 AND t.id = $2",
+                produced,
+                producer,
+                labels,
+            )
+        below = [
+            await session.spawned_below(conn, each, root=root)
+            for each in (child, fork, forks_child, issue)
+        ]
+
+    assert below == [True, False, False, False]
+    assert await store.spawned_session(root, cli_session_id="r/c") == child
+    assert await store.spawned_session(root, cli_session_id="f") is None
 
 
 class TestSetSessionAudience:
@@ -445,9 +477,7 @@ class TestSetSessionAudience:
         store, _ = make_store(self._conn(row))
         session = from_plain(row["id"], UUID)
 
-        assert await self._hide(store, [session], caller="bea@example.com") == [
-            session,
-        ]
+        assert await self._hide(store, [session], caller="bea@example.com") == [session]
 
     @pytest.mark.asyncio
     async def test_a_stranger_may_not_hide_a_session(self) -> None:
@@ -1012,7 +1042,7 @@ def test_an_optional_column_of_another_type_is_refused(
     message: str,
 ) -> None:
     assert read(None) is None
-    with pytest.raises(ValueError, match=f"isinstance\\(value, {message}\\)"):
+    with pytest.raises(ValueError, match=f"^Stored column must be a {message}, "):
         _ = read(1)
 
 
@@ -1104,6 +1134,24 @@ async def _close_audit(
             session_id,
         )
     return {(row["kind"], row["actor"], row["api_key_id"]) for row in rows}
+
+
+@pytest.mark.asyncio
+async def test_actor_reservation_reads_on_the_callers_connection_when_given() -> None:
+    """Inside the caller's transaction, the handles it inserted are taken too."""
+    store, engine = make_store()
+    conn = make_conn()
+    conn.fetch.return_value = [{"owner": "agent"}]
+    assert await store.reserve_session_actor("agent", conn=conn) == "agent#2"
+    assert conn.fetch.await_args is not None
+    assert conn.fetch.await_args.args == (
+        (
+            "SELECT owner FROM inquiries WHERE kind = 'AgentSession' "
+            "AND (owner = $1 OR starts_with(owner, $1 || '#'))"
+        ),
+        "agent",
+    )
+    assert engine.conn.fetch.await_args_list == []
 
 
 @pytest.mark.asyncio
@@ -1435,11 +1483,7 @@ async def test_revival_reopens_only_a_reaped_ended_session(reaped: bool) -> None
     at = datetime(2026, 1, 1, tzinfo=UTC)
     set_field_row(
         engine.conn,
-        {
-            **TestEndSession._live_row(),
-            "agentsession_ended": at,
-            "status": "complete",
-        },
+        {**TestEndSession._live_row(), "agentsession_ended": at, "status": "complete"},
     )
     engine.conn.fetchval.return_value = reaped
     emit = cast(AsyncMockProtocol[object], AsyncMock())
@@ -1565,11 +1609,7 @@ async def test_reopen_clears_ended_and_restarts_liveness_with_audits() -> None:
     at = datetime(2026, 1, 1, tzinfo=UTC)
     set_field_row(
         engine.conn,
-        {
-            **TestEndSession._live_row(),
-            "agentsession_ended": at,
-            "status": "complete",
-        },
+        {**TestEndSession._live_row(), "agentsession_ended": at, "status": "complete"},
     )
     emit = cast(AsyncMockProtocol[object], AsyncMock())
     with patch.object(store, "_emit_field_change", new=emit):
@@ -1675,6 +1715,42 @@ async def test_unbounded_feed_maps_null_context_without_conversation_filter() ->
     assert "e.created <=" not in str(sql)
     assert "ORDER BY e.created ASC" in str(sql)
     assert args[-1] == 3
+
+
+def test_a_feed_event_serves_the_kind_and_the_payload_a_client_reads() -> None:
+    """A renamed class's row under the name it bears; a legacy tool call in the shape now."""
+    name, other = stored_names(AgentMessage.__name__)
+    row: dict[str, object] = {
+        "session_id": uuid4(),
+        "owner": "ada",
+        "agentsession_rooms": [],
+        "agentsession_cli": "sagent",
+        "part": 0,
+        "idx": 3,
+        "created": datetime(2026, 1, 1, tzinfo=UTC),
+        "timestamp": None,
+        "model": None,
+        "text": "hi",
+    }
+    payload = {"py/object": other, "sender": "a", "content": "hi"}
+    legacy = {"py/object": "UncategorizedToolResult", "call_id": "c", "content": "x"}
+
+    renamed = session._feed_event(
+        cast("asyncpg.Record", {**row, "kind": other, "payload": json.dumps(payload)}),
+    )
+    tool = session._feed_event(
+        cast(
+            "asyncpg.Record",
+            {**row, "kind": "UncategorizedToolResult", "payload": json.dumps(legacy)},
+        ),
+    )
+
+    assert (renamed.kind, renamed.message["py/object"]) == (name, name)
+    assert (tool.kind, tool.message["py/object"], "state" in tool.message) == (
+        "UncategorizedToolResult",
+        ToolMessage.__name__,
+        True,
+    )
 
 
 if __name__ == "__main__":

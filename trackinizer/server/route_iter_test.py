@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, FastAPI, Request, Response, WebSocket
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
@@ -87,12 +89,19 @@ def test_api_routes_are_the_http_leaves_with_what_their_includes_add() -> None:
     assert "/ws" not in leaves
     assert "/static" not in leaves
     assert leaves["/api/guarded"].route.endpoint is _ok
-    assert [
-        each.dependency for each in leaves["/api/guarded"].include_dependencies
-    ] == [
-        _ok,
-    ]
-    assert leaves["/health"].include_dependencies == ()
+    assert [each.call for each in leaves["/api/guarded"].include_dependants] == [_ok]
+    assert leaves["/health"].include_dependants == ()
+
+
+def test_an_annotated_include_dependency_resolves_to_its_callable() -> None:
+    guarded = APIRouter()
+    _ = guarded.get("/guarded")(_ok)
+    app = FastAPI()
+    app.include_router(guarded, dependencies=[Annotated[dict[str, str], Depends(_ok)]])
+
+    (leaf,) = (leaf for leaf in iter_api_routes(app) if leaf.path == "/guarded")
+
+    assert [each.call for each in leaf.include_dependants] == [_ok]
 
 
 def test_each_leaf_is_the_route_a_request_reaches_with_its_full_prefix() -> None:

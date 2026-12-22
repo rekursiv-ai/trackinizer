@@ -30,25 +30,16 @@ from treekle import from_plain
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.locks import require_writable
 from trackinizer.server.api.session_access import (
+    checked_row_writes,
     require_attributable,
     require_row_account,
-    require_row_write,
     require_session_id_change,
     require_session_row_write,
 )
-from trackinizer.server.auth import (
-    AuthIdentity,
-    assert_account_active,
-    require_role,
-)
+from trackinizer.server.auth import AuthIdentity, assert_account_active, require_role
 from trackinizer.types.cost import Cost
 from trackinizer.types.inquiries import Belief, Inquiry
-from trackinizer.wire.bodies import (
-    ActorMixin,
-    FieldMutation,
-    FieldOp,
-    FieldSet,
-)
+from trackinizer.wire.bodies import ActorMixin, FieldMutation, FieldOp, FieldSet
 from trackinizer.wire.json_types import (  # noqa: TC001 -- Handler return type resolved by FastAPI at request time.
     MutableJSON,
 )
@@ -86,7 +77,9 @@ def _mutation_response(
     }
 
 
-def _make_put(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON]]:
+def _make_put(
+    route: InquiryFieldRoute,
+) -> Callable[..., Awaitable[MutableJSON]]:  # pragma: no mutate block -- Import time.
     """Build the typed ``PUT`` handler that sets one field."""
 
     async def handler(
@@ -101,30 +94,26 @@ def _make_put(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON]]
             await require_row_account(request, identity, target_id)
             require_attributable(identity, from_plain(body.value, str, default=""))
         if route.column == "cli_session_id":
-            await require_session_id_change(
-                request,
-                identity,
-                target_id,
-            )
-        await require_row_write(request, identity, target_id)
+            await require_session_id_change(request, identity, target_id)
         store = get_store(request)
-        if body.mode == "cas":
-            change_id = await _run_compare_and_set(
-                route,
-                target_id,
-                body,
-                store,
-                identity,
-            )
-        else:
-            change_id = await _set_value(
-                route,
-                target_id,
-                body.value,
-                body,
-                store,
-                identity=identity,
-            )
+        async with checked_row_writes(request, identity, [target_id]):
+            if body.mode == "cas":
+                change_id = await _run_compare_and_set(
+                    route,
+                    target_id,
+                    body,
+                    store,
+                    identity,
+                )
+            else:
+                change_id = await _set_value(
+                    route,
+                    target_id,
+                    body.value,
+                    body,
+                    store,
+                    identity=identity,
+                )
         return _mutation_response(target_id, change_id)
 
     handler.__name__ = f"set_{route.column}_route"
@@ -133,7 +122,9 @@ def _make_put(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON]]
     return handler
 
 
-def _make_patch(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON]]:
+def _make_patch(
+    route: InquiryFieldRoute,
+) -> Callable[..., Awaitable[MutableJSON]]:  # pragma: no mutate block -- Import time.
     """Build the typed ``PATCH`` handler for one field."""
 
     async def handler(
@@ -144,9 +135,9 @@ def _make_patch(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON
     ) -> MutableJSON:
         await require_writable(request, identity, [target_id])
         await require_session_row_write(request, identity, target_id)
-        await require_row_write(request, identity, target_id)
         store = get_store(request)
-        change_id = await _run_patch(route, target_id, body, store, identity)
+        async with checked_row_writes(request, identity, [target_id]):
+            change_id = await _run_patch(route, target_id, body, store, identity)
         return _mutation_response(target_id, change_id)
 
     handler.__name__ = f"patch_{route.column}_route"
@@ -155,7 +146,9 @@ def _make_patch(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON
     return handler
 
 
-def _make_delete(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSON]]:
+def _make_delete(
+    route: InquiryFieldRoute,
+) -> Callable[..., Awaitable[MutableJSON]]:  # pragma: no mutate block -- Import time.
     """Build the ``DELETE`` handler that unsets one field."""
 
     async def handler(
@@ -167,14 +160,10 @@ def _make_delete(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSO
         await require_writable(request, identity, [target_id])
         await require_session_row_write(request, identity, target_id)
         if route.column == "cli_session_id":
-            await require_session_id_change(
-                request,
-                identity,
-                target_id,
-            )
-        await require_row_write(request, identity, target_id)
+            await require_session_id_change(request, identity, target_id)
         store = get_store(request)
-        change_id = await _clear_value(route, target_id, body, store, identity)
+        async with checked_row_writes(request, identity, [target_id]):
+            change_id = await _clear_value(route, target_id, body, store, identity)
         return _mutation_response(target_id, change_id)
 
     handler.__name__ = f"unset_{route.column}_route"
@@ -182,7 +171,7 @@ def _make_delete(route: InquiryFieldRoute) -> Callable[..., Awaitable[MutableJSO
     return handler
 
 
-def _register_inquiry_field_routes() -> None:
+def _register_inquiry_field_routes() -> None:  # pragma: no mutate block -- Import time.
     """Attach the PUT/DELETE/PATCH each field route declares to ``router``."""
     for route in inquiry_field_routes():
         path = inquiry_field_path(route.column)

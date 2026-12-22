@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast, override
+from typing import TYPE_CHECKING, Final, cast, override
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -12,20 +13,19 @@ from fastapi import FastAPI, HTTPException, Request
 import pytest
 
 from trackinizer.conftest import make_store
+from trackinizer.server import auth
 from trackinizer.server.access_policy import DefaultPolicy, Principal
-from trackinizer.server.api.conftest import (
-    SCOUT,
-    make_caller,
-    make_test_identity,
-)
+from trackinizer.server.api.conftest import SCOUT, make_caller, make_test_identity
 from trackinizer.server.api.session_identity import (
     Asker,
     asker_reader,
+    change_pings,
     hidden_session,
     is_the_assistant,
     request_principal,
     require_session,
     session_reader,
+    still_signed_in,
 )
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.config import Assistant, Config
@@ -35,7 +35,7 @@ from trackinizer.wire.audience import AUDIENCES
 
 if TYPE_CHECKING:
     from trackinizer.lib.postgres import Conn
-    from trackinizer.server.auth import Role
+    from trackinizer.server.auth import AuthIdentity, Role
     from trackinizer.server.config import ChatOrgs
 
 
@@ -61,7 +61,7 @@ async def test_require_session_returns_only_the_requested_session(
             await require_session(store, session_id)
         assert (error.value.status_code, error.value.detail) == (
             404,
-            f"unknown session {session_id}",
+            f"Session {session_id} not found",
         )
     assert seen == [session_id]
 
@@ -92,6 +92,25 @@ async def test_request_principal_resolves_groups_once_and_keeps_identity() -> No
         api_key_id=expected.api_key_id,
     )
     assert second is first
+
+
+@pytest.mark.asyncio
+async def test_change_pings_hear_as_the_request_principal_and_its_transcript_test() -> (
+    None
+):
+    store, engine = make_store()
+    app = FastAPI()
+    app.state.store = store
+    request = Request({"type": "http", "app": app})
+    identity = make_test_identity(email="Reader@Example.com", role="writer")
+
+    pings = await change_pings(request, identity)
+
+    assert (pings.engine, pings.policy) == (store.engine, store.access_policy)
+    assert pings.principal is await request_principal(request, identity)
+    # The reader holds no ``staff``, so the transcript test refuses without a query.
+    assert not await pings.hears(uuid4(), "staff", True)
+    assert engine.conn.fetchval.await_count == 0
 
 
 @pytest.mark.parametrize("audience", [None, "open", "staff", "private"])
@@ -133,6 +152,7 @@ def test_asker_reader_keeps_the_humans_personal_rights(
         Assistant(actor="scout", email="bot@example.com") if configured else None
     )
     app.state.config = Config(chat_orgs="domain", assistant=assistant)
+    app.state.store, _ = make_store()
     request = Request({"type": "http", "app": app})
     asker = Asker(
         email="Reader@Lab.Example",
@@ -155,6 +175,9 @@ def test_asker_reader_keeps_the_humans_personal_rights(
 @dataclass(frozen=True, slots=True, kw_only=True)
 class _Policy(DefaultPolicy):
     seen: list[Principal] = field(default_factory=list)
+    filtered: list[tuple[str, str, str]] = field(default_factory=list)
+    principals: list[Principal] = field(default_factory=list)
+    owns_chats: bool = False
 
     @override
     async def groups(self, conn: Conn, principal: Principal) -> frozenset[str]:
@@ -221,6 +244,52 @@ def test_without_auth_the_one_caller_reads_every_session_and_open_chat() -> None
         every_session=True,
         oversight=True,
     )
+
+
+_KEYED: Final = make_test_identity(email="Ada@x.y")
+_BROWSER: Final = replace(_KEYED, api_key_id=None)
+
+
+@pytest.mark.parametrize(
+    ("opened", "now", "signed_in"),
+    [
+        (_BROWSER, replace(_BROWSER, email="ADA@x.y"), True),
+        (_KEYED, _KEYED, True),
+        (_BROWSER, HTTPException(status_code=401), False),
+        (_BROWSER, replace(_BROWSER, email="bob@x.y"), False),
+        (_BROWSER, _KEYED, False),
+        (_KEYED, replace(_KEYED, api_key_id=uuid4()), False),
+    ],
+    ids=[
+        "still her browser",
+        "still her key",
+        "signed out",
+        "another person",
+        "a key for a browser",
+        "another key",
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_connection_is_asked_again_whether_it_is_still_who_opened_it(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    opened: AuthIdentity,
+    now: AuthIdentity | HTTPException,
+    signed_in: bool,
+) -> None:
+    """Its cookie or key, read again, expired, names another, or another came in."""
+    connection = Request({"type": "http", "app": FastAPI(), "headers": []})
+    asked = (
+        AsyncMock(side_effect=now)
+        if isinstance(now, HTTPException)
+        else AsyncMock(return_value=now)
+    )
+    monkeypatch.setattr(auth, "request_user", asked)
+
+    answer = await still_signed_in(connection, identity=opened)
+
+    assert answer is signed_in
+    asked.assert_awaited_once_with(connection)
 
 
 if __name__ == "__main__":

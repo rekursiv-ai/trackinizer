@@ -9,6 +9,7 @@ Every delay the routes take runs on a stand-in sleep the test lets pass.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, cast, override
@@ -42,11 +43,7 @@ from trackinizer.server.route_iter import iter_route_leaves
 from trackinizer.server.session import SESSION_COOKIE_NAME, set_session_cookie
 from trackinizer.server.session_relay import BAD_FRAME, Dropped, SessionRelay
 from trackinizer.server.store.session import RunPlace
-from trackinizer.wire.wire_daemon import (
-    CREDENTIAL_PREFIX,
-    ENROLL_PATH,
-    REVOKE_PATH,
-)
+from trackinizer.wire.wire_daemon import CREDENTIAL_PREFIX, ENROLL_PATH, REVOKE_PATH
 from trackinizer.wire.wire_hosts import (
     HOST_DISCONNECT_PATH,
     HOST_LOGOUT_PATH,
@@ -63,11 +60,14 @@ from trackinizer.wire.wire_session_relay import (
     HOST_SESSIONS_ENDED_PATH,
     HOST_SESSIONS_WAIT_PATH,
     MAX_FRAME_BYTES,
+    PROTOCOL,
     SESSION_INPUTS_PATH,
     SESSION_LINES_PATH,
     SESSION_PROCESS_PATH,
     SESSION_PROCESS_WS_PATH,
+    STALE_PART,
     AgentProcess,
+    AgentState,
     EventLine,
     Hello,
     Input,
@@ -78,6 +78,7 @@ from trackinizer.wire.wire_session_relay import (
     ProcessSpec,
     RecordLine,
     ServeSession,
+    StateLine,
     StopProcess,
 )
 from trackinizer.wire.wire_terminals import (
@@ -89,7 +90,7 @@ from trackinizer.wire.wire_terminals import (
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from starlette.types import Message
 
@@ -112,6 +113,8 @@ _HOST: Final = "trax.test"
 _ORIGIN: Final = "https://trax.test"
 _INSTANCE: Final = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 _AGENTS: Final = "agents@service.invalid"
+_UP_SEC: Final = 600.0
+"""How long a start that said ``Hello`` has for its agent to come up."""
 _RUNS: Final[dict[str, object]] = {"sessions": True, "logins": True}
 _SERVICE: Final[dict[str, object]] = {
     "sessions": True,
@@ -247,11 +250,16 @@ class _Peer:
         return Input.model_validate_json(text)
 
     async def close_code(self) -> int:
+        return (await self.close_message())[0]
+
+    async def close_message(self) -> tuple[int, str]:
         message = await self._next()
         assert message["type"] == "websocket.close", message
         code = cast(object, message["code"])
+        reason = cast(object, message.get("reason") or "")
         assert isinstance(code, int)
-        return code
+        assert isinstance(reason, str)
+        return code, reason
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -613,6 +621,32 @@ async def test_flags_go_to_the_callers_own_host(world: _World) -> None:
 
 
 @pytest.mark.parametrize(
+    ("stored", "watcher"),
+    [({"watcher": False}, False), ({}, True)],
+    ids=["setting off", "setting on by default"],
+)
+async def test_a_start_says_whether_the_persons_watcher_setting_is_on(
+    world: _World,
+    *,
+    stored: dict[str, bool],
+    watcher: bool,
+) -> None:
+    headers = await _places(world)
+    laptop = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    async with world.store.engine.acquire() as conn:
+        await conn.execute(
+            "UPDATE users SET preferences = $1::jsonb WHERE email = $2",
+            stored,
+            "ada@x.y",
+        )
+
+    started = await world.start(headers, await world.session("ada@x.y"), host="lab")
+
+    assert started.status_code == 200, started.text
+    assert (await world.served(laptop)).watcher is watcher
+
+
+@pytest.mark.parametrize(
     ("host", "remote"),
     [("", True), ("laptop", False)],
     ids=["the remote agent service", "ada's own"],
@@ -673,6 +707,31 @@ async def test_a_start_hands_its_host_a_key_that_serves_the_session_and_only_the
         laptop.id,
         "ada@x.y",
     )
+
+
+async def test_a_process_on_the_remote_agent_service_holds_a_key_of_who_started_it(
+    world: _World,
+) -> None:
+    """Not the service's account, whose host runs it: what it starts is its person's."""
+    ada = await world.key(await world.person("ada@x.y"))
+    _ = await world.person(_AGENTS)
+    service = await world.host("remote-agents", owner=_AGENTS, facts=_SERVICE)
+    session_id = await world.session("ada@x.y")
+
+    started = await world.start(ada, session_id)
+    process = AgentProcess.model_validate(started.json())
+    served = await world.served(service)
+
+    assert started.status_code == 200, started.text
+    assert served.remote
+    async with world.store.engine.acquire() as conn:
+        key = await conn.fetchrow(
+            "SELECT k.host_id, u.email FROM api_keys k "
+            "JOIN users u ON u.id = k.user_id WHERE k.name = $1",
+            process_key_name(process.process_id, session_id=session_id),
+        )
+    assert key is not None
+    assert (key["host_id"], key["email"]) == (service.id, "ada@x.y")
 
 
 @pytest.mark.parametrize("host", [None, "remote-agents", "laptop"])
@@ -772,6 +831,62 @@ async def test_an_input_reaches_the_process_under_its_senders_name(
     assert (sent.status_code, sent.json()) == (200, {"id": str(new.id)})
     got = await peer.input()
     assert (got.id, got.author, got.payload) == (new.id, "ada@x.y", {"content": "hi"})
+    assert got.recipient == ""
+
+
+async def test_a_line_for_one_agent_reaches_the_process_named_for_it_under_its_senders_name(
+    world: _World,
+) -> None:
+    headers = await world.key(await world.person("ada@x.y"))
+    session_id = await world.session("ada@x.y")
+    peer = world.process(
+        headers,
+        session_id,
+        hello=Hello(process_id=uuid.uuid4(), version="1", host="laptop"),
+    )
+    viewer = world.relay.lines(session_id, allowed=_always)
+    _ = await anext(viewer)
+    _ = await asyncio.wait_for(anext(viewer), 5)
+    new = NewInput(kind="UserMessage", payload={"content": "hi"}, recipient="critic")
+
+    sent = await world.call(
+        "POST",
+        SESSION_INPUTS_PATH.format(session_id=session_id),
+        headers=headers,
+        body=new.model_dump(mode="json"),
+    )
+
+    assert sent.status_code == 200, sent.text
+    got = await peer.input()
+    assert (got.id, got.author, got.recipient) == (new.id, "ada@x.y", "critic")
+
+
+async def test_a_halt_for_all_reaches_the_process_for_every_agent(
+    world: _World,
+) -> None:
+    """An app's Stop: every agent of the process halts, and every call it runs."""
+    headers = await world.key(await world.person("ada@x.y"))
+    session_id = await world.session("ada@x.y")
+    peer = world.process(
+        headers,
+        session_id,
+        hello=Hello(process_id=uuid.uuid4(), version="1", host="laptop"),
+    )
+    viewer = world.relay.lines(session_id, allowed=_always)
+    _ = await anext(viewer)
+    _ = await asyncio.wait_for(anext(viewer), 5)
+    new = NewInput(kind="ModelHalt", payload={}, recipient="all")
+
+    sent = await world.call(
+        "POST",
+        SESSION_INPUTS_PATH.format(session_id=session_id),
+        headers=headers,
+        body=new.model_dump(mode="json"),
+    )
+
+    assert sent.status_code == 200
+    got = await peer.input()
+    assert (got.id, got.kind, got.recipient) == (new.id, "ModelHalt", "all")
 
 
 @pytest.mark.parametrize(
@@ -806,7 +921,7 @@ async def test_an_input_nobody_serves_is_not_live(
         "POST",
         SESSION_INPUTS_PATH.format(session_id=session_id),
         headers=headers,
-        body={"kind": "Halt", "payload": {}},
+        body={"kind": "ModelHalt", "payload": {}},
     )
 
     assert sent.status_code == 409
@@ -862,7 +977,7 @@ async def test_an_input_the_relay_will_not_hold_is_refused_saying_why(
 
     assert sent.status_code == 409
     assert refusal_detail_code(sent) == "input_refused"
-    assert "an input is at most" in sent.text
+    assert f"Reduce it to {MAX_FRAME_BYTES:,} bytes or less." in sent.text
 
 
 @pytest.mark.parametrize(
@@ -892,6 +1007,7 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
     path = session_parts_path(session_id)
     assert (await world.call("GET", path, headers=minted)).status_code == 200
     if operation == "switch_disconnected":
+        await _up(peer, viewer)
         peer.leave(1006)
         await asyncio.wait_for(asyncio.gather(*world.tasks), 5)
         disconnected = world.relay.process(session_id)
@@ -921,7 +1037,7 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
     assert stopped.status_code == (409 if operation == "missing" else 200), stopped.text
     if operation in {"same", "unspecified", "missing"}:
         assert world.relay.process(session_id) == before
-        assert world.later.delays == [180.0, 30.0]
+        assert world.later.delays == [180.0, 30.0, _UP_SEC]
         assert (await world.wait(service)).json() is None
         assert (await world.wait(target)).json() is None
         assert await world.key_live(serve.process_id)
@@ -935,9 +1051,11 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
     if switching:
         assert process.process_id != serve.process_id
         assert (process.host, process.state) == (target.name, "starting")
+        # Stopped as a stop stops it: its key stays its minute, to upload its last.
+        assert (await world.call("GET", path, headers=minted)).status_code == 200
+        assert await world.key_live(serve.process_id)
+        revoking = world.later.ran[world.later.delays.index(60.0)]
         if operation == "switch":
-            assert (await world.call("GET", path, headers=minted)).status_code == 401
-            assert not await world.key_live(serve.process_id)
             assert await peer.close_code() == CLOSE_ENDED
         offered = await world.served(target)
         assert (offered.session_id, offered.process_id, offered.spec.host) == (
@@ -980,9 +1098,14 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
             task.cancel()
         await asyncio.gather(closed, changed, return_exceptions=True)
         await watch.aclose()
+        # Its key still lives, and still serves no process but the start it was for.
         assert closed in done, world.relay.process(session_id)
-        assert closed.result() == CLOSE_REFUSED
+        assert closed.result() == CLOSE_ENDED
         assert world.relay.process(session_id) == replacement
+        assert (await world.call("GET", path, headers=minted)).status_code == 200
+        await world.sleeps.asked(60.0)
+        assert world.sleeps.pass_(60.0) >= 1
+        await asyncio.wait_for(revoking, 5)
         assert (await world.call("GET", path, headers=minted)).status_code == 401
         assert (
             StopProcess.model_validate((await world.wait(service)).json()).process_id
@@ -995,9 +1118,9 @@ async def test_a_stop_ends_the_process_and_revokes_its_key_a_minute_later(
         StopProcess.model_validate((await world.wait(service)).json()).process_id
         == serve.process_id
     )
-    # The start's two give-ups, queued then taken, then the stop's revoke.
-    assert world.later.delays == [180.0, 30.0, 60.0]
-    revoking = world.later.ran[2]
+    # The start's three give-ups, queued, taken and said Hello, then the stop's revoke.
+    assert world.later.delays == [180.0, 30.0, _UP_SEC, 60.0]
+    revoking = world.later.ran[3]
     await world.sleeps.asked(60.0)
     assert await world.key_live(serve.process_id)
     assert (await world.call("GET", path, headers=minted)).status_code == 200
@@ -1038,9 +1161,9 @@ async def test_ending_a_session_stops_its_agent_and_revokes_its_key_a_minute_lat
     assert process is not None
     assert (process.state, process.reason) == ("detached", "stopped")
     assert await peer.close_code() == CLOSE_ENDED
-    # The start's two give-ups, queued then taken, then the stop's revoke.
-    assert world.later.delays == [180.0, 30.0, 60.0]
-    revoking = world.later.ran[2]
+    # The start's three give-ups, queued, taken and said Hello, then the stop's revoke.
+    assert world.later.delays == [180.0, 30.0, _UP_SEC, 60.0]
+    revoking = world.later.ran[3]
     assert await world.key_live(serve.process_id)
     await world.sleeps.asked(60.0)
     assert world.sleeps.pass_(60.0) >= 1
@@ -1095,6 +1218,511 @@ async def test_a_stop_revokes_the_key_of_the_process_it_stopped_not_its_successo
     await asyncio.wait_for(revoking, 5)
     assert not await world.key_live(first.process_id)
     assert await world.key_live(second.process_id)
+
+
+def _resumed(host: str) -> str:
+    """Return the line a session's agent is told once it attaches on another host."""
+    return f'<session-resumed host="{host}">\nprocess resumed\n</session-resumed>'
+
+
+# Ready, its agent then says what it does, as every client's does once built; not, it
+# has only said ``Hello``, as a client that says it before it builds its agent.
+async def _attach(
+    world: _World,
+    serve: ServeSession,
+    session_id: uuid.UUID,
+    *,
+    ready: bool = True,
+) -> _Peer:
+    """Attach the process ``serve`` starts, and return once the relay holds it."""
+    viewer = world.relay.lines(session_id, allowed=_always)
+    _ = await anext(viewer)
+    peer = world.process(
+        {"Authorization": f"Bearer {serve.token}"},
+        session_id,
+        hello=Hello(process_id=serve.process_id, version="1", host=serve.spec.host),
+    )
+    while not (
+        isinstance(line := await asyncio.wait_for(anext(viewer), 5), ProcessLine)
+        and line.process.state == "attached"
+    ):
+        pass
+    if ready:
+        await _up(peer, viewer)
+    return peer
+
+
+async def _up(peer: _Peer, viewer: AsyncIterator[ViewerFrame]) -> None:
+    """Have ``peer`` say what its agent does, and return once ``viewer`` is told."""
+    state = AgentState(line="", busy=False, since=datetime(2026, 12, 5, tzinfo=UTC))
+    peer.push(StateLine(state=state).model_dump_json())
+    while not isinstance(await asyncio.wait_for(anext(viewer), 5), StateLine):
+        pass
+
+
+async def _told(peer: _Peer) -> list[str]:
+    """Return the words of each line the process was sent, until none comes."""
+    said: list[str] = []
+    while True:
+        try:
+            sent = await asyncio.wait_for(peer.input(), 0.05)
+        except TimeoutError:
+            return said
+        assert (sent.kind, sent.author) == ("UserMessage", "ada@x.y")
+        said.append(from_plain(sent.payload, dict[str, str])["content"])
+
+
+@pytest.mark.parametrize("stopped_first", [False, True], ids=["moved live", "moved"])
+async def test_a_start_on_another_host_tells_its_agent_once_it_attaches(
+    world: _World,
+    *,
+    stopped_first: bool,
+) -> None:
+    """Told by the server, as the person who moved it waits on its word: the agent
+    that asked for the move is gone by then, and its command with it.
+    """
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    den = await world.host("den", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    first = await _attach(world, await world.served(lab), session_id)
+    if stopped_first:
+        path = SESSION_PROCESS_PATH.format(session_id=session_id)
+        assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+
+    _ = await world.start(headers, session_id, host="den")
+    moved = await _attach(world, await world.served(den), session_id)
+
+    # The process it moved from is told nothing: it is stopped.
+    assert await first.close_code() == CLOSE_ENDED
+    assert await _told(moved) == [_resumed("den")]
+
+
+def _move_failed(host: str, why: str) -> str:
+    """Return the line a session's agent is told once a move to ``host`` failed."""
+    return f'<session-move-failed host="{host}">\n{why}\n</session-move-failed>'
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Move:
+    """Ada's session, run on a source, then moved to den: the hosts and each start."""
+
+    headers: Mapping[str, str]
+    """Ada's key, as Chat sends it."""
+
+    session_id: uuid.UUID
+    source: _Host
+    den: _Host
+    first: ServeSession
+    moved: ServeSession
+
+
+async def _move(
+    world: _World,
+    *,
+    cloud: bool = False,
+    stopped_first: bool = False,
+) -> _Move:
+    """Run ada's session on lab, or the server's agents, then move it to den."""
+    headers = await world.key(await world.person("ada@x.y"))
+    _ = await world.person(_AGENTS)
+    source = (
+        await world.host("remote-agents", owner=_AGENTS, facts=_SERVICE)
+        if cloud
+        else await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    )
+    den = await world.host("den", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    # As Chat starts it, naming no host, else on lab, in a folder of ada's.
+    where = {} if cloud else {"host": "lab", "cwd": "/work"}
+    _ = await world.start(headers, session_id, args=["--model", "opus"], **where)
+    first = await world.served(source)
+    _ = await _attach(world, first, session_id)
+    # The source's give-up, past its time, so the next one waited on is den's.
+    await world.sleeps.asked(30.0)
+    assert world.sleeps.pass_(30.0) == 1
+    if stopped_first:
+        path = SESSION_PROCESS_PATH.format(session_id=session_id)
+        assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+    _ = await world.start(headers, session_id, host="den", args=["--model", "bad"])
+    if cloud and not stopped_first:
+        # The service ends the agent the move stopped, as its wait is first told.
+        stop = StopProcess.model_validate((await world.wait(source)).json())
+        assert stop.process_id == first.process_id
+    return _Move(
+        headers=headers,
+        session_id=session_id,
+        source=source,
+        den=den,
+        first=first,
+        moved=await world.served(den),
+    )
+
+
+async def _report(world: _World, host: _Host, report: ProcessEnded) -> None:
+    """Report, as ``host``'s daemon, that a process it started ended."""
+    ended = await world.call(
+        "POST",
+        HOST_SESSIONS_ENDED_PATH.format(host_id=host.id),
+        headers=host.headers(),
+        body=report.model_dump(mode="json"),
+    )
+    assert ended.status_code == 204, ended.text
+
+
+async def _back(world: _World, move: _Move) -> _Peer:
+    """Let the fallback run; return its process, started on the source again, attached."""
+    await world.sleeps.asked(0.0)
+    assert world.sleeps.pass_(0.0) == 1
+    # Its key's revoke may come after: a start that said ``Hello`` keeps it a minute.
+    *_, fallback = (
+        ran
+        for ran, delay in zip(world.later.ran, world.later.delays, strict=True)
+        if not delay
+    )
+    await asyncio.wait_for(fallback, 5)
+    again = await world.served(move.source)
+    assert (again.spec, again.remote) == (move.first.spec, move.first.remote)
+    return await _attach(world, again, move.session_id)
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["from lab", "from the cloud"])
+async def test_a_move_whose_start_exits_runs_again_where_it_ran_told_why(
+    world: _World,
+    *,
+    cloud: bool,
+) -> None:
+    """Told by the server: the agent that asked for the move was stopped for it."""
+    move = await _move(world, cloud=cloud)
+
+    await _report(
+        world,
+        move.den,
+        ProcessEnded(
+            process_id=move.moved.process_id,
+            exit_code=1,
+            reason="exited with code 1",
+            output="booting\nError: unknown provider 'anthropic'\n",
+        ),
+    )
+
+    peer = await _back(world, move)
+    assert await _told(peer) == [
+        _move_failed("den", "Error: unknown provider 'anthropic'"),
+    ]
+    assert not await world.key_live(move.moved.process_id)
+
+
+async def test_a_move_whose_start_never_came_up_runs_again_where_it_ran_told_why(
+    world: _World,
+) -> None:
+    move = await _move(world)
+
+    await world.sleeps.asked(30.0)
+    assert world.sleeps.pass_(30.0) == 1
+
+    peer = await _back(world, move)
+    assert await _told(peer) == [_move_failed("den", "not started")]
+
+
+_UNBUILT: Final = ProcessEnded(
+    process_id=uuid.UUID(int=0),
+    exit_code=1,
+    reason="exited with code 1",
+    output="Error: unknown provider 'anthropic'; known: anthropic-sub\n",
+)
+"""What a client that says ``Hello`` before it builds its agent reports, once its
+agent would not build: its process is the one ``process_id`` replaces."""
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["from lab", "from the cloud"])
+async def test_a_move_to_a_client_that_said_hello_then_exited_runs_again_told_why(
+    world: _World,
+    *,
+    cloud: bool,
+) -> None:
+    """The client on den is older than build-before-``Hello``: its socket closes first."""
+    move = await _move(world, cloud=cloud)
+    moved = await _attach(world, move.moved, move.session_id, ready=False)
+
+    moved.leave(1000)
+    await _report(
+        world,
+        move.den,
+        _UNBUILT.model_copy(update={"process_id": move.moved.process_id}),
+    )
+
+    peer = await _back(world, move)
+    assert await _told(peer) == [
+        _move_failed(
+            "den",
+            "Error: unknown provider 'anthropic'; known: anthropic-sub",
+        ),
+    ]
+    assert not await world.key_live(move.moved.process_id)
+
+
+async def test_a_move_to_a_client_hung_after_its_hello_runs_again_where_it_ran(
+    world: _World,
+) -> None:
+    move = await _move(world)
+    moved = await _attach(world, move.moved, move.session_id, ready=False)
+    # Held for its agent, which never comes up: the line goes nowhere.
+    assert await _told(moved) == []
+    await world.sleeps.asked(30.0)
+    assert world.sleeps.pass_(30.0) == 1
+    assert await world.key_live(move.moved.process_id)
+
+    await world.sleeps.asked(_UP_SEC)
+    # Its own, and that of the agent it moved from, which came up and stays.
+    assert world.sleeps.pass_(_UP_SEC) == 2
+
+    assert await moved.close_code() == CLOSE_ENDED
+    peer = await _back(world, move)
+    assert await _told(peer) == [_move_failed("den", "its agent did not come up")]
+    # Told it ended, as a stop tells it: it keeps its key a minute to upload its last.
+    assert await world.key_live(move.moved.process_id)
+    revoking = [
+        ran
+        for ran, delay in zip(world.later.ran, world.later.delays, strict=True)
+        if delay == 60.0
+    ]
+    await world.sleeps.asked(60.0)
+    # Its own, and that of the agent it moved from, which the move stopped.
+    assert len(revoking) == 2
+    assert world.sleeps.pass_(60.0) >= 2
+    await asyncio.wait_for(asyncio.gather(*revoking), 5)
+    assert not await world.key_live(move.moved.process_id)
+    assert not await world.key_live(move.first.process_id)
+
+
+async def test_a_start_that_said_hello_keeps_its_key_while_it_restores_past_30_s(
+    world: _World,
+) -> None:
+    """A long session's restore, with its agents', comes after its ``Hello``."""
+    move = await _move(world)
+    viewer = world.relay.lines(move.session_id, allowed=_always)
+    _ = await anext(viewer)
+    moved = await _attach(world, move.moved, move.session_id, ready=False)
+
+    await world.sleeps.asked(30.0)
+    assert world.sleeps.pass_(30.0) == 1
+    await _up(moved, viewer)
+
+    assert await world.key_live(move.moved.process_id)
+    process = world.relay.process(move.session_id)
+    assert process is not None
+    assert (process.process_id, process.state) == (move.moved.process_id, "attached")
+    assert await _told(moved) == [_resumed("den")]
+
+
+@pytest.mark.parametrize("cloud", [False, True], ids=["from lab", "from the cloud"])
+async def test_an_agent_a_move_stopped_stores_its_last_records_in_its_stop_s_minute(
+    world: _World,
+    *,
+    cloud: bool,
+) -> None:
+    """A move stops the agent it moves from as a stop does, ``CLOSE_ENDED``: told so,
+    the agent uploads each journal's last records before it ends, its children's too.
+    """
+    move = await _move(world, cloud=cloud)
+
+    stored = await _stored(world, move.session_id, move.first, name="journal.jsonl")
+
+    assert stored.status_code == 200, stored.text
+
+
+async def test_an_agent_a_move_stopped_opens_no_part_once_the_moved_one_has(
+    world: _World,
+) -> None:
+    """It would be the newest, and end the agent that goes on in the session."""
+    move = await _move(world, cloud=True)
+    session_id = move.session_id
+
+    opened = await _stored(world, session_id, move.moved, name="moved.jsonl")
+    late = await _stored(world, session_id, move.first, name="late.jsonl")
+    goes_on = await _stored(world, session_id, move.moved, name="moved.jsonl")
+
+    assert (opened.status_code, late.status_code, goes_on.status_code) == (
+        200,
+        409,
+        200,
+    )
+    assert from_plain(late.json(), dict[str, dict[str, str]])["detail"]["code"] == (
+        STALE_PART
+    )
+
+
+async def _stored(
+    world: _World,
+    session_id: uuid.UUID,
+    process: ServeSession,
+    *,
+    name: str,
+) -> httpx2.Response:
+    """Upload one record of the journal ``name`` as ``process``."""
+    return await world.call(
+        "POST",
+        session_records_path(session_id),
+        headers={"Authorization": f"Bearer {process.token}"},
+        body=AppendRecordsRequest(
+            name=name,
+            manifest=ManifestBody(
+                name=name,
+                ir_id=uuid.uuid4(),
+                format="sagent",
+                records=1,
+            ),
+            records=[RecordBody(idx=0, kind="UncategorizedRecord", text="ended")],
+        ).model_dump(mode="json"),
+    )
+
+
+async def test_a_start_in_the_minute_after_a_stop_leaves_the_stopped_key_its_minute(
+    world: _World,
+) -> None:
+    """Chat's next line starts the agent again while the one stopped still uploads."""
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    first = await world.served(lab)
+    _ = await _attach(world, first, session_id)
+    path = SESSION_PROCESS_PATH.format(session_id=session_id)
+    assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+    revoking = world.later.ran[world.later.delays.index(60.0)]
+
+    started = await world.start(headers, session_id, host="lab")
+    second = await world.served(lab)
+
+    assert started.status_code == 200, started.text
+    minted = {"Authorization": f"Bearer {first.token}"}
+    parts = session_parts_path(session_id)
+    assert (await world.call("GET", parts, headers=minted)).status_code == 200
+    await world.sleeps.asked(60.0)
+    assert world.sleeps.pass_(60.0) >= 1
+    await asyncio.wait_for(revoking, 5)
+    assert not await world.key_live(first.process_id)
+    assert await world.key_live(second.process_id)
+
+
+async def test_chat_s_start_while_a_moved_agent_is_still_to_come_up_waits_for_it(
+    world: _World,
+) -> None:
+    """Chat starts the agent with its next line, naming no host: no move of its own.
+
+    It neither starts a second agent nor takes the failed move's way back from it.
+    """
+    move = await _move(world, cloud=True)
+    moved = await _attach(world, move.moved, move.session_id, ready=False)
+    moved.leave(1000)
+
+    started = await world.start(move.headers, move.session_id, host="", login_host="")
+    sent = await world.call(
+        "POST",
+        SESSION_INPUTS_PATH.format(session_id=move.session_id),
+        headers=move.headers,
+        body={
+            "kind": "UserMessage",
+            "payload": {"py/object": "UserMessage", "content": "hi"},
+        },
+    )
+    await _report(
+        world,
+        move.den,
+        _UNBUILT.model_copy(update={"process_id": move.moved.process_id}),
+    )
+
+    assert started.status_code == 200, started.text
+    assert AgentProcess.model_validate(started.json()).process_id == (
+        move.moved.process_id
+    )
+    # Chat's line is held for the agent, wherever it comes up: after why it moved back.
+    assert sent.status_code == 200, sent.text
+    peer = await _back(world, move)
+    assert await _told(peer) == [
+        _move_failed(
+            "den",
+            "Error: unknown provider 'anthropic'; known: anthropic-sub",
+        ),
+        "hi",
+    ]
+
+
+@pytest.mark.parametrize(
+    "how",
+    ["crashed after it came up", "moved from a stopped agent", "first start"],
+)
+async def test_a_failed_start_that_is_no_failed_move_starts_nothing_again(
+    world: _World,
+    how: str,
+) -> None:
+    if how == "first start":
+        headers = await _places(world)
+        den = await world.host("den", owner="ada@x.y", facts=_RUNS)
+        session_id = await world.session("ada@x.y")
+        _ = await world.start(headers, session_id, host="den")
+        moved = await world.served(den)
+    else:
+        move = await _move(world, stopped_first=how == "moved from a stopped agent")
+        den, moved, session_id = move.den, move.moved, move.session_id
+        if how == "crashed after it came up":
+            _ = await _attach(world, moved, session_id)
+
+    await _report(
+        world,
+        den,
+        ProcessEnded(
+            process_id=moved.process_id,
+            exit_code=1,
+            reason="exited with code 1",
+            output="Error: boom",
+        ),
+    )
+
+    assert 0.0 not in world.later.delays
+    process = world.relay.process(session_id)
+    assert process is not None
+    assert (process.process_id, process.state) == (moved.process_id, "detached")
+
+
+async def test_a_start_that_replaced_one_that_never_came_up_is_told_its_own_host_alone(
+    world: _World,
+) -> None:
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    _ = await world.host("den", owner="ada@x.y", facts=_RUNS)
+    attic = await world.host("attic", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    _ = await _attach(world, await world.served(lab), session_id)
+    # Den never takes its start: the next start replaces it.
+    _ = await world.start(headers, session_id, host="den")
+
+    _ = await world.start(headers, session_id, host="attic")
+    peer = await _attach(world, await world.served(attic), session_id)
+
+    assert await _told(peer) == [_resumed("attic")]
+
+
+async def test_a_first_start_and_a_restart_on_the_same_host_tell_the_agent_nothing(
+    world: _World,
+) -> None:
+    """Its agent waits for the person's next line, as a resumed agent always has."""
+    headers = await _places(world)
+    lab = await world.host("lab", owner="ada@x.y", facts=_RUNS)
+    session_id = await world.session("ada@x.y")
+    _ = await world.start(headers, session_id, host="lab")
+    first = await _attach(world, await world.served(lab), session_id)
+    path = SESSION_PROCESS_PATH.format(session_id=session_id)
+    assert (await world.call("DELETE", path, headers=headers)).status_code == 200
+
+    _ = await world.start(headers, session_id, host="lab")
+    again = await _attach(world, await world.served(lab), session_id)
+
+    assert await first.close_code() == CLOSE_ENDED
+    assert await _told(again) == []
 
 
 async def test_an_admins_start_mints_a_writer_key_that_reaches_only_its_process_calls(
@@ -1245,10 +1873,64 @@ async def test_a_process_key_serves_and_writes_its_own_process_s_session_alone(
         attached.append(await asyncio.wait_for(anext(viewer), 5))
 
     assert refused == [CLOSE_REFUSED, CLOSE_REFUSED]
-    assert elsewhere == [403, 403]
+    # It reads another session of Ada's as she does, and appends to none outside its tree.
+    assert elsewhere == [200, 403]
     assert [
         frame.process.state for frame in attached if isinstance(frame, ProcessLine)
     ] == ["attached", "attached"]
+
+
+@pytest.mark.parametrize(
+    ("host", "remote"),
+    [("remote-agents", True), ("lab", False)],
+    ids=["a remote agent service", "the person's own host"],
+)
+async def test_after_a_restart_a_process_is_as_remote_as_its_keys_host_and_stops_so(
+    world: _World,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    host: str,
+    remote: bool,
+) -> None:
+    """A restart drops what its start said: the host its key is bound to says it again."""
+    ada = await world.person("ada@x.y")
+    _ = await world.person(_AGENTS)
+    hosts = {
+        "lab": await world.host("lab", owner="ada@x.y", facts=_RUNS),
+        "remote-agents": await world.host(
+            "remote-agents",
+            owner=_AGENTS,
+            facts=_SERVICE,
+        ),
+    }
+    headers = await world.key(ada)
+    session_id = await world.session("ada@x.y")
+    started = await world.start(headers, session_id, host=host)
+    serve = await world.served(hosts[host])
+    restarted = _Relay()
+    patch_state(monkeypatch, "session_relay", restarted)
+    viewer = restarted.lines(session_id, allowed=_always)
+    _ = await anext(viewer)
+    _ = world.process(
+        {"Authorization": f"Bearer {serve.token}"},
+        session_id,
+        hello=Hello(process_id=serve.process_id, version="1", host=host),
+    )
+    attached = await asyncio.wait_for(anext(viewer), 5)
+
+    stopped = await world.call(
+        "DELETE",
+        SESSION_PROCESS_PATH.format(session_id=session_id),
+        headers=headers,
+    )
+    waited = await world.wait(hosts[host])
+
+    assert (started.status_code, stopped.status_code) == (200, 200), stopped.text
+    assert isinstance(attached, ProcessLine)
+    assert (attached.process.state, attached.process.remote) == ("attached", remote)
+    assert waited.json() == (
+        {"type": "stop", "process_id": str(serve.process_id)} if remote else None
+    )
 
 
 async def test_after_a_restart_a_key_no_process_holds_is_revoked_past_its_grace(
@@ -1447,9 +2129,7 @@ async def test_another_hosts_report_revokes_no_key(world: _World) -> None:
             process_id=serve.process_id,
             exit_code=0,
             reason="x",
-        ).model_dump(
-            mode="json",
-        ),
+        ).model_dump(mode="json"),
     )
 
     assert ended.status_code == 204
@@ -1558,25 +2238,19 @@ async def test_a_start_no_daemon_takes_in_time_is_given_up_and_its_key_revoked(
     assert (await world.wait(lab)).json() is None
 
 
-async def test_a_start_that_attached_in_time_keeps_its_key(world: _World) -> None:
+async def test_a_start_whose_agent_came_up_in_time_keeps_its_key(world: _World) -> None:
     headers = await _places(world)
     laptop = await world.host("lab", owner="ada@x.y", facts=_RUNS)
     session_id = await world.session("ada@x.y")
     _ = await world.start(headers, session_id, host="lab")
     serve = await world.served(laptop)
-    viewer = world.relay.lines(session_id, allowed=_always)
-    _ = await anext(viewer)
-    _ = world.process(
-        {"Authorization": f"Bearer {serve.token}"},
-        session_id,
-        hello=Hello(process_id=serve.process_id, version="1", host="lab"),
-    )
-    _ = await asyncio.wait_for(anext(viewer), 5)
-    _, giving_up = world.later.ran
+    _ = await _attach(world, serve, session_id)
+    _, giving_up, coming_up = world.later.ran
 
-    await world.sleeps.asked(30.0)
-    assert world.sleeps.pass_(30.0) >= 1
-    await asyncio.wait_for(giving_up, 5)
+    for delay_sec, ran in ((30.0, giving_up), (_UP_SEC, coming_up)):
+        await world.sleeps.asked(delay_sec)
+        assert world.sleeps.pass_(delay_sec) >= 1
+        await asyncio.wait_for(ran, 5)
 
     assert await world.key_live(serve.process_id)
     process = world.relay.process(session_id)
@@ -1651,7 +2325,7 @@ async def test_the_wait_takes_the_hosts_own_credential_and_current_instance(
         ("GET", SESSION_PROCESS_PATH, None),
         ("PUT", SESSION_PROCESS_PATH, {}),
         ("DELETE", SESSION_PROCESS_PATH, None),
-        ("POST", SESSION_INPUTS_PATH, {"kind": "Halt", "payload": {}}),
+        ("POST", SESSION_INPUTS_PATH, {"kind": "ModelHalt", "payload": {}}),
     ],
 )
 async def test_a_reader_who_is_not_a_writer_writes_nothing(
@@ -1684,7 +2358,7 @@ async def test_a_session_that_is_none_is_404_on_every_route(world: _World) -> No
         ("GET", SESSION_PROCESS_PATH, None),
         ("PUT", SESSION_PROCESS_PATH, {}),
         ("DELETE", SESSION_PROCESS_PATH, None),
-        ("POST", SESSION_INPUTS_PATH, {"kind": "Halt", "payload": {}}),
+        ("POST", SESSION_INPUTS_PATH, {"kind": "ModelHalt", "payload": {}}),
         ("GET", SESSION_LINES_PATH, None),
     ]
 
@@ -1718,7 +2392,7 @@ async def test_a_server_with_authentication_off_serves_none_of_it(
         (
             "POST",
             SESSION_INPUTS_PATH.format(session_id=session_id),
-            {"kind": "Halt", "payload": {}},
+            {"kind": "ModelHalt", "payload": {}},
         ),
         (
             "GET",
@@ -1767,7 +2441,7 @@ async def test_a_process_a_person_started_holds_the_session_on_their_host(
     viewer = world.relay.lines(session_id, allowed=_always)
     _ = await anext(viewer)
     attached = await asyncio.wait_for(anext(viewer), 5)
-    peer.push(EventLine(kind="ModelCallStarted", payload={}).model_dump_json())
+    peer.push(EventLine(kind="ModelResponseStarted", payload={}).model_dump_json())
     line = await asyncio.wait_for(anext(viewer), 5)
 
     assert isinstance(attached, ProcessLine)
@@ -1775,7 +2449,7 @@ async def test_a_process_a_person_started_holds_the_session_on_their_host(
         process_id,
         "laptop",
     )
-    assert line == EventLine(kind="ModelCallStarted", payload={})
+    assert line == EventLine(kind="ModelResponseStarted", payload={})
     if prior in {"disconnected", "exited"}:
         peer.leave(1006 if prior == "disconnected" else 1000)
         await asyncio.wait_for(asyncio.gather(*world.tasks), 5)
@@ -2001,6 +2675,30 @@ async def test_a_socket_whose_first_frame_is_no_hello_is_closed_as_bad(
         assert world.sleeps.pass_(10.0) == 1
 
     assert await peer.close_code() == BAD_FRAME
+
+
+@pytest.mark.parametrize("protocol", [None, PROTOCOL + 1])
+async def test_a_process_on_another_protocol_is_refused_and_told_to_restart(
+    world: _World,
+    protocol: int | None,
+) -> None:
+    ada = await world.person("ada@x.y")
+    session_id = await world.session("ada@x.y")
+    hello = Hello(process_id=uuid.uuid4(), version="1", host="laptop")
+
+    peer = world.process(await world.key(ada), session_id)
+    # A process started before the field existed sends none.
+    peer.push(
+        hello.model_dump_json(exclude={"protocol"})
+        if protocol is None
+        else hello.model_copy(update={"protocol": protocol}).model_dump_json(),
+    )
+
+    assert await peer.close_message() == (
+        CLOSE_REFUSED,
+        "this agent process is from another release of the server; restart it",
+    )
+    assert world.relay.process(session_id) is None
 
 
 async def test_a_socket_the_relay_refuses_changes_nothing_of_its_session(
@@ -2241,6 +2939,7 @@ async def test_a_viewer_reads_each_frame_as_a_server_sent_event(world: _World) -
         host="lab",
         token=f"key-{session_id.hex}",
         remote=False,
+        watcher=False,
     )
     second = await anext(body)
 

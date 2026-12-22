@@ -65,11 +65,7 @@ def test_a_write_from_another_page_is_refused_and_one_from_this_site_is_not(
         ({"origin": "https://a.test"}, False, False),
     ],
 )
-def test_origin_rules(
-    headers: dict[str, str],
-    permissive: bool,
-    strict: bool,
-) -> None:
+def test_origin_rules(headers: dict[str, str], permissive: bool, strict: bool) -> None:
     request = _request(**headers)
 
     assert is_same_origin(request) is permissive

@@ -280,11 +280,7 @@ async def test_backfill_arrives_after_the_live_change_cursor(store: Store) -> No
     assert personal[0].subject_id == row_id
     assert personal[0].created >= cursor
     assert (
-        await store.what_changed_for_me(
-            "observer",
-            personal[0].created,
-            after_id=key,
-        )
+        await store.what_changed_for_me("observer", personal[0].created, after_id=key)
         == []
     )
     row = await store.get_inquiry(row_id)

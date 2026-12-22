@@ -27,6 +27,7 @@ import asyncpg
 
 from trackinizer.addons.addon import ServerContext
 from trackinizer.addons.deployment import Deployment, supervise
+from trackinizer.lib.postgres import PoolAcquireTimeoutError
 from trackinizer.server.access_policy import AccessDeniedError
 from trackinizer.server.api import (
     addons_routes,
@@ -66,15 +67,12 @@ from trackinizer.server.api._deps import (
     tool_relay,
 )
 from trackinizer.server.api.addons_routes import app_deployment
+from trackinizer.server.api.daemon_routes import HostPresence
 from trackinizer.server.api.idempotency import ChangeIdMiddleware
 from trackinizer.server.api.session_relay_routes import ProcessKeySweep
 from trackinizer.server.auth import seed_no_auth_user
 from trackinizer.server.authority_sweep import authority_sweep_loop
-from trackinizer.server.config import (
-    Config,
-    ConfigError,
-    build_engine,
-)
+from trackinizer.server.config import Config, ConfigError, build_engine
 from trackinizer.server.secrets import parse_secrets
 from trackinizer.server.service_keys import ensure_service_keys
 from trackinizer.server.session_reaper import session_reaper_loop
@@ -111,7 +109,10 @@ __all__ = [
     "conflict_handler",
     "fk_violation_handler",
     "lifespan",
+    "lock_not_available_handler",
     "not_found_handler",
+    "pool_acquire_timeout_handler",
+    "query_canceled_handler",
     "request_validation_handler",
     "unique_violation_handler",
     "validation_handler",
@@ -124,12 +125,7 @@ class RequestLoggingMiddleware:
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
 
-    async def __call__(
-        self,
-        scope: Scope,
-        receive: Receive,
-        send: Send,
-    ) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Apply to the input."""
         if scope["type"] != "http":
             await self._app(scope, receive, send)
@@ -219,6 +215,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
             # crashed), so a dead agent stops showing as live.
             tasks.append(asyncio.create_task(session_reaper_loop(app.state.store)))
             tasks.append(asyncio.create_task(sweep_loop(terminal_relay(app))))
+            tasks.append(
+                asyncio.create_task(
+                    sweep_loop(
+                        HostPresence(
+                            engine=engine,
+                            changes=host_changes(app),
+                            terminals=terminal_relay(app),
+                        ),
+                        interval_sec=5.0,
+                    ),
+                ),
+            )
             tasks.append(
                 asyncio.create_task(
                     sweep_loop(tool_relay(app), interval_sec=config.tool_sweep_sec),
@@ -359,6 +367,9 @@ def bare_app() -> FastAPI:
     built.exception_handler(asyncpg.CheckViolationError)(check_violation_handler)
     built.exception_handler(asyncpg.DataError)(data_error_handler)
     built.exception_handler(asyncpg.UniqueViolationError)(unique_violation_handler)
+    built.exception_handler(asyncpg.QueryCanceledError)(query_canceled_handler)
+    built.exception_handler(asyncpg.LockNotAvailableError)(lock_not_available_handler)
+    built.exception_handler(PoolAcquireTimeoutError)(pool_acquire_timeout_handler)
     # The visual routes read the catalog from ``app.state.visual_catalog``, so it
     # is set on every app; ``attach_deployment`` swaps in a configured one.
     built.state.deployment = Deployment.Config().make()
@@ -478,10 +489,7 @@ def _http_outcome(status_code: int) -> str:
 async def conflict_handler(request: Request, exc: ConflictError) -> JSONResponse:
     """Translate a ``ConflictError`` into HTTP 409."""
     del request
-    return JSONResponse(
-        status_code=409,
-        content={"detail": str(exc), "code": exc.code},
-    )
+    return JSONResponse(status_code=409, content={"detail": str(exc), "code": exc.code})
 
 
 async def access_denied_handler(
@@ -526,10 +534,7 @@ async def validation_handler(request: Request, exc: ValidationError) -> JSONResp
 
     """
     del request
-    return JSONResponse(
-        status_code=422,
-        content={"detail": str(exc), "code": exc.code},
-    )
+    return JSONResponse(status_code=422, content={"detail": str(exc), "code": exc.code})
 
 
 async def request_validation_handler(
@@ -595,10 +600,7 @@ async def not_found_handler(request: Request, exc: NotFoundError) -> JSONRespons
 
     """
     del request
-    return JSONResponse(
-        status_code=404,
-        content={"detail": str(exc), "code": exc.code},
-    )
+    return JSONResponse(status_code=404, content={"detail": str(exc), "code": exc.code})
 
 
 async def fk_violation_handler(
@@ -612,20 +614,21 @@ async def fk_violation_handler(
     a bad reference. ``exc.detail`` is dropped: it names internal columns /
     constraints (``Key (from_id)=(...) is not present``), which must not
     reach the client (REV-OPUS-03). The generic message is enough for the
-    caller to know the reference was bad.
+    caller to know the reference was bad; the log keeps the cause
+    (:func:`_log_refused`).
 
     Args:
-      request: FastAPI Request object (unused).
-      exc: ForeignKeyViolationError from asyncpg (unused).
+      request: FastAPI Request object, for its request id.
+      exc: ForeignKeyViolationError from asyncpg.
 
     Returns:
       response: JSON response with 409 status and generic detail message.
 
     """
-    del request, exc
+    _log_refused(request, exc, status_code=409)
     return JSONResponse(
         status_code=409,
-        content={"detail": "foreign key violation"},
+        content={"detail": "A related record is missing or still in use."},
     )
 
 
@@ -639,20 +642,21 @@ async def check_violation_handler(
     the kind-vs-column gates on ``change_log``: the client supplied a
     value the database refused, which is a client error, not a server bug.
     ``exc.detail`` is dropped: it names the violated constraint / column,
-    internal schema detail the client must not see (REV-OPUS-03).
+    internal schema detail the client must not see (REV-OPUS-03); the log
+    keeps the cause (:func:`_log_refused`).
 
     Args:
-      request: FastAPI Request object (unused).
-      exc: CheckViolationError from asyncpg (unused).
+      request: FastAPI Request object, for its request id.
+      exc: CheckViolationError from asyncpg.
 
     Returns:
       response: JSON response with 409 status and generic detail message.
 
     """
-    del request, exc
+    _log_refused(request, exc, status_code=409)
     return JSONResponse(
         status_code=409,
-        content={"detail": "check constraint violated"},
+        content={"detail": "Check the values and try again."},
     )
 
 
@@ -662,21 +666,22 @@ async def data_error_handler(request: Request, exc: asyncpg.DataError) -> JSONRe
     SQLSTATE class 22 is the data itself: a NUL byte in text, a number out of
     range, a malformed timestamp. A resend fails the same way, so as a 500 it read
     as an outage, and an uploader retried it forever. The message can quote the
-    value, which may be a secret, so only the SQLSTATE is returned.
+    value, which may be a secret, so only the SQLSTATE is returned, and the log
+    keeps the column it came for (:func:`_log_refused`).
 
     Args:
-      request: FastAPI Request object (unused).
-      exc: The DataError from asyncpg, read only for its SQLSTATE.
+      request: FastAPI Request object, for its request id.
+      exc: The DataError from asyncpg, read for its SQLSTATE and its names.
 
     Returns:
       response: JSON response with 422 status, a generic detail and a code.
 
     """
-    del request
+    _log_refused(request, exc, status_code=422)
     return JSONResponse(
         status_code=422,
         content={
-            "detail": f"the database cannot store a value (SQLSTATE {exc.sqlstate})",
+            "detail": f"A value could not be saved (SQLSTATE {exc.sqlstate}).",
             "code": "unstorable_value",
         },
     )
@@ -689,20 +694,91 @@ async def unique_violation_handler(
     """Translate a unique-constraint violation into HTTP 409.
 
     ``exc.detail`` is dropped: it names the conflicting key / column
-    values, internal detail the client must not see (REV-OPUS-03).
+    values, internal detail the client must not see (REV-OPUS-03); the log
+    keeps the cause (:func:`_log_refused`).
 
     Args:
-      request: FastAPI Request object (unused).
-      exc: UniqueViolationError from asyncpg (unused).
+      request: FastAPI Request object, for its request id.
+      exc: UniqueViolationError from asyncpg.
 
     Returns:
       response: JSON response with 409 status and generic detail message.
 
     """
-    del request, exc
+    _log_refused(request, exc, status_code=409)
     return JSONResponse(
         status_code=409,
-        content={"detail": "unique constraint violated"},
+        content={"detail": "This entry already exists."},
+    )
+
+
+async def query_canceled_handler(
+    request: Request,
+    exc: asyncpg.QueryCanceledError,
+) -> JSONResponse:
+    """Translate an uncaught Postgres statement cancellation into HTTP 504.
+
+    Routes with caller-supplied filters wrap their query in
+    :func:`~trackinizer.server.api._regex_guard.regex_failures_as_400`,
+    which maps timeouts to 400. Any other query hitting the server's default
+    ``statement_timeout`` lands here as 504 instead of leaking as a 500.
+
+    Args:
+      request: FastAPI Request object (unused).
+      exc: QueryCanceledError from asyncpg (unused).
+
+    Returns:
+      response: JSON response with 504 status.
+
+    """
+    del request, exc
+    return JSONResponse(
+        status_code=504,
+        content={"detail": "The request timed out. Try again."},
+    )
+
+
+async def lock_not_available_handler(
+    request: Request,
+    exc: asyncpg.LockNotAvailableError,
+) -> JSONResponse:
+    """Translate a Postgres ``lock_timeout`` failure into HTTP 503.
+
+    Args:
+      request: FastAPI Request object (unused).
+      exc: LockNotAvailableError from asyncpg (unused).
+
+    Returns:
+      response: JSON response with 503 status and Retry-After header.
+
+    """
+    del request, exc
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The server is busy. Try again in a moment."},
+        headers={"Retry-After": "2"},
+    )
+
+
+async def pool_acquire_timeout_handler(
+    request: Request,
+    exc: PoolAcquireTimeoutError,
+) -> JSONResponse:
+    """Translate Postgres pool saturation into HTTP 503 instead of hanging.
+
+    Args:
+      request: FastAPI Request object (unused).
+      exc: PoolAcquireTimeoutError from PostgresEngine.acquire (unused).
+
+    Returns:
+      response: JSON response with 503 status and Retry-After header.
+
+    """
+    del request, exc
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The server is busy. Try again in a moment."},
+        headers={"Retry-After": "2"},
     )
 
 
@@ -712,6 +788,34 @@ def _redacted_location(error: dict[str, object]) -> list[str | int]:
     if error["type"] == "extra_forbidden":
         return [*location[:-1], "extra"]
     return location
+
+
+# A refused write answers 4xx, which the request's own line logs at INFO, below what
+# production keeps; this line, at WARNING, keeps the cause the answer hides. Never
+# its message or detail, which quote the row's values.
+def _log_refused(
+    request: Request,
+    exc: asyncpg.PostgresError,
+    *,
+    status_code: int,
+) -> None:
+    """Log what the database refused, by request id, naming the schema, not values."""
+    fields = {
+        "request_id": str(getattr(request.state, "request_id", "")),
+        "status_code": status_code,
+        "sqlstate": exc.sqlstate,
+        "error_type": type(exc).__name__,
+        "schema": exc.schema_name,
+        "table": exc.table_name,
+        "column": exc.column_name,
+        "constraint": exc.constraint_name,
+    }
+    _logger.warning(
+        "event=trackinizer_database_refused request_id=%s status_code=%s sqlstate=%s "
+        "error_type=%s schema=%s table=%s column=%s constraint=%s",
+        *fields.values(),
+        extra={"event": "trackinizer_database_refused", **fields},
+    )
 
 
 app = _build_app()

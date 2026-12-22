@@ -18,6 +18,7 @@ from trackinizer.addons.addon import (
     AddonCatalogBody,
     AddonDescription,
     AddonManifest,
+    SharedAddon,
 )
 from trackinizer.server.access_policy import AccessPolicy, DefaultPolicy
 from trackinizer.server.visuals.catalog import Canvas
@@ -30,12 +31,7 @@ if TYPE_CHECKING:
     from trackinizer.server.store.search import VectorSearch
 
 
-__all__ = [
-    "Deployment",
-    "DeploymentError",
-    "deployment_config",
-    "supervise",
-]
+__all__ = ["Deployment", "DeploymentError", "deployment_config", "supervise"]
 
 _logger = logging.getLogger(__name__)
 
@@ -73,6 +69,8 @@ class Deployment:
         self.visuals = config.visuals.make()
         self.manifests: dict[str, AddonManifest] = {}
         descriptions: list[AddonDescription] = []
+        built_addons: list[tuple[str, Makeable[object], Addon]] = []
+        by_config: dict[int, Addon] = {}
         for name, addon in _addon_configs(config):
             built = addon.make()
             if not isinstance(built, Addon):
@@ -81,6 +79,12 @@ class Deployment:
                     "manifest(); every field of a deployment but 'visuals' is an "
                     "addon config or None.",
                 )
+            built_addons.append((name, addon, built))
+            by_config[id(addon)] = built
+        for _name, addon, built in built_addons:
+            if isinstance(built, SharedAddon):
+                built.bind_siblings(addon, by_config)
+        for name, _addon, built in built_addons:
             manifest = self.manifests[name] = built.manifest()
             try:
                 descriptions.append(manifest.describe(name))
@@ -218,8 +222,7 @@ async def supervise(
             return
         if time.monotonic() - started_sec > max_backoff_sec:
             delay_sec = backoff_sec
-        # Restart backoff for a crashing service.
-        await asyncio.sleep(delay_sec)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(delay_sec)  # house-ignore[sleep] -- Restart backoff.
         delay_sec = min(delay_sec * 2, max_backoff_sec)
 
 

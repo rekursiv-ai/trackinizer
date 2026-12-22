@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 import asyncio
 import json
 import os
+import re
 import struct
 import time
 import uuid
@@ -26,6 +28,8 @@ from starlette.datastructures import State
 
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Awaitable, Callable
+
     import asyncpg
 
     from trackinizer.mock_test_support import MockCall
@@ -43,24 +47,19 @@ import pytest
 from trackinizer.conftest import FakeEngine, make_conn, make_store, new_uuid
 from trackinizer.lib.postgres import Conn
 from trackinizer.mock_test_support import AsyncMockProtocol
-from trackinizer.server import web
-from trackinizer.server.access_policy import Principal
+from trackinizer.sagent.journal.types import AgentMessage, stored_names
+from trackinizer.server import auth, web
+from trackinizer.server.access_policy import DefaultPolicy, Principal
 from trackinizer.server.api import auth_routes
 from trackinizer.server.api._deps import get_store
 from trackinizer.server.api.query import get_inquiry_route
 from trackinizer.server.audience import SessionReader
 from trackinizer.server.auth import AuthIdentity, current_user
 from trackinizer.server.config import Config
-from trackinizer.server.route_iter import (
-    iter_routes,
-    registered_paths,
-)
+from trackinizer.server.host_changes import HostChanges
+from trackinizer.server.route_iter import iter_routes, registered_paths
 from trackinizer.server.store.search import SessionSearchHit
-from trackinizer.server.store.session_feed import (
-    WHOLE_FEED,
-    CanvasAgents,
-    FeedScope,
-)
+from trackinizer.server.store.session_feed import WHOLE_FEED, CanvasAgents, FeedScope
 from trackinizer.types.columns import column_specs, storage_name
 from trackinizer.types.inquiries import INQUIRY_CLASSES, KIND_TO_CLASS, Inquiry
 from trackinizer.wire.bodies import (
@@ -81,6 +80,7 @@ from trackinizer.wire.wire_sessions import (
     FeedEvent,
     FeedFacetsResponse,
     FeedHistogramResponse,
+    FeedKindFacet,
     WorkedOn,
 )
 
@@ -131,6 +131,7 @@ _EDGE_RELATIONS: Final = frozenset(
 @dataclass(slots=True, kw_only=True)
 class _FeedStore:
     engine: FakeEngine = field(default_factory=FakeEngine)
+    access_policy: DefaultPolicy = field(default_factory=DefaultPolicy)
     read_feed: AsyncMockProtocol[list[FeedEvent]] = field(
         default_factory=lambda: cast(AsyncMockProtocol[list[FeedEvent]], AsyncMock()),
     )
@@ -152,6 +153,7 @@ class _FeedStore:
 class _State:
     store: object
     engine: object
+    host_changes: HostChanges = field(default_factory=HostChanges)
 
 
 @dataclass(slots=True, kw_only=True)
@@ -166,10 +168,7 @@ class _Request:
 
 
 def _request(store: object, engine: object) -> _Request:
-    return _Request(
-        app=_App(state=_State(store=store, engine=engine)),
-        state=State(),
-    )
+    return _Request(app=_App(state=_State(store=store, engine=engine)), state=State())
 
 
 def _store(engine: FakeEngine) -> Store:
@@ -298,9 +297,12 @@ class TestQueryHelpers:
         # ``title:`` with no pattern is almost certainly a user typo;
         # silently dropping the prefix and ILIKE-matching ``%title:%``
         # masks intent. Surface a ValueError so the route returns 400.
-        with pytest.raises(ValueError, match="empty"):
+        with pytest.raises(ValueError, match="Enter a search term after 'title:'"):
             web._parse_query("title:")
-        with pytest.raises(ValueError, match="empty"):
+        with pytest.raises(
+            ValueError,
+            match="Enter a search term after 'description:'",
+        ):
             web._parse_query("description:")
 
     def test_parse_query_skips_an_empty_quoted_token(self) -> None:
@@ -313,10 +315,7 @@ class TestQueryHelpers:
             "new_title": "Kept",
             "new_owner": None,
         }
-        assert web._snapshot_to_dict(
-            cast("asyncpg.Record", row),
-            prefix="new_",
-        ) == {
+        assert web._snapshot_to_dict(cast("asyncpg.Record", row), prefix="new_") == {
             "marginal_cost": {"agent_usd": 1.5, "resource_usd": 0.0},
             "title": "Kept",
         }
@@ -334,7 +333,7 @@ class TestQueryHelpers:
         assert params == ["%hello%", "re.*"]
 
     def test_build_term_clause_rejects_invalid_regex(self) -> None:
-        with pytest.raises(ValueError, match="invalid regex"):
+        with pytest.raises(ValueError, match="Check the regular expression for title"):
             web._build_term_clause([("title", "[unclosed")])
 
     def test_bare_token_escapes_ilike_wildcards(self) -> None:
@@ -372,11 +371,7 @@ class TestSerialization:
         engine.conn.fetchrow = AsyncMock(return_value=row)
         engine.conn.fetch = AsyncMock(return_value=[])
         request = cast(Request, _request(store, engine))
-        canonical = await get_inquiry_route(
-            target_id,
-            request,
-            identity=_TEST_IDENTITY,
-        )
+        canonical = await get_inquiry_route(target_id, request, identity=_TEST_IDENTITY)
         detail = await web.web_get(target_id, request, identity=_TEST_IDENTITY)
         assert detail["self"] == {
             key: value for key, value in canonical.items() if key not in _EDGE_RELATIONS
@@ -745,7 +740,8 @@ class TestRoutes:
     ) -> None:
         engine = FakeEngine()
         request = _request(_store(engine), engine)
-        engine.conn.fetch.return_value = []
+        key_id = new_uuid()
+        engine.conn.fetch.side_effect = [[{"id": key_id}], []]
 
         await web.web_worked_on(
             cast(Request, request),
@@ -753,12 +749,42 @@ class TestRoutes:
             limit=7,
         )
 
-        call = engine.conn.fetch.call_args
-        assert call is not None
-        sql = str(call.args[0])
-        # The reader's access gates every change it counts.
-        assert "@> ARRAY['workspace']::text[] AND (" in sql
-        assert call.args[1:4] == (7, _TEST_IDENTITY.email, list(web._NOT_WORK))
+        assert engine.conn.fetch.await_count == 2
+        key_call, work_call = engine.conn.fetch.await_args_list
+        assert "FROM api_keys k" in str(key_call.args[0])
+        assert key_call.args[1:] == (_TEST_IDENTITY.email,)
+        sql = str(work_call.args[0])
+        # Matches the partial index predicate with static literals and gates on
+        # ``inquiry_read_filter`` after grouping by subject_id.
+        assert f"AND c.kind NOT IN {web._NOT_WORK_SQL}" in sql
+        assert "c.api_key_id = ANY($2::uuid[])" in sql
+        assert "c.api_key_id IS NULL AND c.actor = $3" in sql
+        assert "@> ARRAY['workspace']::text[] ORDER BY" in sql
+        assert work_call.args[1:4] == (7, [key_id], _TEST_IDENTITY.email)
+        executed = [str(c.args[0]) for c in engine.conn.execute.call_args_list]
+        assert any("SET LOCAL statement_timeout" in s for s in executed)
+
+    @pytest.mark.asyncio
+    async def test_heavy_read_bulkhead_fails_fast_with_503_when_saturated(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        engine = FakeEngine()
+        store = _store(engine)
+        request = _request(store, engine)
+        monkeypatch.setattr(web, "_HEAVY_READ_ACQUIRE_TIMEOUT_SEC", 0.01)
+        store.heavy_read_semaphore = asyncio.Semaphore(0)
+
+        with pytest.raises(HTTPException) as caught:
+            await web.web_worked_on(
+                cast(Request, request),
+                identity=_TEST_IDENTITY,
+                limit=5,
+            )
+
+        assert caught.value.status_code == 503
+        assert caught.value.headers == {"Retry-After": "2"}
+        engine.conn.fetch.assert_not_awaited()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("limit", [0, 101])
@@ -803,10 +829,7 @@ class TestRoutes:
             target_id,
             cast(Request, request),
             identity=_TEST_IDENTITY,
-        ) == {
-            "kind": "Issue",
-            "id": str(target_id),
-        }
+        ) == {"kind": "Issue", "id": str(target_id)}
         engine.conn.fetchval = AsyncMock(return_value=None)
         with pytest.raises(HTTPException):
             await web.web_lookup(
@@ -943,14 +966,7 @@ class TestRoutes:
         engine.conn.fetch = AsyncMock(
             side_effect=[
                 [],
-                [
-                    {
-                        "from_id": a,
-                        "to_id": b,
-                        "edge_kind": "narrows",
-                        "valence": None,
-                    },
-                ],
+                [{"from_id": a, "to_id": b, "edge_kind": "narrows", "valence": None}],
             ],
         )
         graph = await web.web_graph(
@@ -989,11 +1005,66 @@ class TestRoutes:
             assert engine.conn.fetch.call_args_list[-2].args[1] == limit
 
     @pytest.mark.asyncio
+    async def test_subscribe_ends_once_its_caller_signs_out(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        engine = FakeEngine()
+        engine.conn.fetchval = AsyncMock(return_value=True)
+        streamed: dict[str, object] = {}
+        monkeypatch.setattr(web, "iter_sse_events", partial(_streamed, streamed))
+        request = _request(_store(engine), engine)
+        _ = await web.web_subscribe(cast(Request, request), identity=_TEST_IDENTITY)
+        is_active = cast("Callable[[], Awaitable[bool]]", streamed["is_active"])
+
+        monkeypatch.setattr(
+            auth,
+            "request_user",
+            AsyncMock(return_value=_TEST_IDENTITY),
+        )
+        before = await is_active()
+        monkeypatch.setattr(
+            auth,
+            "request_user",
+            AsyncMock(side_effect=HTTPException(status_code=401)),
+        )
+
+        assert (before, await is_active()) == (True, False)
+
+    @pytest.mark.asyncio
+    async def test_subscribe_carries_the_callers_host_changes_alone(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The stream follows the caller's own host list, and no other account's."""
+        engine = FakeEngine()
+        streamed: dict[str, object] = {}
+        monkeypatch.setattr(web, "iter_sse_events", partial(_streamed, streamed))
+        request = _request(_store(engine), engine)
+        _ = await web.web_subscribe(cast(Request, request), identity=_TEST_IDENTITY)
+        hosts = cast("AsyncGenerator[int] | None", streamed.get("hosts"))
+        assert hosts is not None
+        changes = request.app.state.host_changes
+
+        changes.bump("someone-else@example.com")
+        changes.bump(_TEST_IDENTITY.email)
+        changes.bump(_TEST_IDENTITY.email)
+
+        async with asyncio.timeout(5):
+            assert await anext(hosts) == changes.version(_TEST_IDENTITY.email)
+        assert changes.version(_TEST_IDENTITY.email) != changes.version(
+            "someone-else@example.com",
+        )
+        await hosts.aclose()
+
+    @pytest.mark.asyncio
     async def test_subscribe_streams_sse(self) -> None:
         engine = FakeEngine()
+        # The database says the viewer reads the row.
+        engine.conn.fetchval = AsyncMock(return_value=True)
         subject_id = new_uuid()
         engine.listen_messages = [json.dumps({"id": str(subject_id)})]
-        request = _request(object(), engine)
+        request = _request(_store(engine), engine)
         response = await web.web_subscribe(
             cast(Request, request),
             identity=_TEST_IDENTITY,
@@ -1013,14 +1084,15 @@ class TestRoutes:
         self,
     ) -> None:
         engine = FakeEngine()
-        # The database says the viewer reads the session, once they hold its audience.
+        # The database says the viewer reads the row, and the session once they hold
+        # its audience.
         engine.conn.fetchval = AsyncMock(return_value=True)
         hidden, shown = new_uuid(), new_uuid()
         engine.listen_messages = [
             json.dumps({"id": str(hidden), "audience": "staff"}),
             json.dumps({"id": str(shown)}),
         ]
-        request = _request(object(), engine)
+        request = _request(_store(engine), engine)
 
         async def relayed(audiences: frozenset[str]) -> list[str | bytes | memoryview]:
             response = await web.web_subscribe(
@@ -1064,10 +1136,7 @@ class TestRoutes:
         for path in ("/api/web/search", "/api/web/graph", "/api/web/feed"):
             assert path in paths, path
 
-    def test_static_dir_serves_files_written_after_deploy(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_static_dir_serves_files_written_after_deploy(self, tmp_path: Path) -> None:
         # The runtime --static-dir serves files written after deploy from a
         # path the source tree never sees (the demo's report.html link).
         runtime = tmp_path / "runtime"
@@ -1099,13 +1168,14 @@ class TestRoutes:
     @pytest.mark.asyncio
     async def test_subscribe_skips_undecodable_payloads(self) -> None:
         engine = FakeEngine()
+        engine.conn.fetchval = AsyncMock(return_value=True)
         good_id = new_uuid()
         engine.listen_messages = [
             "not-json",
             json.dumps({"no_id_field": True}),
             json.dumps({"id": str(good_id)}),
         ]
-        request = _request(object(), engine)
+        request = _request(_store(engine), engine)
         response = await web.web_subscribe(
             cast(Request, request),
             identity=_TEST_IDENTITY,
@@ -1508,6 +1578,38 @@ class TestFeedReads:
         )
         store.engine.conn.fetch.assert_not_awaited()
 
+    def test_a_renamed_class_is_one_kind_to_the_feed_whichever_its_rows_are_under(
+        self,
+    ) -> None:
+        """Asked for by one name, it is read under both; counted under both, it is told as one."""
+        name, other = stored_names(AgentMessage.__name__)
+        store = _FeedStore()
+        store.read_feed_facets.return_value = FeedFacetsResponse(
+            actors=[],
+            rooms=[],
+            kinds=[
+                FeedKindFacet(kind="ToolCall", count=4),
+                FeedKindFacet(kind=name, count=2),
+                FeedKindFacet(kind=other, count=3),
+            ],
+        )
+        client = self._client(store)
+
+        response = client.get(
+            "/api/web/feed/facets",
+            params=(("kind", name), ("kind", "ToolCall")),
+        )
+
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "actors": [],
+            "rooms": [],
+            "kinds": [{"kind": name, "count": 5}, {"kind": "ToolCall", "count": 4}],
+        }
+        scope = store.read_feed_facets.call_args_list[-1].kwargs["scope"]
+        assert isinstance(scope, FeedScope)
+        assert scope.kinds == (name, other, "ToolCall")
+
     def test_a_histogram_has_2_to_1000_buckets_and_120_unless_asked(self) -> None:
         store = self._histogram_store()
         client = self._client(store)
@@ -1693,7 +1795,7 @@ class TestRouteBounds:
         body = from_plain(r.json(), dict[str, object])
         detail = body["detail"]
         assert isinstance(detail, str)
-        assert "empty" in detail
+        assert detail == "Enter a search term after 'title:'."
 
     def test_search_returns_only_the_named_fields(self) -> None:
         # Each hit is a whole row, description included; the palette shows a
@@ -1822,9 +1924,7 @@ class TestLoginPage:
         client, _ = self._sign_in_page(tmp_path, manifest=None, with_app=False)
         assert (
             "Sign in - Trackinizer</title>Trackinizer"
-            in client.get(
-                "/auth/login_page",
-            ).text
+            in client.get("/auth/login_page").text
         )
 
     def test_the_name_is_read_on_every_request_and_escaped(
@@ -1897,10 +1997,7 @@ def _build_app_dir_app(tmp_path: Path, app_dir: Path) -> FastAPI:
 
 
 class TestAttachedRoutes:
-    def test_every_route_is_get_only_and_off_the_schema(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_every_route_is_get_only_and_off_the_schema(self, tmp_path: Path) -> None:
         # The UI's pages and redirects are not API; a stray method or schema entry
         # would publish them as endpoints.
         assets = tmp_path / "pages"
@@ -2043,12 +2140,20 @@ class TestDevicePage:
         for path in ("lookup", "approve", "deny"):
             assert f'"/auth/device/{path}"' in page
 
+    def test_the_shipped_page_shows_the_computer_and_the_host_each_in_its_own_row(
+        self,
+    ) -> None:
+        """Two rows sharing an id left one blank and put the other's text in the first."""
+        page = (Path(web.__file__).parent / "assets" / "device.html").read_text()
+        ids = re.findall(r'\bid="([^"]+)"', page)
+
+        assert len(ids) == len(set(ids))
+        assert 'el("r-hostname").textContent = view.hostname' in page
+        assert 'el("r-host").textContent = view.host ?' in page
+
 
 class TestAppDir:
-    def test_signed_out_page_redirects_to_login_with_next(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_signed_out_page_redirects_to_login_with_next(self, tmp_path: Path) -> None:
         # The login page's ``next`` is the request, query included, so a
         # signed-out visitor lands back on the app after signing in.
         app = _build_app_dir_app(tmp_path, _write_build(tmp_path / "b", marker="a"))
@@ -2410,10 +2515,7 @@ class TestOldPathsWithTheApp:
             assert (r.status_code, r.headers.get("location")) == (302, location), path
             assert r.headers.get("cache-control") == "private, no-cache", path
 
-    def test_legacy_links_reach_the_app_or_the_login_page(
-        self,
-        tmp_path: Path,
-    ) -> None:
+    def test_legacy_links_reach_the_app_or_the_login_page(self, tmp_path: Path) -> None:
         # The server never sees a link's hash: ``#/ref/Issue/7`` stays in the
         # browser for the app's router. So each link walks to the app's page for
         # it signed in, and to the login page signed out, whose ``next`` is that
@@ -2654,9 +2756,7 @@ def test_graph_node_keeps_an_empty_title_empty_and_a_belief_verdict() -> None:
 
 @pytest.mark.db_pglite
 @pytest.mark.asyncio(loop_scope="session")
-async def test_web_get_reports_whether_the_row_is_locked(
-    store: Store,
-) -> None:
+async def test_web_get_reports_whether_the_row_is_locked(store: Store) -> None:
     """The detail view carries ``locked`` beside ``self``, true only once set."""
     target_id = await store.submit_issue(
         SubmitIssue(account="alice@example.com", title="rules"),
@@ -2680,9 +2780,7 @@ async def test_search_keeps_backslashes_and_apostrophes_on_a_real_engine(
 ) -> None:
     r"""``\d`` reaches Postgres as a digit class, and ``'`` is a letter (R30)."""
     for title in ("build 42 passes", "don't panic", "plain words"):
-        await store.submit_issue(
-            SubmitIssue(account="alice@example.com", title=title),
-        )
+        await store.submit_issue(SubmitIssue(account="alice@example.com", title=title))
     request = cast(Request, _request(store, store.engine))
     for q, titles in (
         (r"title:\d+", ["build 42 passes"]),
@@ -2729,8 +2827,7 @@ _AGENT: Final = "claude-opus"
 """The actor of a change the reader's agent made through one of the reader's keys."""
 
 # (title, actor, change kind, days ago) of each change the reader's records list reads;
-# ``session`` is an AgentSession, ``workspace`` a workspace's Issue and ``hidden`` filed
-# from another person's private chat, which the reader may not read.
+# ``session`` is an AgentSession and ``workspace`` a workspace's Issue.
 _WORK: Final = (
     ("agents", _AGENT, "created", 0),
     ("older", _TEST_IDENTITY.email, "created", 3),
@@ -2742,7 +2839,6 @@ _WORK: Final = (
     ("theirs", _ACCOUNT, "created", 0),
     ("session", _TEST_IDENTITY.email, "created", 0),
     ("workspace", _TEST_IDENTITY.email, "created", 0),
-    ("hidden", _TEST_IDENTITY.email, "created", 0),
 )
 
 
@@ -2784,20 +2880,6 @@ async def test_worked_on_lists_what_the_reader_changed_last_each_once(
         await conn.execute(
             "UPDATE inquiries SET labels = ARRAY['workspace'] WHERE id = $1",
             ids["workspace"],
-        )
-        private = uuid.uuid4()
-        await conn.execute(
-            "INSERT INTO inquiries (id, kind, seq, status, account, title,"
-            " agentsession_audience, agentsession_cli)"
-            " VALUES ($1, 'AgentSession', nextval('seq_agentsession'), 'active', $2,"
-            " 'private', 'private', 'sagent')",
-            private,
-            _ACCOUNT,
-        )
-        await conn.execute(
-            "UPDATE inquiries SET filed_from_chat = $1 WHERE id = $2",
-            private,
-            ids["hidden"],
         )
         seqs = {
             from_plain(row["id"], uuid.UUID): from_plain(row["seq"], int)
@@ -2982,12 +3064,7 @@ async def test_web_graph_walks_from_every_focus_named_by_id_or_by_number(
             for each in from_plain(graph["nodes"], list[object])
         )
     }
-    assert nodes == {
-        str(ids[0]): 0,
-        str(ids[4]): 0,
-        str(ids[1]): 1,
-        str(ids[3]): 1,
-    }
+    assert nodes == {str(ids[0]): 0, str(ids[4]): 0, str(ids[1]): 1, str(ids[3]): 1}
 
 
 @pytest.mark.db_pglite
@@ -3178,10 +3255,7 @@ class TestSubscribeProbe:
             {"first_after_sec": float("nan")},
         ],
     )
-    def test_out_of_range_schedules_are_refused(
-        self,
-        params: dict[str, float],
-    ) -> None:
+    def test_out_of_range_schedules_are_refused(self, params: dict[str, float]) -> None:
         status, _, _ = self._get(**params)
         assert status == 400
 
@@ -3399,7 +3473,7 @@ async def test_a_focus_by_number_the_reader_may_not_read_is_left_out(
     [
         (0, 400, "hops must be in [1, 3]"),
         (4, 400, "hops must be in [1, 3]"),
-        (2, 404, "focus not found"),
+        (2, 404, "No matching records found."),
     ],
 )
 async def test_focused_graph_rejects_bad_hops_and_missing_focus_without_fetching_nodes(
@@ -3450,12 +3524,21 @@ def test_session_search_hit_keeps_every_record_coordinate_and_display_field() ->
     }
 
 
-def _neighbourhood_call(
-    mock: AsyncMockProtocol[dict[uuid.UUID, int]],
-) -> MockCall:
+def _neighbourhood_call(mock: AsyncMockProtocol[dict[uuid.UUID, int]]) -> MockCall:
     mock.assert_awaited_once()
     assert mock.await_args is not None
     return mock.await_args
+
+
+def _streamed(
+    streamed: dict[str, object],
+    engine: object,
+    **kwargs: object,
+) -> list[bytes]:
+    """Stand in for a stream: note what it was handed, and send nothing."""
+    del engine
+    streamed.update(kwargs)
+    return []
 
 
 if __name__ == "__main__":

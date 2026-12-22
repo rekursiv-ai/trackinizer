@@ -152,10 +152,7 @@ class TestMetricQueryRequest:
         with pytest.raises(ValidationError):
             MetricQueryRequest(limit=MAX_LIST_LIMIT + 1)  # pyrefly: ignore[bad-argument-type] -- The negative test passes the out-of-range value under test.
 
-    @pytest.mark.parametrize(
-        "read_control",
-        [{"sort": "desc"}, {"limit": 1}],
-    )
+    @pytest.mark.parametrize("read_control", [{"sort": "desc"}, {"limit": 1}])
     def test_rejects_read_controls_on_write(
         self,
         read_control: dict[str, object],
@@ -211,10 +208,7 @@ class TestMetricRankRequest:
             ),
         ],
     )
-    def test_requires_exactly_one_selection(
-        self,
-        selection: dict[str, object],
-    ) -> None:
+    def test_requires_exactly_one_selection(self, selection: dict[str, object]) -> None:
         with pytest.raises(ValidationError, match="by experiment_ids or by filters"):
             MetricRankRequest.model_validate({"query": {}} | selection)
 
@@ -237,9 +231,7 @@ def test_rank_requires_exactly_one_experiment_selector(*, both: bool) -> None:
         "filters": [{"field": "title", "op": "is", "value": "run"}],
     }
     with pytest.raises(ValidationError, match="experiment_ids or by filters"):
-        MetricRankRequest.model_validate(
-            {"query": {}} | (selection if both else {}),
-        )
+        MetricRankRequest.model_validate({"query": {}} | (selection if both else {}))
 
 
 def test_rank_accepts_filter_selection_without_explicit_ids() -> None:

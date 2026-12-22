@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal, TypeAliasType, cast, get_args
 
+import math
+
 from trackinizer.sagent.model.context import ContextSize
 from trackinizer.sagent.model.cost import PriceCatalog, ServiceTier
 
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
 
 
 __all__ = [
+    "Compaction",
     "ModelCapability",
     "ModelLimits",
     "ModelSettingName",
@@ -37,27 +40,14 @@ __all__ = [
 ]
 
 
-type ThinkingEffort = Literal[
-    "none",
-    "min",
-    "low",
-    "medium",
-    "high",
-    "xhigh",
-    "max",
-]
+type ThinkingEffort = Literal["none", "min", "low", "medium", "high", "xhigh", "max"]
 
-type ThinkingBudget = Literal[
-    "none",
-    "auto",
-    "fixed",
-]
+type ThinkingBudget = Literal["none", "auto", "fixed"]
 
-type ThinkingOutput = Literal[
-    "none",
-    "text",
-    "redacted",
-]
+type ThinkingOutput = Literal["none", "text", "redacted"]
+
+type Compaction = Literal["bespoke", "provider"]
+"""Who summarizes a full context: sagent's own prompt, or the vendor's API."""
 
 type ModelSettingName = Literal[
     "thinking_effort",
@@ -66,21 +56,13 @@ type ModelSettingName = Literal[
     "service_tier",
     "cache_ttl_sec",
     "manage_context_server_side",
+    "compaction",
 ]
 """A ``ModelSettings`` field a model offers a choice of."""
 
-type SummaryKind = Literal[
-    "none",
-    "auto",
-    "concise",
-    "detailed",
-]
+type SummaryKind = Literal["none", "auto", "concise", "detailed"]
 
-type Permission = Literal[
-    "ask",
-    "accept_edits",
-    "bypass",
-]
+type Permission = Literal["ask", "accept_edits", "bypass"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -152,6 +134,7 @@ class ModelSettings:
     service_tier: ServiceTier = "auto"
     cache_ttl_sec: float = 0.0
     manage_context_server_side: bool = False
+    compaction: Compaction = "bespoke"
     context_size: ContextSize = field(default_factory=ContextSize)
     pruning: PruningPolicy | None = field(default_factory=PruningPolicy)
 
@@ -178,6 +161,8 @@ class ModelSettings:
                 return self.cache_ttl_sec
             case "manage_context_server_side":
                 return self.manage_context_server_side
+            case "compaction":
+                return self.compaction
 
     def with_value(self, name: ModelSettingName, value: object) -> ModelSettings:
         """Return these settings with ``value`` chosen on ``name``; unchecked.
@@ -209,6 +194,8 @@ class ModelSettings:
                 return replace(self, cache_ttl_sec=float(value))
             case "manage_context_server_side" if isinstance(value, bool):
                 return replace(self, manage_context_server_side=value)
+            case "compaction" if value in literal_members(Compaction):
+                return replace(self, compaction=cast(Compaction, value))
             case _:
                 raise ValueError(f"{name}={value!r} is no choice")
 
@@ -227,6 +214,7 @@ class ModelCapability:
     service_tier: frozenset[ServiceTier] = frozenset({"auto", "default"})
     manage_context_server_side: frozenset[bool] = frozenset({False, True})
     cache_ttl_sec: frozenset[float] = frozenset({0.0})
+    compaction: frozenset[Compaction] = frozenset({"bespoke"})
     default: ModelSettings = field(default_factory=ModelSettings)
 
     model_id: str = ""
@@ -246,6 +234,11 @@ class ModelCapability:
 
     retries_internally: bool = False
     account_auth: bool = False
+    keeps_user_turns_apart: bool = False
+    """Whether the API keeps adjacent user turns apart instead of joining them."""
+
+    max_held_call_sec: float = math.inf
+    """How long its transport holds one tool call; infinite when it has no limit."""
 
     def check(self, settings: ModelSettings) -> None:
         """Raise unless this model offers every choice in ``settings``, its size too.
@@ -299,6 +292,8 @@ class ModelCapability:
                 return tuple(sorted(self.cache_ttl_sec))
             case "manage_context_server_side":
                 return tuple(sorted(self.manage_context_server_side))
+            case "compaction":
+                return _ladder(self.compaction, literal_members(Compaction))
 
     def parse_value(self, name: ModelSettingName, text: str) -> object:
         """Return the value this model offers on ``name`` that ``text`` types.
@@ -348,12 +343,7 @@ class ModelCapability:
             settings = settings.with_value(name, value)
         return self._settled(settings, chosen=choices.keys())
 
-    def fit(
-        self,
-        settings: ModelSettings,
-        *,
-        was: ModelCapability,
-    ) -> ModelSettings:
+    def fit(self, settings: ModelSettings, *, was: ModelCapability) -> ModelSettings:
         """Return ``settings`` as this model takes them.
 
         Each choice this model offers is kept, the rest are its defaults; what
@@ -402,6 +392,7 @@ class ModelCapability:
                 self.manage_context_server_side,
                 d.manage_context_server_side,
             ),
+            compaction=_kept(settings.compaction, self.compaction, d.compaction),
             context_size=self.prices[size.context_name if named else size.tokens],
             pruning=settings.pruning,
         )

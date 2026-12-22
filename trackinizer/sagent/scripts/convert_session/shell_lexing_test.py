@@ -15,26 +15,26 @@ from __future__ import annotations
 
 import pytest
 
-from trackinizer.sagent.scripts.convert_session.shell_results import (
-    lift_shell_result,
-    rewrite_shell_source,
-)
-from trackinizer.sagent.scripts.convert_session.udiff import render_udiff
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     BashResult,
     EditResult,
     LineSpan,
     ReadResult,
     Splice,
-    ToolResult,
+    ToolMessage,
     WriteResult,
 )
+from trackinizer.sagent.scripts.convert_session.shell_results import (
+    lift_shell_result,
+    rewrite_shell_source,
+)
+from trackinizer.sagent.scripts.convert_session.udiff import render_udiff
 
 
-def _lift(script: str, *, stdout: str = "", exit_code: int = 0) -> ToolResult | None:
+def _lift(script: str, *, stdout: str = "", exit_code: int = 0) -> ToolMessage | None:
     """Lift one script as a provider would have recorded it."""
     return lift_shell_result(
-        ToolResult(
+        ToolMessage(
             call_id="c1",
             state="done",
             stdout=(stdout,) if stdout else (),
@@ -46,7 +46,7 @@ def _lift(script: str, *, stdout: str = "", exit_code: int = 0) -> ToolResult | 
     )
 
 
-def _typed_result[T](result: ToolResult | None, kind: type[T]) -> T:
+def _typed_result[T](result: ToolMessage | None, kind: type[T]) -> T:
     """Return ``result.result`` after asserting it is an instance of ``kind``."""
     assert result is not None
     tool_result = result.result
@@ -140,11 +140,7 @@ def test_a_write_row_lifts(script: str, path: str, content: str) -> None:
         # which leaves ``x\nhi`` -- so the rendered line carries none either.
         ("printf hi >> a.txt", "a.txt", "+hi"),
         # An inline patch carries the diff itself.
-        (
-            "patch a.txt << 'EOF'\n-old\n+new\nEOF\n",
-            "a.txt",
-            "-old\n+new\n",
-        ),
+        ("patch a.txt << 'EOF'\n-old\n+new\nEOF\n", "a.txt", "-old\n+new\n"),
         # A rewrite states no diff: the file's new bytes were never printed.
         ("sed -i s/a/b/ a.txt", "a.txt", None),
         ("sed -i 's/a/b/g' a.txt", "a.txt", None),
@@ -393,7 +389,7 @@ def test_a_write_lifts_from_a_heredoc_body_only() -> None:
 )
 def test_a_failed_command_lifts_nothing(exit_code: int, succeeded: bool | None) -> None:
     """A command that failed changed nothing, whatever it was going to do."""
-    shell = ToolResult(
+    shell = ToolMessage(
         call_id="c1",
         state="done",
         result=BashResult(

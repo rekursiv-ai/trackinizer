@@ -28,6 +28,7 @@ from treekle import from_plain
 from trackinizer.addons.embedding.model import Embedder
 from trackinizer.addons.embedding.units import Settings
 from trackinizer.server.notify import tx
+from trackinizer.server.regex_timeout import apply_regex_statement_timeout
 from trackinizer.server.store.search import VectorHit
 from trackinizer.server.values import vec_to_text, vetted_sql
 
@@ -62,7 +63,7 @@ class Nearest:
         self,
         engine: DatabaseEngine,
         *,
-        query: str,
+        query: str | UUID,
         kept: Kept,
         filtered: bool,
         limit: int,
@@ -72,21 +73,38 @@ class Nearest:
         Args:
           engine: The server's database; a connection is taken only once the query
             is embedded.
-          query: The search text.
+          query: The search text. Or an owner: then the query is its own newest
+            vector that ``kept`` keeps, nothing is embedded, and no unit of its
+            own is a hit.
           kept: The reader's and scope's test.
           filtered: ``kept`` may drop many candidates, so keep the index offering
             them until ``limit`` pass.
           limit: The most units to return.
 
         Returns:
-          hits: Nearest first; ``None`` while the model is not loaded.
+          hits: Nearest first; none for an owner with no vector ``kept`` keeps;
+            ``None`` while the model is not loaded.
 
         """
         if not self.loaded.is_set():
             return None
-        params: list[object] = [vec_to_text(await self.model.embed_query(query)), limit]
-        sql = _sql(self.settings, kept(params))
+        embedded = (
+            None
+            if isinstance(query, UUID)
+            else vec_to_text(await self.model.embed_query(query))
+        )
+        params: list[object]
         async with engine.acquire() as conn:
+            if isinstance(query, UUID):
+                vector = await _newest(conn, self.settings, owner_id=query, kept=kept)
+                if vector is None:
+                    return []
+                params = [vector, limit, query]
+                test = vetted_sql("v.owner_id <> $3 AND ", kept(params))
+            else:
+                params = [embedded, limit]
+                test = kept(params)
+            sql = _sql(self.settings, test)
             scan = await _scan(engine, conn, filtered=filtered)
             rows = await _nearest(conn, sql, params, limit=limit, scan=scan)
         return [
@@ -110,17 +128,21 @@ async def ensure_index(conn: Conn, settings: Settings) -> None:
 
     """
     key, dim = _checked(settings)
-    await conn.execute(
-        vetted_sql(
-            "CREATE INDEX IF NOT EXISTS vectors_hnsw_",
-            key,
-            " ON embedding.vectors USING hnsw ((embedding::halfvec(",
-            dim,
-            ")) halfvec_cosine_ops) WHERE settings = '",
-            key,
-            "'",
-        ),
-    )
+    # Building an HNSW index over a large vector table can exceed the server's
+    # default interactive statement timeout; opt out for this DDL transaction.
+    async with tx(conn):
+        await conn.execute("SET LOCAL statement_timeout = 0")
+        await conn.execute(
+            vetted_sql(
+                "CREATE INDEX IF NOT EXISTS vectors_hnsw_",
+                key,
+                " ON embedding.vectors USING hnsw ((embedding::halfvec(",
+                dim,
+                ")) halfvec_cosine_ops) WHERE settings = '",
+                key,
+                "'",
+            ),
+        )
 
 
 async def drop_other_indexes(conn: Conn, settings: Settings) -> None:
@@ -196,6 +218,35 @@ def _sql(settings: Settings, test: str) -> str:
     )
 
 
+# The newest is the last chunk of the last record: what the owner said last.
+# Audience: gated -- ``kept`` is the reader's test, applied to the owner asked about.
+async def _newest(
+    conn: Conn,
+    settings: Settings,
+    *,
+    owner_id: UUID,
+    kept: Kept,
+) -> str | None:
+    """Return ``owner_id``'s newest vector that ``kept`` keeps, as text; ``None`` for none."""
+    key, _dim = _checked(settings)
+    params: list[object] = [owner_id]
+    async with tx(conn):
+        await apply_regex_statement_timeout(conn)
+        vector = await conn.fetchval(
+            vetted_sql(
+                "SELECT v.embedding::text FROM embedding.vectors v "
+                "WHERE v.owner_id = $1 AND v.settings = '",
+                key,
+                "' AND (SELECT ",
+                kept(params),
+                " FROM inquiries i WHERE i.id = v.owner_id) "
+                "ORDER BY v.part DESC, v.idx DESC, v.chunk DESC LIMIT 1",
+            ),
+            *params,
+        )
+    return None if vector is None else from_plain(vector, str)
+
+
 async def _scan(engine: DatabaseEngine, conn: Conn, *, filtered: bool) -> _Scan:
     """Choose how the arm keeps ``limit`` hits against what its test drops."""
     if not filtered:
@@ -213,9 +264,10 @@ async def _scan(engine: DatabaseEngine, conn: Conn, *, filtered: bool) -> _Scan:
     return "iterative" if known else "widening"
 
 
-# Both scans run in a transaction and set only for it, never for the connection: the
-# PGlite connection is the only one there is, and a pooled one serves other queries
-# next, which a setting left behind would change.
+# Every scan runs in a transaction with ``statement_timeout`` and any scan option set
+# locally for it, never for the connection: the PGlite connection is the only one there
+# is, a pooled one serves other queries next, and a selective HNSW scan must not pin a
+# pool slot without bound.
 async def _nearest(
     conn: Conn,
     sql: str,
@@ -225,15 +277,15 @@ async def _nearest(
     scan: _Scan,
 ) -> list[Record]:
     """Run the arm's query, with the index kept offering candidates as ``scan`` says."""
-    match scan:
-        case "plain":
-            return await conn.fetch(sql, *params)
-        case "iterative":
-            async with tx(conn):
+    async with tx(conn):
+        await apply_regex_statement_timeout(conn)
+        match scan:
+            case "plain":
+                return await conn.fetch(sql, *params)
+            case "iterative":
                 await conn.execute("SET LOCAL hnsw.iterative_scan = strict_order")
                 return await conn.fetch(sql, *params)
-        case "widening":
-            async with tx(conn):
+            case "widening":
                 return await _widened(conn, sql, params, limit=limit)
 
 

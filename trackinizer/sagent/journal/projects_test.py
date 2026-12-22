@@ -14,9 +14,9 @@ from treekle import json_dumps
 import pytest
 
 from trackinizer.lib.userdirs import data_dir
-from trackinizer.sagent.session import projects
-from trackinizer.sagent.session.jsonl import read_record
-from trackinizer.sagent.session.projects import (
+from trackinizer.sagent.journal import projects
+from trackinizer.sagent.journal.jsonl import read_record
+from trackinizer.sagent.journal.projects import (
     child_journal,
     cwd_slug,
     find_sessions,
@@ -31,21 +31,17 @@ from trackinizer.sagent.session.projects import (
     spawner_journal,
     unused_session_path,
 )
-from trackinizer.sagent.session.types import (
+from trackinizer.sagent.journal.types import (
     Attachment,
     ContextClear,
+    SessionContext,
     SessionRecord,
-    TurnContext,
     UserMessage,
     record_classes,
 )
 
 
-def _journal(
-    directory: Path,
-    *records: SessionRecord,
-    mtime: float = 1_000.0,
-) -> Path:
+def _journal(directory: Path, *records: SessionRecord, mtime: float = 1_000.0) -> Path:
     """Write ``records`` as the journal of the session ``directory``."""
     path = directory / "session.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -244,12 +240,12 @@ def test_a_listing_reads_title_model_and_record_count(tmp_path: Path) -> None:
     _journal(
         tmp_path / "abc123000000",
         ContextClear(),
-        TurnContext(model="first"),
+        SessionContext(model="first"),
         UserMessage(content="   "),
         UserMessage(content="  fix\n  the   bug "),
         UserMessage(content="later"),
-        TurnContext(model="last"),
-        TurnContext(cwd="/w"),
+        SessionContext(model="last"),
+        SessionContext(cwd=Path("/w")),
     )
     (info,) = list_sessions(tmp_path)
     assert info.id == "abc123000000"
@@ -281,12 +277,12 @@ def test_a_listing_parses_no_window_s_snapshot(
 ) -> None:
     """A snapshot holds a whole window's history; one journal held 318 of them."""
     snapshot = ContextClear(
-        history=(UserMessage(content="old"), TurnContext(model="older")),
+        history=(UserMessage(content="old"), SessionContext(model="older")),
     )
     _journal(
         tmp_path / "000000000001",
         snapshot,
-        TurnContext(model="m"),
+        SessionContext(model="m"),
         UserMessage(content="a"),
         snapshot,
         UserMessage(content="b"),
@@ -347,10 +343,7 @@ def test_a_project_holding_a_log_of_its_own_still_lists_its_sessions(
 
 @pytest.mark.parametrize(
     "name",
-    [
-        "1a15f1ee9d88",
-        "1a15f1ee9d881a15f1ee9d881a15f1ee",
-    ],
+    ["1a15f1ee9d88", "1a15f1ee9d881a15f1ee9d881a15f1ee"],
     ids=["twelve", "thirty-two"],
 )
 def test_a_session_is_a_directory_named_by_its_id(tmp_path: Path, name: str) -> None:
@@ -486,9 +479,7 @@ def test_find_reads_no_journal_past_its_limit(
         return peek(path, mtime=mtime)
 
     monkeypatch.setattr(projects, "_peek", counting)
-    assert [s.id for s in find_sessions("", root=tmp_path, limit=1)] == [
-        "000000000003",
-    ]
+    assert [s.id for s in find_sessions("", root=tmp_path, limit=1)] == ["000000000003"]
     assert peeked == ["000000000003"]
     peeked.clear()
     assert [s.id for s in find_sessions("0000000000", root=tmp_path, limit=3)] == [
@@ -623,9 +614,7 @@ def test_a_git_file_that_points_nowhere_roots_its_own_directory(
     assert repo_root(tmp_path) == tmp_path.resolve()
 
 
-def test_memories_kept_per_directory_fold_into_their_repository(
-    tmp_path: Path,
-) -> None:
+def test_memories_kept_per_directory_fold_into_their_repository(tmp_path: Path) -> None:
     repo, projects = _repository(tmp_path / "repo"), tmp_path / "projects"
     store = _store(repo, root=projects, name="role", body="Leads.\n")
     sub = _store(repo / "a" / "b", root=projects, name="testing", body="Use pytest.\n")
@@ -699,10 +688,7 @@ def test_only_the_repository_s_own_directories_fold_into_it(tmp_path: Path) -> N
     merge_legacy_memories(outer, root=projects)
     assert sorted(
         p.name for p in (project_dir(outer, root=projects) / "memory").iterdir()
-    ) == [
-        ".legacy-migrated",
-        "MEMORY.md",
-    ]
+    ) == [".legacy-migrated", "MEMORY.md"]
 
 
 def test_an_index_that_cannot_be_read_folds_as_none(tmp_path: Path) -> None:

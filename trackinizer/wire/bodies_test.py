@@ -397,11 +397,7 @@ class TestSubmitAgentSessionBackfill:
             "2020-01-01T22:04:05-05:00",
         ],
     )
-    def test_chat_backfill_is_rejected(
-        self,
-        cli_session_id: str,
-        created: str,
-    ) -> None:
+    def test_chat_backfill_is_rejected(self, cli_session_id: str, created: str) -> None:
         with pytest.raises(ValidationError, match="science chat sessions"):
             SubmitAgentSession.model_validate(
                 {"title": "chat", "cli_session_id": cli_session_id, "created": created},
@@ -436,10 +432,7 @@ class TestSubmitAgentSessionBackfill:
         cli_session_id: str,
         explicit_null: bool,
     ) -> None:
-        fields: dict[str, object] = {
-            "title": "chat",
-            "cli_session_id": cli_session_id,
-        }
+        fields: dict[str, object] = {"title": "chat", "cli_session_id": cli_session_id}
         if explicit_null:
             fields["created"] = None
         body = SubmitAgentSession.model_validate(fields)
@@ -627,6 +620,7 @@ class TestBlankIdentities:
         with pytest.raises(ValidationError, match="account must be non-empty"):
             SubmitIssue(title="x", account=" ")
         assert SubmitIssue(title="x").account is None
+        assert SubmitIssue(title="x", account="ada").account == "ada"
 
     @pytest.mark.parametrize(
         "body",
@@ -693,7 +687,7 @@ class TestFieldBodies:
         # write (REV-OPUS-04).
         body = {
             "value": "x",
-            "expcted": "active",  # codespell:ignore expcted -- deliberate typo of 'expected'.
+            "expcted": "active",  # spellchecker:disable-line -- deliberate typo of 'expected'.
             "actor": "alice",
         }
         with pytest.raises(ValidationError):

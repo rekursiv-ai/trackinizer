@@ -28,7 +28,13 @@ from trackinizer.sagent.providers import (
     anthropic,
     table as provider_table,
 )
-from trackinizer.sagent.providers.table import HasModels, ModelTable, ModelTags, models
+from trackinizer.sagent.providers.table import (
+    HasModels,
+    ModelTable,
+    ModelTags,
+    models,
+    tag_words,
+)
 
 
 if TYPE_CHECKING:
@@ -201,6 +207,24 @@ def test_an_unversioned_id_is_an_exact_name_only() -> None:
     assert table["local-model"].model_id == "local-model"
     assert table["local-model-b"].model_id == "local-model-b"
     assert "local" not in table
+    # ``neon-preview`` spells the family but no version: ``neon`` is Neon 4.0.
+    named = ModelTable(rows=(_row("neon-preview"), _row("neon-4.0")))
+    assert named["neon"].model_id == "neon-4.0"
+
+
+def test_tag_words_are_each_word_a_model_line_reads_as_its_kind() -> None:
+    """Every word parses back to its kind; the old spellings are left out."""
+    words = tag_words()
+    assert set(words) == {"size", "effort", "tier"}
+    assert "fast" in words["tier"]
+    assert "large" not in words["size"]
+    assert "high" not in words["effort"]
+    for word in words["size"]:
+        assert ModelTags.parse(f"opus+{word}").context == word
+    for word in words["effort"]:
+        assert ModelTags.parse(f"opus+{word}").effort is not None
+    for word in words["tier"]:
+        assert ModelTags.parse(f"opus+{word}").service_tier is not None
 
 
 def test_best_and_everyday_fall_back_to_the_default() -> None:
@@ -454,10 +478,7 @@ def test_a_line_parses_back_to_its_tags(tags: ModelTags) -> None:
             ),
             "anthropic/opus-5.5+fullcontext+medthink",
         ),
-        (
-            ModelTags(model="opus", effort="none"),
-            "opus+nothink",  # codespell:ignore nothink
-        ),
+        (ModelTags(model="opus", effort="none"), "opus+nothink"),
         (
             ModelTags(model="opus", context=258_000, service_tier="priority"),
             "opus+258k+priority",
@@ -505,7 +526,7 @@ def test_the_name_is_the_model_and_its_size() -> None:
             "opus speed=1",
             (
                 "speed is no choice; give budget, output, cache_ttl_sec,"
-                " manage_context_server_side"
+                " manage_context_server_side, compaction"
             ),
         ),
     ],
@@ -528,9 +549,9 @@ def test_settings_name_their_size_their_effort_and_only_choices_made() -> None:
         str(ModelTags.from_settings(row, counted, provider="vendor", account="work")),
     ]
     assert lines == [
-        "opus-4.8+fullcontext+nothink",  # codespell:ignore nothink
-        "vendor/opus-4.8+smallcontext+nothink",  # codespell:ignore nothink
-        "work@vendor/opus-4.8+100k+nothink",  # codespell:ignore nothink
+        "opus-4.8+fullcontext+nothink",
+        "vendor/opus-4.8+smallcontext+nothink",
+        "work@vendor/opus-4.8+100k+nothink",
     ]
 
 
@@ -550,15 +571,8 @@ def _write(
     extra: Mapping[str, object] = MappingProxyType({}),
 ) -> Path:
     """Write a catalog whose reference supplies one window and every axis."""
-    reference = {
-        "limits": {"max_request_tokens": 1000},
-        "thinking": _THINKING,
-    }
-    served = {
-        "sends": list(model_setting_names()),
-        "models": {str(model["model_id"]): None for model in models},
-        **vendor,
-    }
+    reference = {"limits": {"max_request_tokens": 1000}, "thinking": _THINKING}
+    served = {"sends": list(model_setting_names()), **vendor}
     document = {
         "reference": reference,
         "models": list(models),
@@ -597,6 +611,129 @@ def test_tokenizer_inherits_profile_and_model_override(tmp_path: Path) -> None:
     table = _load(path)
     assert table["base"].tokenizer == "common"
     assert table["override"].tokenizer == "own"
+
+
+def test_a_section_s_tiers_are_offered_where_each_model_prices_them(
+    tmp_path: Path,
+) -> None:
+    """The section's tiers are what its provider sends; a model prices its own."""
+    priority = dict(_FREE) | {"service_tier": "priority"}
+    path = _write(
+        tmp_path / "x.yaml",
+        _model("both-1.0", prices=[dict(_FREE), priority]),
+        _model("auto-1.0"),
+        vendor={"service_tier": ["auto", "priority"]},
+    )
+    table = _load(path)
+    assert table["both-1.0"].service_tier == {"auto", "priority"}
+    assert table["auto-1.0"].service_tier == {"auto"}
+
+
+def test_a_section_s_tiers_a_model_prices_none_of_refuse_it(tmp_path: Path) -> None:
+    flex = dict(_FREE) | {"service_tier": "flex"}
+    path = _write(
+        tmp_path / "x.yaml",
+        _model(prices=[flex]),
+        vendor={"service_tier": ["auto", "priority"]},
+    )
+    with pytest.raises(
+        ValueError,
+        match=_exactly(
+            "Model 'example-1.0' offers none of the service_tier section"
+            " 'vendor' allows: ['auto', 'priority'].",
+        ),
+    ):
+        _load(path)
+
+
+@pytest.mark.parametrize(
+    ("offers", "allows", "name", "offered"),
+    [
+        (
+            {"thinking": _THINKING},
+            {"thinking": {"output": ["none", "text"]}},
+            "thinking_output",
+            {"none"},
+        ),
+        (
+            {"manage_context_server_side": [False]},
+            {"manage_context_server_side": [False, True]},
+            "manage_context_server_side",
+            {False},
+        ),
+        (
+            {"compaction": ["bespoke"]},
+            {"compaction": ["bespoke", "provider"]},
+            "compaction",
+            {"bespoke"},
+        ),
+    ],
+    ids=["thinking", "manage_context_server_side", "compaction"],
+)
+def test_a_model_offers_what_it_has_of_what_its_section_allows(
+    tmp_path: Path,
+    offers: dict[str, object],
+    allows: dict[str, object],
+    name: ModelSettingName,
+    offered: set[object],
+) -> None:
+    path = _write(tmp_path / "x.yaml", _model() | offers, vendor=allows)
+    assert set(_load(path)["example"].values(name)) == offered
+
+
+@pytest.mark.parametrize(
+    ("offers", "allows", "message"),
+    [
+        (
+            {"thinking": _THINKING},
+            {"thinking": {"effort": ["low"]}},
+            "the thinking effort section 'vendor' allows: ['low']",
+        ),
+        (
+            {"thinking": _THINKING},
+            {"thinking": {"budget": ["auto"]}},
+            "the thinking budget section 'vendor' allows: ['auto']",
+        ),
+        (
+            {"thinking": _THINKING},
+            {"thinking": {"output": ["text"]}},
+            "the thinking output section 'vendor' allows: ['text']",
+        ),
+        (
+            {"manage_context_server_side": [False]},
+            {"manage_context_server_side": [True]},
+            "the manage_context_server_side section 'vendor' allows: [True]",
+        ),
+        (
+            {"compaction": ["bespoke"]},
+            {"compaction": ["provider"]},
+            "the compaction section 'vendor' allows: ['provider']",
+        ),
+    ],
+    ids=["effort", "budget", "output", "manage_context_server_side", "compaction"],
+)
+def test_a_section_allowing_none_of_what_a_model_offers_refuses_it(
+    tmp_path: Path,
+    offers: dict[str, object],
+    allows: dict[str, object],
+    message: str,
+) -> None:
+    path = _write(tmp_path / "x.yaml", _model() | offers, vendor=allows)
+    with pytest.raises(
+        ValueError,
+        match=_exactly(f"Model 'example-1.0' offers none of {message}."),
+    ):
+        _load(path)
+
+
+def test_a_section_s_cache_lifetime_replaces_the_model_s(tmp_path: Path) -> None:
+    """A cache lasts as long as its provider keeps it, which no model offers."""
+    path = _write(
+        tmp_path / "x.yaml",
+        _model(cache_ttl_sec=[300.0]),
+        vendor={"cache_ttl_sec": [600.0]},
+    )
+    assert _load(path)["example"].cache_ttl_sec == {600.0}
 
 
 def test_a_setting_the_provider_does_not_send_offers_only_its_default(
@@ -638,7 +775,7 @@ reference:
   thinking: {effort: [none], budget: [none], output: [none]}
 profiles:
   base:
-    knowledge_cutoff: '2025-05'
+    knowledge_cutoff: '2025-05-01'
     thinking: {effort: [none, high], budget: [none, auto], output: [none, text]}
 models:
   - model_id: example-1.0
@@ -664,20 +801,20 @@ providers:
     sends: [thinking_effort, thinking_budget, thinking_output, service_tier,
             cache_ttl_sec, manage_context_server_side]
     retries_internally: true
+    keeps_user_turns_apart: true
+    max_held_call_sec: 100.0
     thinking: {effort: [none, low]}
     models:
       example-1.0: {account_auth: true}
 """)
     table = _load(path)
-    assert list(table) == [
-        "example-1.0",
-    ]  # A model the section does not list is not served.
+    assert list(table) == ["example-1.0", "unserved-1.0"]
     row = table["default"]
     assert row.wire_model_id == "vendor-example"
     assert row.approx_chars_per_token == 3.5
-    assert row.knowledge_cutoff == "2025-05"
+    assert row.knowledge_cutoff == "2025-05-01"
     assert row.limits.max_request_tokens == 1000
-    # The section's ``thinking`` replaces only the axes it names.
+    # The section's ``thinking`` narrows only the axes it names.
     assert (row.thinking_effort, row.thinking_budget, row.thinking_output) == (
         {"none", "low"},
         {"none", "auto"},
@@ -687,6 +824,8 @@ providers:
     assert row.thinking_off_max_effort == "low"
     assert row.retries_internally
     assert row.account_auth
+    assert row.keeps_user_turns_apart
+    assert row.max_held_call_sec == 100.0
     assert row.service_tier == {"auto", "default", "priority"}
     assert row.prices.window == 1000
     # A card applies to prompts past its threshold, up to the next card's.
@@ -697,10 +836,11 @@ providers:
             cache_read=0.1,
             tokens_per_unit=1000,
         ),
-        PriceCondition(
-            service_tier="priority",
-            token_size_range=(0, 101),
-        ): TokenPrice(request=2.0, response=4.0, cache_read=0.2),
+        PriceCondition(service_tier="priority", token_size_range=(0, 101)): TokenPrice(
+            request=2.0,
+            response=4.0,
+            cache_read=0.2,
+        ),
         PriceCondition(
             service_tier="priority",
             token_size_range=(101, math.inf),
@@ -783,21 +923,19 @@ def test_a_limit_a_profile_adds_must_be_restated_by_the_model(tmp_path: Path) ->
         _load(path)
 
 
-@pytest.mark.parametrize("cutoff", ["2025-05", "2026-05-18"])
-def test_a_cutoff_is_iso_at_the_precision_the_vendor_publishes(
-    tmp_path: Path,
-    cutoff: str,
-) -> None:
-    path = _write(tmp_path / "x.yaml", _model() | {"knowledge_cutoff": cutoff})
-    assert _load(path)["example"].knowledge_cutoff == cutoff
+def test_a_cutoff_is_an_iso_date(tmp_path: Path) -> None:
+    path = _write(tmp_path / "x.yaml", _model() | {"knowledge_cutoff": "2026-05-18"})
+    assert _load(path)["example"].knowledge_cutoff == "2026-05-18"
 
 
-@pytest.mark.parametrize("cutoff", ["May 2025", "2025-13", "2026-02-30", "2025"])
+@pytest.mark.parametrize(
+    "cutoff",
+    ["May 2025", "2025-05", "2025-13-01", "2026-02-30", "2025"],
+)
 def test_a_cutoff_in_any_other_form_is_refused(tmp_path: Path, cutoff: str) -> None:
     path = _write(tmp_path / "x.yaml", _model() | {"knowledge_cutoff": cutoff})
     message = (
-        f"Model 'example-1.0' has knowledge_cutoff {cutoff!r};"
-        " write it as YYYY-MM or YYYY-MM-DD."
+        f"Model 'example-1.0' has knowledge_cutoff {cutoff!r}; write it as YYYY-MM-DD."
     )
     with pytest.raises(ValueError, match=_exactly(message)):
         _load(path)
@@ -903,6 +1041,40 @@ def test_a_default_cache_lifetime_is_what_a_bare_id_starts_at(
         vendor={"cache_ttl_sec": [300.0, 3600.0], **given},
     )
     assert _load(path)["example"].default.cache_ttl_sec == ttl
+
+
+@pytest.mark.parametrize(
+    ("offered", "default", "starts"),
+    [
+        (None, None, "bespoke"),
+        (["bespoke", "provider"], None, "bespoke"),
+        (["bespoke", "provider"], "provider", "provider"),
+        (["provider"], None, "provider"),
+    ],
+    ids=["unstated", "both-unset", "both-provider", "provider-only"],
+)
+def test_a_section_says_how_it_compacts_and_how_a_bare_id_starts(
+    tmp_path: Path,
+    offered: list[str] | None,
+    default: str | None,
+    starts: str,
+) -> None:
+    given: dict[str, object] = {} if offered is None else {"compaction": offered}
+    if default is not None:
+        given["compaction_default"] = default
+    both = ["bespoke", "provider"]
+    path = _write(tmp_path / "x.yaml", _model(compaction=both), vendor=given)
+    row = _load(path)["example"]
+    assert row.compaction == frozenset(offered or both)
+    assert row.default.compaction == starts
+
+
+def test_a_compaction_choice_reads_back_from_a_model_line() -> None:
+    row = replace(_row(), compaction=frozenset({"bespoke", "provider"}))
+    chosen = replace(row.default, compaction="provider")
+    tags = ModelTags.from_settings(row, chosen)
+    assert dict(tags.choices) == {"compaction": "provider"}
+    assert ModelTags.parse(str(tags)).choices == tags.choices
 
 
 @pytest.mark.parametrize(
@@ -1235,8 +1407,8 @@ def test_a_document_the_strict_loader_refuses_names_file_and_line(
         ("models: []", "no section 'vendor'"),
         ("models: []\nproviders: {vendor: {}}", "does not say what it sends"),
         (
-            "models: []\nproviders: {vendor: {sends: [], models: {ghost-1.0: }}}",
-            r"lists unknown models: \['ghost-1.0'\]",
+            "models: []\nproviders: {vendor: {sends: [], models: {ghost-1.0: {}}}}",
+            r"overrides unknown models: \['ghost-1.0'\]",
         ),
     ],
 )
@@ -1261,24 +1433,62 @@ def test_a_section_naming_an_unknown_thinking_axis_is_rejected(tmp_path: Path) -
         _load(path)
 
 
-def test_a_section_serves_the_models_another_names_by_anchor(tmp_path: Path) -> None:
-    """One list, so a model added to one section's is served by both."""
+def test_every_section_serves_every_model(tmp_path: Path) -> None:
+    """One list: a model added to the document reaches every section unasked."""
     path = tmp_path / "x.yaml"
+    row = (
+        "prices: [{request: 0, response: 0, cache_write: 0, cache_write_1h: 0,"
+        " cache_read: 0}]"
+    )
     path.write_text(
         "reference: {thinking: {effort: [none], budget: [none], output: [none]}}\n"
-        "models:\n"
-        "- {model_id: a-1.0, prices: [{request: 0, response: 0, cache_write: 0,"
-        " cache_write_1h: 0, cache_read: 0}]}\n"
+        f"models:\n- {{model_id: a-1.0, {row}}}\n- {{model_id: b-1.0, {row}}}\n"
         "providers:\n"
-        "  sub: {sends: [], models: &served {a-1.0: }}\n"
-        "  cli: {sends: [], models: *served}\n",
+        "  api: {sends: []}\n"
+        "  sub: {sends: [], account_auth: true}\n",
     )
-    sub = ModelTable.from_yaml(path, section="sub")
-    cli = ModelTable.from_yaml(path, section="cli")
-    assert list(sub) == list(cli) == ["a-1.0"]
+    assert list(ModelTable.from_yaml(path, section="api")) == ["a-1.0", "b-1.0"]
+    assert list(ModelTable.from_yaml(path, section="sub")) == ["a-1.0", "b-1.0"]
 
 
-def test_a_section_listing_no_models_serves_none(tmp_path: Path) -> None:
+def test_a_section_listing_its_models_says_how_catalogs_name_them_now(
+    tmp_path: Path,
+) -> None:
+    """A user's catalog from before lists bare names; say what replaced them."""
+    path = _write(
+        tmp_path / "x.yaml",
+        _model("deployment-1.0"),
+        _model("other-1.0"),
+        vendor={"models": {"deployment-1.0": None, "other-1.0": {"tokenizer": "t"}}},
+    )
+    message = (
+        "Section 'vendor' lists models by bare name: ['deployment-1.0']. A section"
+        " now serves every model in the document; delete the bare names. A model"
+        " an account is not served fails with the vendor's own error."
+    )
+    with pytest.raises(ValueError, match=_exactly(message)):
+        _load(path)
+
+
+def test_a_section_that_omits_models_says_every_model_is_served_now(
+    tmp_path: Path,
+) -> None:
+    """A user's catalog from before keeps ``omits``; say what replaced it."""
+    path = _write(
+        tmp_path / "x.yaml",
+        _model(),
+        vendor={"omits": {"example-1.0": "the plan lacks it"}},
+    )
+    message = (
+        "Section 'vendor' omits models: ['example-1.0']. A section now serves every"
+        " model in the document; delete its omits. A model an account is not served"
+        " fails with the vendor's own error."
+    )
+    with pytest.raises(ValueError, match=_exactly(message)):
+        _load(path)
+
+
+def test_a_document_with_no_models_serves_none(tmp_path: Path) -> None:
     path = tmp_path / "x.yaml"
     path.write_text("models: []\nproviders: {vendor: {sends: []}}")
     assert len(_load(path)) == 0
@@ -1289,7 +1499,7 @@ def test_a_catalog_without_thinking_offers_none(tmp_path: Path) -> None:
     path.write_text(
         "models:\n- {model_id: a-1.0, limits: {}, prices: [{request: 0,"
         " response: 0, cache_write: 0, cache_write_1h: 0, cache_read: 0}]}\n"
-        "providers: {vendor: {sends: [], models: {a-1.0: }}}\n",
+        "providers: {vendor: {sends: []}}\n",
     )
     row = _load(path)["a"]
     assert (row.thinking_effort, row.thinking_budget, row.thinking_output) == (
@@ -1378,6 +1588,65 @@ def test_a_family_with_a_major_reaches_a_hyphenated_family() -> None:
     assert table["flash-lite-3"].model_id == "flash-lite-3.5"
 
 
+def test_a_family_is_named_by_its_last_words_too() -> None:
+    """``neon`` names ``gemini-neon``: the vendor's prefix is no part of the name."""
+    table = ModelTable(
+        rows=(
+            _row("gemini-neon-4.0"),
+            _row("gemini-flash-lite-3.5"),
+            _row("gemini-flash-3.8"),
+        ),
+    )
+    assert table["neon"].model_id == "gemini-neon-4.0"
+    assert table["neon-4"].model_id == "gemini-neon-4.0"
+    assert table["flash"].model_id == "gemini-flash-3.8"
+    assert table["lite"].model_id == "gemini-flash-lite-3.5"
+    assert table["flash-lite"].model_id == "gemini-flash-lite-3.5"
+    assert "eon" not in table
+    assert "gemini" not in table
+
+
+@pytest.mark.parametrize("name", ["pro", "pro-5", "pro-3"])
+def test_a_word_two_families_end_in_names_neither(name: str) -> None:
+    """``pro`` ends ``gpt-pro`` and ``o-pro``: row order must not pick between them."""
+    table = ModelTable(rows=(_row("gpt-pro-5.5"), _row("o-pro-3.0")))
+    assert name not in table
+    with pytest.raises(
+        UnknownModelError,
+        match=r"names more than one family: gpt-pro, o-pro",
+    ):
+        table.resolve(name)
+    assert table["gpt-pro"].model_id == "gpt-pro-5.5"
+    assert table["o-pro-3"].model_id == "o-pro-3.0"
+
+
+def test_a_line_with_an_effort_is_unknown_not_ambiguous() -> None:
+    """A line naming an effort is the caller's to apply, never read as a family.
+
+    A role is read as its target, here a tail two families share.
+    """
+    table = ModelTable(
+        rows=(_row("gpt-pro-5.5"), _row("o-pro-3.0")),
+        roles={"pro": "gpt-pro-5.5"},
+    )
+    for line in ("pro+highthink", "o-pro+highthink"):
+        with pytest.raises(
+            UnknownModelError,
+            match=f"^{re.escape(f'Unknown model {line!r};')}",
+        ):
+            table.resolve(line)
+
+
+def test_a_document_read_from_text_names_no_source_in_its_errors() -> None:
+    with pytest.raises(ValueError, match=r"^line 2: the key 'a' is given twice\.$"):
+        ModelTable.from_text("a: 1\na: 2\n", section="x")
+
+
+def test_a_family_named_whole_outranks_one_named_by_its_last_word() -> None:
+    table = ModelTable(rows=(_row("gpt-pro-5.5"), _row("pro-1.0")))
+    assert table["pro"].model_id == "pro-1.0"
+
+
 def test_a_section_s_roles_replace_the_document_s_it_names(tmp_path: Path) -> None:
     """A provider that serves no ``pro`` defaults to what it does serve."""
     path = _write(
@@ -1405,6 +1674,7 @@ def test_a_role_may_name_an_unversioned_id_or_a_vendor_id(target: str) -> None:
     ("fields", "name"),
     [
         ({"manage_context_server_side": []}, "manage_context_server_side"),
+        ({"compaction": []}, "compaction"),
         ({"service_tier": []}, "service_tier"),
     ],
 )
@@ -1427,6 +1697,7 @@ def test_a_setting_offering_nothing_selectable_is_named(
         "service_tier",
         "cache_ttl_sec",
         "manage_context_server_side",
+        "compaction",
     ],
 )
 def test_each_setting_unsent_offers_only_its_default(
@@ -1442,6 +1713,7 @@ def test_each_setting_unsent_offers_only_its_default(
         "prices": [dict(_FREE), _FREE | {"service_tier": "priority"}],
         "cache_ttl_sec": [300.0, 3600.0],
         "manage_context_server_side": [False, True],
+        "compaction": ["bespoke", "provider"],
     }
     sends = [name for name in model_setting_names() if name != unsent]
     path = _write(tmp_path / "x.yaml", _model() | every, vendor={"sends": sends})
@@ -1721,12 +1993,8 @@ def test_user_catalog_replaces_models_prices_and_settings(
         ),
         extra={
             "providers": {
-                section: {
-                    "sends": ["thinking_effort"],
-                    "models": {model_id: None},
-                    "roles": {"default": model_id},
-                },
-                "unused": {"sends": [], "models": {}},
+                section: {"sends": ["thinking_effort"], "roles": {"default": model_id}},
+                "unused": {"sends": []},
             },
         },
     )
@@ -1750,10 +2018,7 @@ def test_user_catalog_replaces_models_prices_and_settings(
     [
         ("models: []\nmodels: []", "given twice"),
         ("models: []\nproviders: {other: {sends: []}}", "no section 'anthropic-cli'"),
-        (
-            "models: []\nproviders: {anthropic-cli: {}}",
-            "does not say what it sends",
-        ),
+        ("models: []\nproviders: {anthropic-cli: {}}", "does not say what it sends"),
     ],
 )
 def test_invalid_user_catalog_raises_instead_of_using_shipped_models(

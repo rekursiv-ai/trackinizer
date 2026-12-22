@@ -4,7 +4,8 @@ Every write, and the question of which blobs are missing, names an ``owner``: th
 caller's own email, or any for a caller who holds ``staff``. A read answers 404 for a
 snapshot the caller may not read, as for one that does not exist, so a private
 snapshot is never revealed; :mod:`~trackinizer.server.store.code_store` says who
-reads which.
+reads which. Filing a record's snapshot also asks the access policy whether the
+caller may write that record.
 """
 
 from __future__ import annotations
@@ -16,11 +17,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from trackinizer.server.api._deps import get_store
-from trackinizer.server.api.session_access import require_readable
-from trackinizer.server.api.session_identity import (
-    request_principal,
-    session_reader,
-)
+from trackinizer.server.api.session_access import checked_row_writes, require_readable
+from trackinizer.server.api.session_identity import request_principal, transcript_reader
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.store.code_store import (
     SnapshotOwnerError,
@@ -146,14 +144,17 @@ async def code_put_snapshot_route(
     _require_owner(identity, owner=body.owner)
     named = (record_id, body.parent_record_id)
     await require_readable(request, identity, [row for row in named if row is not None])
+    # Not instead of the owner rule above, which says whose code it is: this asks
+    # whether the caller may write the record the code is filed on.
     try:
-        return await put_snapshot(
-            get_store(request).engine,
-            record_id=record_id,
-            body=body,
-            created_by=identity.user_id,
-            replace_others=STAFF in identity.read_audiences,
-        )
+        async with checked_row_writes(request, identity, [record_id]):
+            return await put_snapshot(
+                get_store(request).engine,
+                record_id=record_id,
+                body=body,
+                created_by=identity.user_id,
+                replace_others=STAFF in identity.read_audiences,
+            )
     except SnapshotOwnerError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
 
@@ -179,7 +180,7 @@ async def code_snapshot_route(
     snapshot = await read_snapshot(
         store.engine,
         record_id=record_id,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         policy=store.access_policy,
         principal=await request_principal(request, identity),
     )
@@ -212,12 +213,12 @@ async def code_file_route(
         store.engine,
         record_id=record_id,
         path=path,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         policy=store.access_policy,
         principal=await request_principal(request, identity),
     )
     if found is None:
-        raise HTTPException(status_code=404, detail="No such file in a code snapshot.")
+        raise HTTPException(status_code=404, detail="File not found in this snapshot.")
     return found
 
 
@@ -248,7 +249,7 @@ async def code_diff_route(
         from_id=from_record,
         to_id=to_record,
         context=context,
-        reader=session_reader(request, identity),
+        reader=await transcript_reader(request, identity),
         policy=store.access_policy,
         principal=await request_principal(request, identity),
     )

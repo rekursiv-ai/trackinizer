@@ -67,20 +67,9 @@ class _MixedInsertClient(_FailingInsertClient):
         raise ClientError(f"POST /api/inquiries/{kind.lower()} failed: [Errno 61]")
 
 
-def _detail(
-    *,
-    kind: str,
-    node_id: str,
-    seq: int,
-    title: str,
-) -> dict[str, object]:
+def _detail(*, kind: str, node_id: str, seq: int, title: str) -> dict[str, object]:
     return {
-        "self": {
-            "id": node_id,
-            "kind": kind,
-            "seq": seq,
-            "title": title,
-        },
+        "self": {"id": node_id, "kind": kind, "seq": seq, "title": title},
         "edges": {},
         "backlinks": {},
     }
@@ -442,9 +431,7 @@ def test_main_replays_every_node_and_typed_edge_under_fresh_ids(
         "judgement": "true",
         "confidence": 0.8,
     }
-    assert {r.headers["Authorization"] for r in source.requests} == {
-        "Bearer trax_key",
-    }
+    assert {r.headers["Authorization"] for r in source.requests} == {"Bearer trax_key"}
 
 
 def test_traverse_inserts_oldest_first_one_node_per_request(
@@ -610,9 +597,7 @@ def test_bulk_replay_batches_nodes_then_writes_each_edge() -> None:
     assert _links(target) == {("b", "a", "narrows", None), ("c", "b", "narrows", 0.25)}
 
 
-def test_the_source_needs_a_key_and_an_address(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_source_needs_a_key_and_an_address(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit, match="no api_key in the active trax profile"):
         _run(monkeypatch, _Server(), _Server(), profile=Profile(url=_SOURCE))
     with pytest.raises(SystemExit, match="no --source given"):

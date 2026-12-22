@@ -7,12 +7,15 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, cast, override
 
+import gc
 import inspect
 import locale
 import os
 import sys
 import textwrap
+import threading
 import traceback
+import weakref
 
 import pytest
 
@@ -27,6 +30,7 @@ from trackinizer.lib.testing.resources import (
     recursion_headroom,
     resource_marker_aliases,
     resource_marker_timeout,
+    young_cycles,
 )
 from trackinizer.lib.userdirs import cache_dir, config_dir, data_dir, state_dir
 
@@ -163,6 +167,9 @@ def test_each_binding_after_the_first_walks_no_item() -> None:
     assert len(walked) == 1
     pytest_collection_modifyitems(cast(pytest.Config, cast(object, _Config([]))), items)
     assert len(walked) == 2
+    # A lazily collecting xdist worker passes one list per file on one config.
+    pytest_collection_modifyitems(config, [*items])
+    assert len(walked) == 3
 
 
 @pytest.mark.parametrize(("markexpr", "marked"), [("golden", True), ("", False)])
@@ -308,10 +315,7 @@ def test_call_through_a_from_imported_submodule_is_marked(
     )
     monkeypatch.setattr(sys, "path", [str(tmp_path), *sys.path])
     monkeypatch.delitem(sys.modules, "golden_records_pkg", raising=False)
-    monkeypatch.setattr(
-        "trackinizer.lib.testing.resources._CWD",
-        tmp_path / "a" / "b",
-    )
+    monkeypatch.setattr("trackinizer.lib.testing.resources._CWD", tmp_path / "a" / "b")
     item = _Item(test_name="test_submodule")
     item.module = type("Module", (), {"__file__": str(module)})
 
@@ -405,7 +409,7 @@ def test_e2b_auth_keeps_integration_selection_and_network_deadline() -> None:
 
 
 def test_resource_marker_family_rejects_malformed_names() -> None:
-    with pytest.raises(ValueError, match="separator"):
+    with pytest.raises(ValueError, match="prefix"):
         resources.resource_marker_family("network")
     with pytest.raises(ValueError, match="family"):
         resources.resource_marker_family("unknown_probe")
@@ -421,10 +425,7 @@ def test_unknown_resource_marker_is_rejected() -> None:
 
 def test_golden_call_graph_import_edges_are_resolved(tmp_path: Path) -> None:
     direct = tmp_path / "direct.py"
-    direct.write_text(
-        "import numerics.testing.bfb as bfb\n",
-        encoding="utf-8",
-    )
+    direct.write_text("import numerics.testing.bfb as bfb\n", encoding="utf-8")
     assert resources._function_facts(direct, "assert_anything") == (True, ())
 
     imported = tmp_path / "imported.py"
@@ -432,10 +433,10 @@ def test_golden_call_graph_import_edges_are_resolved(tmp_path: Path) -> None:
         "from numerics.testing.bfb import assert_bfb_against_golden\n",
         encoding="utf-8",
     )
-    assert resources._function_facts(
-        imported,
-        "assert_bfb_against_golden",
-    ) == (True, ())
+    assert resources._function_facts(imported, "assert_bfb_against_golden") == (
+        True,
+        (),
+    )
     aliased = tmp_path / "aliased.py"
     aliased.write_text(
         "from numerics.testing.bfb import assert_bfb_against_golden as check\n",
@@ -659,11 +660,40 @@ def test_home_is_the_isolated_roots_too(
 def test_toolchain_homes_stay_the_operators(
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """``cargo`` is a rustup proxy; under a tmp ``~`` it finds no toolchain."""
-    for variable in ("RUSTUP_HOME", "CARGO_HOME"):
+    """Under a tmp ``~`` a toolchain is not found.
+
+    ``cargo`` is a rustup proxy, and a browser test on macOS found no Chrome for
+    Testing and launched the user's own Chrome.
+    """
+    for variable in (
+        "RUSTUP_HOME",
+        "CARGO_HOME",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "PUPPETEER_CACHE_DIR",
+    ):
         toolchain = Path(os.environ[variable])
         assert toolchain.is_absolute()
         assert not toolchain.is_relative_to(tmp_path_factory.getbasetemp())
+
+
+def test_a_macs_playwright_browsers_are_pinned_where_playwright_keeps_them(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Playwright ignores XDG_CACHE_HOME on macOS; pinning ``cache_dir()`` there
+    # skipped every real-Chrome test though Chrome for Testing was installed.
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    monkeypatch.delenv("PLAYWRIGHT_BROWSERS_PATH")
+
+    _allocate(request, tmp_path_factory, monkeypatch)
+
+    assert os.environ["PLAYWRIGHT_BROWSERS_PATH"] == str(
+        tmp_path / "home" / "Library" / "Caches" / "ms-playwright",
+    )
 
 
 def test_an_operators_own_toolchain_home_is_kept(
@@ -679,6 +709,32 @@ def test_an_operators_own_toolchain_home_is_kept(
 
     assert os.environ["RUSTUP_HOME"] == str(tmp_path / "rustup")
     assert Path(os.environ["CARGO_HOME"]).name == ".cargo"
+
+
+@pytest.mark.parametrize("loaded", [False, True], ids=["unloaded", "loaded"])
+def test_the_hugging_face_token_is_read_from_the_isolated_cache(
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    loaded: bool,
+) -> None:
+    """A shared ``HF_HOME`` holds another user's 0600 token, which a Hub call reads."""
+    shared = _HubConstants(Path("/shared/huggingface"))
+    if loaded:
+        monkeypatch.setitem(sys.modules, "huggingface_hub.constants", shared)
+    else:
+        monkeypatch.delitem(sys.modules, "huggingface_hub.constants", raising=False)
+    monkeypatch.setenv("HF_TOKEN_PATH", shared.HF_TOKEN_PATH)
+
+    root = _allocate(request, tmp_path_factory, monkeypatch)
+
+    assert isinstance(root, Path)
+    token = root / "cache" / "huggingface" / "token"
+    assert os.environ["HF_TOKEN_PATH"] == str(token)
+    # An unloaded hub reads the variable when it is imported; only a loaded one moves.
+    repointed = (str(token), str(token.with_name("stored_tokens")))
+    assert (repointed == (shared.HF_TOKEN_PATH, shared.HF_STORED_TOKENS_PATH)) is loaded
 
 
 def test_configure_declares_the_exported_opt_out_marker(
@@ -749,15 +805,19 @@ def test_isolation_does_not_scan_prior_test_directories(
 
 def test_isolation_does_not_grow_pytests_numbered_directory_parent(
     request: pytest.FixtureRequest,
-    tmp_path_factory: pytest.TempPathFactory,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    base = tmp_path_factory.getbasetemp()
-    before = set(base.iterdir())
+    # A base of this test's own: listing the session's, which holds every earlier
+    # test's directory, took 0.2 s late in a serial run.
+    factory = cast(
+        pytest.TempPathFactory,
+        cast(object, SimpleNamespace(getbasetemp=lambda: tmp_path)),
+    )
     for _ in range(3):
-        _allocate(request, tmp_path_factory, monkeypatch)
+        _allocate(request, factory, monkeypatch)
 
-    assert len(set(base.iterdir()) - before) <= 1
+    assert len(list(tmp_path.iterdir())) <= 1
 
 
 def test_isolated_roots_are_unique_and_outside_tmp_path(
@@ -938,6 +998,15 @@ class _NumbaConfig(ModuleType):
         self.reloads += 1
 
 
+class _HubConstants(ModuleType):
+    """The token paths a loaded ``huggingface_hub.constants`` fixed at import."""
+
+    def __init__(self, hf_home: Path) -> None:
+        super().__init__("huggingface_hub.constants")
+        self.HF_TOKEN_PATH = str(hf_home / "token")
+        self.HF_STORED_TOKENS_PATH = str(hf_home / "stored_tokens")
+
+
 def _unset(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
     """Remove ``names`` for this test; teardown restores each, absent ones too."""
     for name in names:
@@ -1059,7 +1128,10 @@ def test_registered_resource_markers_are_the_concrete_family_names() -> None:
 
 @pytest.mark.parametrize(
     ("marker", "message"),
-    [("network", r"^Expected separator\.$"), ("unknown_probe", r"^Expected family")],
+    [
+        ("network", r"^Resource marker 'network' needs a <family>_ prefix\.$"),
+        ("unknown_probe", r"^Resource marker 'unknown_probe' has an unknown family"),
+    ],
 )
 def test_resource_marker_family_names_what_is_wrong(marker: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
@@ -1140,9 +1212,7 @@ def test_expecting_a_golden_mismatch_is_a_golden(tmp_path: Path) -> None:
     assert resources._function_facts(module, "test_mismatch") == (True, ())
 
 
-def test_a_call_into_a_module_with_no_function_named_is_no_edge(
-    tmp_path: Path,
-) -> None:
+def test_a_call_into_a_module_with_no_function_named_is_no_edge(tmp_path: Path) -> None:
     module = tmp_path / "module_call_test.py"
     # ``resources`` is the one sibling every export ships beside this test.
     module.write_text(
@@ -1201,6 +1271,95 @@ def test_ascii_locale_restores_the_locale_on_exit() -> None:
         assert locale.setlocale(locale.LC_CTYPE) == "C"
 
     assert locale.setlocale(locale.LC_CTYPE) == before
+
+
+def test_young_cycles_frees_a_cycle_that_outlived_allocations_by_a_young_pass() -> None:
+    with young_cycles():
+        node = _Cycle()
+        dead = weakref.ref(node)
+        # Enough to trigger automatic young passes, which would promote ``node``.
+        _ = [[index] for index in range(10_000)]
+        del node
+        gc.collect(0)
+
+        assert dead() is None
+    assert gc.isenabled()
+
+
+def test_young_cycles_leaves_a_disabled_collector_disabled() -> None:
+    gc.disable()
+    try:
+        with young_cycles():
+            pass
+
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+
+
+def test_young_cycles_runs_one_threads_block_at_a_time() -> None:
+    events: list[str] = []
+    trying = threading.Event()
+
+    def second() -> None:
+        trying.set()
+        with young_cycles():
+            events.append("second in")
+
+    other = threading.Thread(target=second)
+    with young_cycles():
+        events.append("first in")
+        other.start()
+        assert trying.wait(timeout=5)
+        events.append("first out")
+    other.join(timeout=5)
+
+    assert events == ["first in", "first out", "second in"]
+
+
+def test_young_cycles_keeps_the_collector_off_after_another_threads_block_ends() -> (
+    None
+):
+    """Its exit restored what it found while this thread's block still ran."""
+    first_in, second_trying = threading.Event(), threading.Event()
+
+    def first() -> None:
+        with young_cycles():
+            first_in.set()
+            second_trying.wait(timeout=5)
+
+    other = threading.Thread(target=first)
+    other.start()
+    assert first_in.wait(timeout=5)
+    second_trying.set()
+    with young_cycles():
+        other.join(timeout=5)
+        enabled_inside = gc.isenabled()
+
+    assert not enabled_inside
+    assert gc.isenabled()
+
+
+def test_young_cycles_nested_in_one_thread_collects_only_at_the_outer_exit() -> None:
+    """An inner exit's young pass would promote what the outer block still holds."""
+    with young_cycles():
+        held = _Cycle()
+        dead = weakref.ref(held)
+        with young_cycles():
+            pass
+        assert not gc.isenabled()
+        del held
+        gc.collect(0)
+
+        assert dead() is None
+    assert gc.isenabled()
+
+
+class _Cycle:
+    """An object that refers to itself, so only the cyclic collector frees it."""
+
+    def __init__(self) -> None:
+        self.me = self
 
 
 if __name__ == "__main__":

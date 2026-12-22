@@ -281,10 +281,7 @@ class TestAgainstPostgres:
         assert isinstance(labels, list)
         assert labels == ["zeta", "alpha", "mu"]
 
-    async def test_remove_narrows_cascades_to_broader(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_remove_narrows_cascades_to_broader(self, integ_store: Store) -> None:
         """Removing ``narrows`` must still alert the broader Issue.
 
         Regression: cascade re-queried ``edges`` live, after DELETE; the
@@ -745,10 +742,7 @@ class TestAgainstPostgres:
             }
         assert reasons == {"because the analyst asked"}
 
-    async def test_set_edge_annotation_records_reason(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_set_edge_annotation_records_reason(self, integ_store: Store) -> None:
         """A ``set_edge_annotation``'s ``reason`` reaches both audit rows."""
         a = await integ_store.submit_issue(
             SubmitIssue(account="tester@example.com", title="a"),
@@ -817,10 +811,7 @@ class TestAgainstPostgres:
                 actor="u",
             )
 
-    async def test_edge_cycle_stays_conflict_error(
-        self,
-        integ_store: Store,
-    ) -> None:
+    async def test_edge_cycle_stays_conflict_error(self, integ_store: Store) -> None:
         """A cycle is a STATE conflict (409), not input-invalid (422).
 
         The edge is well-formed; it fails only because of edges already in the
@@ -1114,13 +1105,7 @@ class TestFirstEdgeInfersProduced:
         )
         ids = await integ_store.submit_batch(
             [SubmitIssue(account="tester@example.com", title="newborn")],
-            edges=[
-                BatchEdge(
-                    from_id=anchor,
-                    to_index=0,
-                    edge_kind="narrows",
-                ),
-            ],
+            edges=[BatchEdge(from_id=anchor, to_index=0, edge_kind="narrows")],
         )
         newborn = ids[0]
         anchor_row = await integ_store.get_inquiry(anchor)

@@ -150,11 +150,7 @@ def answer(client: Writes, line: str, *, clock: Clock) -> dict[str, object]:
     # ReadError is a TypeError, so a field of the wrong type answers with the field's
     # own message; a separate arm for it would misreport every field as the line.
     try:
-        return _run(
-            client,
-            json_loads(line, dict[str, object]),
-            clock=clock,
-        )
+        return _run(client, json_loads(line, dict[str, object]), clock=clock)
     except (ClientError, KeyError, TypeError, ValueError) as error:
         return {"error": f"{type(error).__name__}: {error}"}
 

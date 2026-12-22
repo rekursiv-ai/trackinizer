@@ -15,13 +15,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from trackinizer.server.access_policy import AccessDeniedError
-from trackinizer.server.api._deps import (
-    get_store,
-)
-from trackinizer.server.api.session_identity import (
-    request_principal,
-    require_session,
-)
+from trackinizer.server.api._deps import get_store
+from trackinizer.server.api.session_identity import request_principal, require_session
 from trackinizer.server.audience import may_hide
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.visuals.session_runs import opener_email

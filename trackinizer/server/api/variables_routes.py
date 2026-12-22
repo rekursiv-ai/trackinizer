@@ -7,23 +7,18 @@ returns it; its row keeps only the name and who set it.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, cast
+from typing import TYPE_CHECKING, Annotated
 
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
-from treekle import from_plain
 
 from trackinizer.server.api._deps import get_secrets
 from trackinizer.server.api._routes_shared import request_engine
 from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.notify import tx
 from trackinizer.server.secrets import SecretBackend, SecretRef
-from trackinizer.types.errors import (
-    ConflictError,
-    NotFoundError,
-    ValidationError,
-)
+from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.wire.wire_variables import (
     MAX_VALUE_BYTES,
     NAME_PATTERN,
@@ -97,18 +92,16 @@ async def put_variable_route(
       empty: 204 with no body, so a secret is never echoed.
 
     Raises:
-      ValidationError: The URL's last segment is not the name, or the value is
-        too long in UTF-8 or holds a NUL.
+      ValidationError: The value is too long in UTF-8 or holds a NUL.
       ConflictError: A plain value for a name stored as a secret.
       HTTPException: 503 when a secret is sent and no secret store is configured.
 
     """
-    _require_exact_name(request, name=name)
     if len(body.value.encode()) > MAX_VALUE_BYTES:
-        raise ValidationError(f"value is longer than {MAX_VALUE_BYTES} bytes")
+        raise ValidationError(f"Use a value of {MAX_VALUE_BYTES} bytes or less.")
     # An environment variable cannot hold NUL, and ``text`` cannot store it.
     if "\x00" in body.value:
-        raise ValidationError("value contains a NUL character")
+        raise ValidationError("Remove the null character from the value.")
     backend = _backend(request) if body.secret else None
     ref = SecretRef(layer="org", owner="", name=name)
     async with request_engine(request).acquire() as conn, tx(conn):
@@ -135,7 +128,9 @@ async def put_variable_route(
         if backend is not None:
             await asyncio.to_thread(backend.put, ref, body.value)
     if stored is None:
-        raise ConflictError(f"{name} is a secret; delete it first")
+        raise ConflictError(
+            f"{name} is a secret. Delete it before saving it as plain text.",
+        )
     return Response(status_code=204)
 
 
@@ -156,13 +151,11 @@ async def delete_variable_route(
       empty: 204 with no body.
 
     Raises:
-      ValidationError: The URL's last segment is not the name.
       NotFoundError: No such variable.
       HTTPException: 503 when it is a secret and no secret store is configured.
 
     """
     del identity
-    _require_exact_name(request, name=name)
     ref = SecretRef(layer="org", owner="", name=name)
     async with request_engine(request).acquire() as conn, tx(conn):
         await _lock(conn, ref=ref)
@@ -189,23 +182,11 @@ async def delete_variable_route(
     return Response(status_code=204)
 
 
-# Starlette's ``$`` also matches before a final newline, so ``A%0A`` would reach the
-# route as ``A``. A valid name holds no slash, so the last segment is the whole name
-# whatever path prefix the app is served under.
-def _require_exact_name(request: Request, *, name: str) -> None:
-    """Refuse a URL whose last segment is not the name the route matched."""
-    # ``request.url`` is re-parsed, which drops the newline; the scope holds it. The
-    # scope is an untyped dict, so the path is read as ``object`` and checked.
-    path = from_plain(cast(object, request.scope["path"]), str)
-    if path.rsplit("/", maxsplit=1)[-1] != name:
-        raise ValidationError("variable name is not a valid name")
-
-
 def _backend(request: Request) -> SecretBackend:
     """Return the configured secret backend, or refuse with 503."""
     backend = get_secrets(request)
     if backend is None:
-        raise HTTPException(status_code=503, detail="no secret store is configured")
+        raise HTTPException(status_code=503, detail="Secret storage is not configured.")
     return backend
 
 

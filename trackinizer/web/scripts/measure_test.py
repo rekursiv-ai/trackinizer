@@ -18,7 +18,7 @@ import json
 import re
 import sys
 
-from treekle import from_plain, json_dumps, json_loads
+from treekle import ReadError, from_plain, json_dumps, json_loads
 
 import httpx2
 import pytest
@@ -176,6 +176,52 @@ def test_stream_stops_at_the_window_and_counts_only_data_frames(
             stream = sample_stream(http, seconds=2.0)
         requests.assert_called_once_with("GET", "/api/web/subscribe", timeout=ANY)
     assert stream == Stream(seconds=3.0, frames=2, distinct_ids=1, status=200)
+
+
+def test_a_frame_that_is_no_object_is_refused_as_unreadable() -> None:
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        del request
+        return httpx2.Response(200, content=iter([b"data: [1]\n\n"]))
+
+    with (
+        httpx2.Client(
+            base_url="https://server",
+            transport=httpx2.MockTransport(answer),
+        ) as http,
+        pytest.raises(ReadError),
+    ):
+        _ = sample_stream(http, seconds=2.0)
+
+
+def test_named_events_are_not_counted_as_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ``ping`` or ``hosts`` event's data is no inquiry id."""
+    monkeypatch.setattr(measurement, "time", SimpleNamespace(perf_counter=lambda: 10.0))
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        del request
+        return httpx2.Response(
+            200,
+            content=iter(
+                [
+                    (
+                        b": open\n\n"
+                        b'data: {"id":"a"}\n\n'
+                        b"event: ping\ndata: {}\n\n"
+                        b'event: hosts\ndata: {"t": 1}\n\n'
+                        b'data: {"id":"b"}\n\n'
+                    ),
+                ],
+            ),
+        )
+
+    with httpx2.Client(
+        base_url="https://server",
+        transport=httpx2.MockTransport(answer),
+    ) as http:
+        stream = sample_stream(http, seconds=2.0)
+    assert stream == Stream(seconds=0.0, frames=2, distinct_ids=2, status=200)
 
 
 def test_a_quiet_stream_read_timeout_preserves_frames_already_received(
@@ -375,12 +421,7 @@ def test_an_error_answer_is_reported_but_never_timed_as_a_read() -> None:
     assert summaries[1]["statuses"] == [502]
     baseline = json_loads(
         json.dumps(
-            report(
-                [Row(name="mixed", samples=(ok,))],
-                stream=stream,
-                url="u",
-                sha="s",
-            ),
+            report([Row(name="mixed", samples=(ok,))], stream=stream, url="u", sha="s"),
         ),
         dict[str, object],
     )
@@ -475,10 +516,7 @@ def test_two_reports_in_one_second_never_overwrite_each_other(tmp_path: Path) ->
     assert first != second
     assert [
         json_loads(p.read_text(), dict[str, object])["run"] for p in (first, second)
-    ] == [
-        1,
-        2,
-    ]
+    ] == [1, 2]
 
 
 def test_a_content_coding_is_read_in_any_case_and_as_a_list() -> None:
@@ -624,10 +662,7 @@ def test_measure_preserves_request_parameters_and_sample_identities(
     since = "1970-01-01" if empty else "2026-11-01T12:34:56+00:00"
     assert (
         server.calls[
-            (
-                "/api/change_log",
-                (("kind", "status"), ("limit", "50"), ("since", since)),
-            )
+            ("/api/change_log", (("kind", "status"), ("limit", "50"), ("since", since)))
         ]
         == 2
     )
@@ -1278,11 +1313,7 @@ class _MeasurementServer:
                 {
                     "id": f"issue-{n}",
                     "seq": seq,
-                    "narrows": [
-                        {
-                            "id": "rare" if n == 0 else "popular",
-                        },
-                    ],
+                    "narrows": [{"id": "rare" if n == 0 else "popular"}],
                 }
                 for n, seq in enumerate(seqs)
             ],

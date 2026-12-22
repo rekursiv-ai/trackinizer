@@ -137,10 +137,7 @@ def test_claude_preserves_records_with_no_semantic_content(native: str) -> None:
             '{"type":"image","source":{"type":"base64","data":"!",'
             '"media_type":"image/png"}}]}]',
         ),
-        _claude_turn(
-            "assistant",
-            '[{"type":"thinking","thinking":"","signature":""}]',
-        ),
+        _claude_turn("assistant", '[{"type":"thinking","thinking":"","signature":""}]'),
         (
             '{"parentUuid":null,"isSidechain":false,"type":"assistant",'
             '"message":{"role":"assistant","content":[]},"uuid":"u1",'
@@ -256,7 +253,12 @@ def test_the_normalized_json_form_preserves_every_native_byte(
 
 @pytest.mark.parametrize(
     "text",
-    ["2017\\u20132022", "2017–2022", "caf\\u00e9", "café"],  # codespell:ignore caf.
+    [
+        "2017\\u20132022",
+        "2017–2022",
+        "calf\\u00e9",
+        "café",
+    ],  # spellchecker:disable-line
 )
 def test_the_claude_ascii_escaping_convention_survives(text: str) -> None:
     # Claude writes either convention, and a file escaped at all is escaped
@@ -269,7 +271,7 @@ def test_the_claude_ascii_escaping_convention_survives(text: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["2017–2022", "café"],  # codespell:ignore caf.
+    ["2017–2022", "café"],  # spellchecker:disable-line
 )
 def test_codex_writes_raw_utf8(text: str) -> None:
     # Codex has ONE convention, unlike claude: all 13138 captured non-ASCII

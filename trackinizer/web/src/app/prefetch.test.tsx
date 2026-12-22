@@ -16,6 +16,7 @@ import { DetailView, GraphView } from "../router/views";
 import { App } from "./App";
 import { prefetch, prefetched, takeReadAt } from "./prefetch";
 import { loginUrl } from "./session";
+import { readAs, SIGNED_IN_KEY, switched } from "../api/signedIn";
 import { must } from "../must";
 
 // The graph draws on a canvas, which jsdom lacks: a renderer that draws nothing stands in.
@@ -83,12 +84,15 @@ const BODIES: { [path: string]: unknown } = {
   },
 };
 
+/** How a test answers one path in place of `BODIES`. */
+type Answer = (request: Request) => Response | Promise<Response>;
+
 /** Answer as the server would: a list read with one row of its kind, the rest from `BODIES`. */
-function serve(answer: { [path: string]: () => Response } = {}): Sent[] {
+function serve(answer: { [path: string]: Answer } = {}): Sent[] {
   return stubFetch((request) => {
     const url = new URL(request.url);
     const custom = answer[url.pathname];
-    if (custom) return custom();
+    if (custom) return custom(request);
     if (url.pathname !== "/api/inquiries") return Response.json(BODIES[url.pathname]);
     const kind = must(url.searchParams.get("kind"));
     return Response.json([
@@ -128,6 +132,8 @@ beforeAll(() => Promise.all([DetailView.preload(), GraphView.preload()]));
 beforeEach(() => {
   history.replaceState(null, "", "/");
   sessionStorage.clear();
+  // A page an earlier test read named its account here; each test says which, if any, it starts with.
+  localStorage.removeItem(SIGNED_IN_KEY);
   // The bar starts pinned, and an open bar reads Hosts; these tests count the reads of the page.
   localStorage.setItem("trackinizer.topbar.pinned", "0");
   vi.stubGlobal("EventSource", FakeEventSource);
@@ -156,7 +162,7 @@ async function open(
     answer = {},
     assign = vi.fn(),
   }: {
-    answer?: { [path: string]: () => Response };
+    answer?: { [path: string]: Answer };
     assign?: (url: string) => void;
   } = {},
 ): Promise<Sent[]> {
@@ -290,6 +296,7 @@ test.each([
 );
 
 test("a 401 on a started read sends the browser to sign in, as any read's does", async () => {
+  localStorage.setItem(SIGNED_IN_KEY, PROFILE.email);
   const assign = vi.fn();
   const answer = {
     "/api/me/profile": () =>
@@ -302,6 +309,85 @@ test("a 401 on a started read sends the browser to sign in, as any read's does",
   );
   expect(assign).toHaveBeenCalledTimes(1);
   expect(reads(sent).filter((path) => path === "/api/me/profile")).toHaveLength(1);
+});
+
+test("the view's reads started early name the account this browser signed in as last; the profile and the vocabulary name none", async () => {
+  // Fresh modules: a page read by an earlier test names its account in every request.
+  vi.resetModules();
+  const fresh = await import("./prefetch");
+  localStorage.setItem(SIGNED_IN_KEY, PROFILE.email);
+  for (const [hash, view] of [
+    ["#/list/Issue", "/api/inquiries"],
+    ["#/graph", "/api/web/graph"],
+    ["#/ref/Issue/7", `/api/web/get/${ID}`],
+  ] as const) {
+    history.replaceState(null, "", hash);
+    const sent = serve();
+    fresh.prefetch(currentRoute());
+    await waitFor(() => expect(sent.map(({ path }) => path)).toContain(view), {
+      interval: 1,
+    });
+    expect(
+      Object.fromEntries(
+        sent.map(({ path, headers }) => [path, headers["x-page-account"]]),
+      ),
+      hash,
+    ).toEqual({
+      "/api/me/profile": undefined,
+      "/api/meta/edges": undefined,
+      "/api/meta/enums": undefined,
+      "/api/meta/fields": undefined,
+      ...(hash === "#/ref/Issue/7" && { "/api/inquiries/Issue/7": PROFILE.email }),
+      [view]: PROFILE.email,
+    });
+  }
+});
+
+test("a detail read early as another account than the profile's is dropped and read again as the profile's", async () => {
+  localStorage.setItem(SIGNED_IN_KEY, "sam@example.com");
+  const read = `/api/web/get/${ID}`;
+  const sent = await open(`#/lookup/${ID}`, [...BOOT, read], {
+    answer: {
+      // As Trackinizer refuses a page read as another account than its session's, Ada's (`auth.py`).
+      [read]: (request) =>
+        request.headers.get("X-Page-Account") === PROFILE.email
+          ? Response.json(BODIES[read])
+          : Response.json(
+              {
+                detail: { code: "other_account", message: "Read as sam@example.com." },
+              },
+              { status: 409 },
+            ),
+    },
+  });
+  expect(await screen.findByRole("heading", { name: "Issue seven" })).toBeTruthy();
+  expect(
+    sent
+      .filter(({ path }) => path === read)
+      .map(({ headers }) => headers["x-page-account"]),
+  ).toEqual(["sam@example.com", PROFILE.email]);
+  expect(switched()).toBeNull();
+});
+
+test("with no account saved, the view's reads wait for the profile and name its account", async () => {
+  let answer: (response: Response) => void = () => {};
+  const profile = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  history.replaceState(null, "", `#/lookup/${ID}`);
+  const sent = serve({ "/api/me/profile": () => profile });
+  prefetch(currentRoute());
+  await waitFor(() => expect(reads(sent)).toEqual(BOOT), { interval: 1 });
+  await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(reads(sent)).toEqual(BOOT);
+  answer(Response.json(PROFILE));
+  await waitFor(
+    () => expect(reads(sent)).toEqual([...BOOT, `/api/web/get/${ID}`].sort()),
+    {
+      interval: 1,
+    },
+  );
+  expect(sent.at(-1)?.headers["x-page-account"]).toBe(PROFILE.email);
 });
 
 test("kinds the router cannot read show the app's crash screen, and a hash's wait for them rejects nothing", async () => {
@@ -344,7 +430,7 @@ test("a started read is its query's first fetch only: the next reads afresh", as
 });
 
 test("a started read no query has taken 10 s after load is dropped: a later query reads afresh", async () => {
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   serve();
   history.replaceState(null, "", "#/activity");
   prefetch(currentRoute());
@@ -361,6 +447,36 @@ test("a started read no query has taken 10 s after load is dropped: a later quer
   ])
     await prefetched(key, read);
   expect(read).toHaveBeenCalledTimes(4);
+});
+
+test("a read started after the load, once the profile came, keeps 10 s of its own: the load's do not end it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  let answer: (response: Response) => void = () => {};
+  const profile = new Promise<Response>((resolve) => {
+    answer = resolve;
+  });
+  history.replaceState(null, "", `#/lookup/${ID}`);
+  const sent = serve({ "/api/me/profile": () => profile });
+  prefetch(currentRoute());
+  await vi.advanceTimersByTimeAsync(9_000);
+  answer(Response.json(PROFILE));
+  await vi.waitFor(() =>
+    expect(sent.map(({ path }) => path)).toContain(`/api/web/get/${ID}`),
+  );
+  await vi.advanceTimersByTimeAsync(1_500);
+  readAs(PROFILE.email, PROFILE.user_id);
+  const read = vi.fn(async () => ({}));
+  await prefetched(["detail", ID], read);
+  expect(read).not.toHaveBeenCalled();
+  // The profile's read started with the load, 10.5 s ago.
+  await prefetched(["me", "profile"], read);
+  expect(read).toHaveBeenCalledOnce();
+  for (const key of [
+    ["meta", "enums"],
+    ["meta", "fields"],
+    ["meta", "edges"],
+  ])
+    await prefetched(key, read);
 });
 
 test("a query that took a started read can learn once when it started, for the stream layer's gap recovery", async () => {

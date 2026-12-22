@@ -16,7 +16,13 @@ NOTIFY; PostgresEngine bridges the dedicated listener into the same bus).
 
 from __future__ import annotations
 
-from contextlib import AbstractAsyncContextManager, ExitStack, suppress
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    ExitStack,
+    asynccontextmanager,
+    suppress,
+)
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -25,6 +31,8 @@ from typing import TYPE_CHECKING, Final, Protocol, Self, cast
 import asyncio
 import hashlib
 import json
+import logging
+import math
 import os
 import shutil
 import signal
@@ -46,17 +54,17 @@ from trackinizer.lib.userdirs import cache_dir
 
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        Awaitable,
-        Callable,
-        Mapping,
-        Sequence,
-    )
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
     from subprocess import Popen
 
 
 _CWD: Final[Path] = Path(__file__).resolve().parent
+_LOGGER: Final = logging.getLogger(__name__)
+
+
+class PoolAcquireTimeoutError(TimeoutError):
+    """Raised when acquiring a Postgres pool connection exceeds ``acquire_timeout``."""
+
 
 type Conn = PoolConnectionProxy[Record] | Connection[Record]
 
@@ -129,7 +137,7 @@ def _lock_owner(lock: asyncio.Lock) -> asyncio.Task[object] | None:
     """Return the task that currently holds ``lock`` via a guard, if any."""
     owner = getattr(lock, _LOCK_OWNER_ATTR, None)
     if owner is not None and not isinstance(owner, asyncio.Task):
-        raise ValueError("Expected owner is None or isinstance(owner, asyncio.Task).")
+        raise ValueError(f"The lock's owner must be an asyncio.Task, not {owner!r}.")
     return owner
 
 
@@ -462,7 +470,7 @@ class PGliteEngine:
             await _init_connection(conn)
             return conn
         if last_error is None:
-            raise ValueError("Expected last_error is not None.")
+            raise ValueError(f"attempts must be at least 1, not {attempts}.")
         raise last_error
 
     # The asyncpg socket and the PGlite Node child fail independently: Node can crash
@@ -477,7 +485,7 @@ class PGliteEngine:
             await self._shutdown()
             await self._start_with_retries()
             if self._conn is None:
-                raise ValueError("Expected self._conn is not None.")
+                raise ValueError("PGlite restarted without opening a connection.")
             return self._conn
         if self._conn is None or self._conn.is_closed():
             self._conn = await self._open_conn()
@@ -515,10 +523,23 @@ class PostgresEngine:
         *,
         listen_channel: str,
         max_size: int = 8,
+        acquire_timeout: float | None = None,
+        server_settings: Mapping[str, str] | None = None,
     ) -> None:
+        if acquire_timeout is not None and (
+            not math.isfinite(acquire_timeout) or acquire_timeout <= 0
+        ):
+            raise ValueError(
+                f"acquire_timeout must be a positive finite number, got {acquire_timeout!r}",
+            )
         self._dsn = dsn
         self._listen_channel = listen_channel
         self._max_size = max_size
+        self._acquire_timeout = acquire_timeout
+        self._pool_server_settings: dict[str, str] = {
+            **_SERVER_SETTINGS,
+            **(server_settings or {}),
+        }
         self._listener: asyncpg.Connection[asyncpg.Record] | None = None
         self._pool: asyncpg.Pool[asyncpg.Record] | None = None
         self._bus = _LocalBus()
@@ -540,7 +561,7 @@ class PostgresEngine:
             min_size=1,
             max_size=self._max_size,
             init=_init_connection,
-            server_settings=_SERVER_SETTINGS,
+            server_settings=self._pool_server_settings,
         )
         listener: asyncpg.Connection[asyncpg.Record] | None = None
         try:
@@ -578,19 +599,59 @@ class PostgresEngine:
             await self._listener.close()
             self._listener = None
         if self._pool is None:
-            raise ValueError("Expected self._pool is not None.")
+            raise ValueError("engine not entered")
         await self._pool.close()
 
-    def acquire(self) -> pool.PoolAcquireContext[asyncpg.Record]:
+    def acquire(
+        self,
+    ) -> AbstractAsyncContextManager[PoolConnectionProxy[asyncpg.Record]]:
         """Acquire a connection from the pool.
 
         Returns:
-          result: The asyncpg.pool.PoolAcquireContext[asyncpg.Record].
+          result: Async context manager yielding a pooled connection proxy.
+
+        Raises:
+          ValueError: Engine has not been entered.
+          PoolAcquireTimeoutError: Acquiring a connection exceeded ``acquire_timeout``.
 
         """
         if self._pool is None:
             raise ValueError("engine not entered")
-        return self._pool.acquire()
+        return self._acquire_conn(self._pool)
+
+    @asynccontextmanager
+    async def _acquire_conn(
+        self,
+        pool_ref: asyncpg.Pool[asyncpg.Record],
+    ) -> AsyncGenerator[PoolConnectionProxy[asyncpg.Record]]:
+        async with AsyncExitStack() as stack:
+            started = time.monotonic()
+            ctx = (
+                pool_ref.acquire()
+                if self._acquire_timeout is None
+                else pool_ref.acquire(timeout=self._acquire_timeout)
+            )
+            try:
+                conn = await stack.enter_async_context(ctx)
+            except TimeoutError as exc:
+                if self._acquire_timeout is None:
+                    raise
+                _LOGGER.warning(
+                    "postgres pool acquire timed out after %.2fs (max_size=%d)",
+                    self._acquire_timeout,
+                    self._max_size,
+                )
+                raise PoolAcquireTimeoutError(
+                    f"postgres pool acquire timed out after {self._acquire_timeout:.2f}s",
+                ) from exc
+            waited = time.monotonic() - started
+            if waited >= 0.5:
+                _LOGGER.warning(
+                    "postgres pool acquire waited %.2fs (max_size=%d)",
+                    waited,
+                    self._max_size,
+                )
+            yield conn
 
     async def notify(self, channel: str, payload: str) -> None:
         """Send a NOTIFY via ``pg_notify`` (parameterised; ``NOTIFY`` syntax cannot).
@@ -779,8 +840,7 @@ def _link_shared_node_modules(work_dir: Path, cache: Path) -> None:
 
 def _real_sleep(seconds: float) -> None:
     """Block the calling thread; isolated so tests can patch the install wait."""
-    # The real clock tests replace.
-    time.sleep(seconds)  # house-ignore[sleep] -- See above.
+    time.sleep(seconds)  # house-ignore[sleep] -- The real clock tests replace.
 
 
 # -- Cold-start concurrency gate ------------------------------------------------
@@ -893,9 +953,7 @@ def _release_boot_slot(slot: _BootSlot) -> None:
         slot.path.rmdir()
 
 
-_EXTENSION_JS: Final = {
-    "pgvector": ("vector", "@electric-sql/pglite-pgvector"),
-}
+_EXTENSION_JS: Final = {"pgvector": ("vector", "@electric-sql/pglite-pgvector")}
 """Mapping ``pglite-extension-name -> (JS-symbol, npm-module)``.
 
 The single source of truth for how the vendored Node env loads each PGlite

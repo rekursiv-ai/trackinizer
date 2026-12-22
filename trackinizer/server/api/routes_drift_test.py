@@ -18,10 +18,7 @@ from fastapi import FastAPI
 from trackinizer.server import web
 from trackinizer.server.api.app import app
 from trackinizer.server.api.submit import SUBMIT_BODY
-from trackinizer.server.route_iter import (
-    iter_routes,
-    registered_paths,
-)
+from trackinizer.server.route_iter import iter_routes, registered_paths
 from trackinizer.server.store.core import Store
 from trackinizer.types.inquiries import Inquiry
 from trackinizer.wire.routes import (
@@ -43,15 +40,9 @@ from trackinizer.wire.wire_daemon import (
     REVOKE_PATH,
 )
 from trackinizer.wire.wire_export import EXPORT_API_PATHS
-from trackinizer.wire.wire_hosts import (
-    HOST_LABELS_PATH,
-    HOST_PATH,
-    HOSTS_PATH,
-)
+from trackinizer.wire.wire_hosts import HOST_LABELS_PATH, HOST_PATH, HOSTS_PATH
 from trackinizer.wire.wire_metrics import METRICS_API_PATHS
-from trackinizer.wire.wire_metrics_query import (
-    METRICS_QUERY_API_PATHS,
-)
+from trackinizer.wire.wire_metrics_query import METRICS_QUERY_API_PATHS
 from trackinizer.wire.wire_service_accounts import (
     SERVICE_ACCOUNT_KEY_REVOKE_PATH,
     SERVICE_ACCOUNT_TOKENS_PATH,
@@ -342,10 +333,7 @@ def test_submit_tokens_are_kind_lowercased() -> None:
     One canonical lowercase spelling per kind across the URL, the CLI
     verb, and the storage prefix -- no snake_case split, no hand table.
     """
-    kinds = cast(
-        tuple[str, ...],
-        get_args(cast(object, Inquiry.InquiryKind.__value__)),
-    )
+    kinds = cast(tuple[str, ...], get_args(cast(object, Inquiry.InquiryKind.__value__)))
     assert set(SUBMIT_BODY) == {kind.lower() for kind in kinds}
 
 

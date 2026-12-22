@@ -28,6 +28,7 @@ from pydantic import (
 from pydantic_core import to_json
 from treekle import from_plain
 
+from trackinizer.wire.wire_hosts import NAME_PATTERN
 from trackinizer.wire.wire_science_chat import AssistantPrompt
 
 
@@ -47,9 +48,13 @@ ASSISTANT_KEYS: Final = frozenset(
         "skin",
         "scanlines",
         "terminal_colors",
+        "theme_colors",
         "chat_side",
+        "chat_align",
+        "chat_width",
         "app_bar",
         "app_bar_pinned",
+        "reduce_motion",
         "font",
         "interface_text_size",
         "chat_text_size",
@@ -57,24 +62,28 @@ ASSISTANT_KEYS: Final = frozenset(
         "highlight_mentions",
         "terminal_font_size",
         "terminal_tab_chords",
+        "keys_ctrl_p",
+        "keys_ctrl_c_interrupts",
         "home",
         "assistant_prompt",
         "cli_folder",
+        "default_host",
         "chat_view",
         "autofix",
         "automerge",
+        "watcher",
     },
 )
 """The preferences a canvas's assistant may read and change for its owner: the
 UI's, each marked ``SETTING`` below. Every other key (the user's own data) stays
 the user's alone."""
 
-AGENT_KEYS: Final = ASSISTANT_KEYS - {"cli_folder", "autofix", "automerge"}
+AGENT_KEYS: Final = ASSISTANT_KEYS - {"cli_folder", "autofix", "automerge", "watcher"}
 """The settings an agent's own tool may change for the person, with the key a start
 minted for its process: how the app looks and reads. Not the folder an agent starts
 in, whose skills and AGENTS.md the next agent loads, nor what agents do to pull
-requests: an agent a line in a shared chat steered would change what every later
-agent of the person does."""
+requests, nor their watcher: an agent a line in a shared chat steered would change
+what every later agent of the person does."""
 
 SETTING: Final[JsonDict] = {"x-setting": True}
 """Marks a field as one of the UI's settings: Settings shows it in the
@@ -85,26 +94,7 @@ _Id = Annotated[str, StringConstraints(max_length=100)]
 _Name = Annotated[str, StringConstraints(max_length=200)]
 _Text = Annotated[str, StringConstraints(max_length=100_000)]
 _Colour = Annotated[str, StringConstraints(pattern=r"^#[0-9a-f]{6}$")]
-
-GNOME_PALETTE: Final = (
-    "#171421",
-    "#c01c28",
-    "#26a269",
-    "#a2734c",
-    "#12488b",
-    "#a347ba",
-    "#2aa1b3",
-    "#d0cfcc",
-    "#5e5c64",
-    "#f66151",
-    "#33d17a",
-    "#e9ad0c",
-    "#2a7bde",
-    "#c061cb",
-    "#33c7de",
-    "#ffffff",
-)
-"""GNOME Terminal 3.58's "GNOME" palette, ANSI colours 0 to 15 (``docs/retro_ui.md``)."""
+_HostName = Annotated[str, StringConstraints(pattern=rf"^$|{NAME_PATTERN}")]
 
 type TabColor = Literal[
     "grey",
@@ -147,11 +137,7 @@ def _time(text: str) -> str:
     return text
 
 
-_Time = Annotated[
-    str,
-    StringConstraints(max_length=40),
-    AfterValidator(_time),
-]
+_Time = Annotated[str, StringConstraints(max_length=40), AfterValidator(_time)]
 
 
 def _json_within(value: JsonValue, *, max_bytes: int = 100_000) -> JsonValue:
@@ -314,20 +300,21 @@ class TerminalColors(_Strict):
     """Bold text in colours 0 to 7 shows in 8 to 15."""
 
 
-_GREEN_ON_BLACK: Final = TerminalColors(
-    text="#00ff00",
-    background="#000000",
-    bold=None,
-    palette=list(GNOME_PALETTE),
-    bold_is_bright=True,
-)
-"""GNOME Terminal's "Green on black" over its GNOME palette, bold drawn bright."""
+class ThemeColors(_Strict):
+    """The person's own colours over the theme; one left None is the theme's."""
+
+    ground: _Colour | None = None
+    """Tints the theme's grounds, lines and inks, each keeping its lightness."""
+
+    accent: _Colour | None = None
+    """Recolours the theme's accent, each shade keeping its lightness."""
 
 
 class ChatView(_Strict):
     """How Chat draws a chat: which view, and what each view shows of it.
 
-    A write replaces the whole object, as it does any top-level key.
+    A write replaces the whole object, as it does any top-level key, and keeps only
+    the options that differ from their defaults.
     """
 
     view: Literal["chat", "terminal"] = "chat"
@@ -352,6 +339,19 @@ class ChatView(_Strict):
 
     times: bool = False
     """Whether each line shows when it was written."""
+
+    tool_groups: Literal["open", "folded"] = "folded"
+    """Whether each run of tool calls Chat groups under one line starts open, its
+    calls listed under it, or folded to that line, as it does until the person
+    opens them."""
+
+    nested: bool = False
+    """Whether every chat's tabs draw, among their lines, the work of the agents each
+    tab's agent spawned, dim and indented; hidden until the person shows them."""
+
+    tool_label: Literal["command", "description"] = "command"
+    """What a folded tool call's line names: what it ran (its command, path or
+    query), or the description the agent wrote for it, where it wrote one."""
 
 
 _CHAT_VIEW: Final = ChatView()
@@ -413,7 +413,7 @@ class Preferences(_Strict):
 
     theme: Literal["dark", "light", "system"] = Field(
         default="dark",
-        description="The app's colours: dark, light, or whichever the system uses.",
+        description="Choose dark, light or system to match your device.",
         json_schema_extra=SETTING,
     )
     skin: Literal[
@@ -429,38 +429,64 @@ class Preferences(_Strict):
     ] = Field(
         default="default",
         description=(
-            "The app's look: default, or one of the fixed skins, which ignore theme."
+            "In Trackinizer, choose default to follow the theme or a fixed skin to "
+            "use its own colors."
         ),
         json_schema_extra=SETTING,
     )
     scanlines: bool = Field(
         default=True,
+        description="Show scanlines and glow in the Hacker skin where supported.",
+        json_schema_extra=SETTING,
+    )
+    terminal_colors: TerminalColors | None = Field(
+        default=None,
         description=(
-            "The Hacker skin's scanlines and glow, as a CRT draws them; off, its "
-            "text is crisp."
+            "Set text, background, bold and 16 ANSI colors for the browser terminal "
+            "and Chat's Terminal view. Use null to follow the theme. Light mode "
+            "replaces dark backgrounds and text colors with GNOME light."
         ),
         json_schema_extra=SETTING,
     )
-    terminal_colors: TerminalColors = Field(
-        default=_GREEN_ON_BLACK,
+    theme_colors: ThemeColors | None = Field(
+        default=None,
         description=(
-            "The browser terminal's colours, which the Hacker skin draws in too: "
-            "text, background and bold, the 16-colour palette (ANSI 0 to 15), and "
-            "whether bold text in colours 0 to 7 shows in 8 to 15. GNOME Terminal's "
-            "Green on black over its GNOME palette until changed."
+            "Use ground to tint backgrounds, borders and gray text, and accent for "
+            "buttons, links and selections. Both modes keep the theme's lightness. "
+            "Use null for theme colors."
         ),
         json_schema_extra=SETTING,
     )
     chat_side: Literal["left", "right"] = Field(
         default="left",
-        description="The side of the workbench Chat stands on; the sidebar takes the other.",
+        description=(
+            "Place Chat on the left or right. The sidebar moves to the opposite side."
+        ),
+        json_schema_extra=SETTING,
+    )
+    chat_align: Literal["center", "left"] = Field(
+        default="center",
+        description=(
+            "Where Chat's messages and box stand in a Chat wider than they are: "
+            "centred, or at its left edge."
+        ),
+        json_schema_extra=SETTING,
+    )
+    chat_width: int = Field(
+        default=52,
+        ge=40,
+        le=96,
+        description=(
+            "How wide Chat's messages and box run at most, in characters of Chat's "
+            "text, 40 to 96."
+        ),
         json_schema_extra=SETTING,
     )
     app_bar: Literal["top", "left"] = Field(
         default="top",
         description=(
-            "Where the app bar stands: along the top, or down the left side, where it "
-            "resizes and folds to its icons. A phone keeps it along the top."
+            "Place the app bar at the top or on the left. On phones it stays at "
+            "the top."
         ),
         json_schema_extra=SETTING,
     )
@@ -477,40 +503,44 @@ class Preferences(_Strict):
     app_bar_pinned: bool = Field(
         default=True,
         description=(
-            "Keep the app bar along the top shown; off, it hides until the pointer "
-            "nears the top edge."
+            "Keep the top app bar visible. When this is off, move the pointer to "
+            "the top edge to show it."
+        ),
+        json_schema_extra=SETTING,
+    )
+    reduce_motion: bool = Field(
+        default=False,
+        description=(
+            "Reduce motion: no slides, fades or animations. Off, the device's own "
+            "reduce-motion setting still applies."
         ),
         json_schema_extra=SETTING,
     )
     font: Font = Field(
         default="system",
         description=(
-            "The app's text face: system, inter, ibm_plex_sans, manrope, source_sans_3, "
-            "geist, dm_sans, work_sans, public_sans, lato or nunito_sans. Code and "
-            "terminals keep their monospace; a fixed skin keeps its own face."
+            "Choose system, inter, ibm_plex_sans, manrope, source_sans_3, geist, "
+            "dm_sans, work_sans, public_sans, lato or nunito_sans. Code, terminals "
+            "and fixed skins keep their own fonts."
         ),
         json_schema_extra=SETTING,
     )
     interface_text_size: _InterfaceSize = Field(
         default=14,
-        description=(
-            "The app's text size in px, 11 to 20, on every display without its own."
-        ),
+        description="App bar text size in pixels (11 to 20).",
         json_schema_extra=SETTING,
     )
     chat_text_size: _ChatSize = Field(
         default=13,
         description=(
-            "Chat's text size in px, its messages and its box, 10 to 24, on every "
-            "display without its own."
+            "Text size for Chat messages and the message box in pixels (10 to 24)."
         ),
         json_schema_extra=SETTING,
     )
     canvas_text_size: _InterfaceSize = Field(
         default=14,
         description=(
-            "The canvas area's text size in px, every pane beside Chat, 11 to 20, on "
-            "every display without its own; terminals keep terminal_font_size."
+            "Canvas text size in pixels (11 to 20). Terminals use terminal_font_size."
         ),
         json_schema_extra=SETTING,
     )
@@ -526,37 +556,50 @@ class Preferences(_Strict):
     )
     highlight_mentions: bool = Field(
         default=True,
-        description="Light up the rows the assistant's answers mention.",
+        description="Highlight rows the assistant mentions.",
         json_schema_extra=SETTING,
     )
     terminal_font_size: str = Field(
         default="13px",
         pattern=r"^[1-9][0-9]?(\.[0-9])?(px|pt)$",
-        description=("The browser terminal's font size, in px or pt: 13px, or 16pt."),
+        description="Terminal font size in px or pt, for example 13px or 16pt.",
         json_schema_extra=SETTING,
     )
     terminal_tab_chords: bool = Field(
         default=False,
         description=(
-            "Ctrl+T, Ctrl+W and Ctrl+Tab open, close and switch terminal tabs "
-            "instead of reaching the shell (Ctrl+Shift+T, Ctrl+Shift+W and "
-            "Ctrl+Shift+PageUp/PageDown always do)."
+            "Use Ctrl+T, Ctrl+W and Ctrl+Tab to open, close and switch terminal tabs "
+            "instead of sending them to the shell. The Shift shortcuts work either "
+            "way in the installed app."
+        ),
+        json_schema_extra=SETTING,
+    )
+    keys_ctrl_p: bool = Field(
+        default=True,
+        description=(
+            "Use ⌘P on Mac or Ctrl+P elsewhere for Go to file… instead of Print. "
+            "In sent message search (Ctrl+R), Ctrl+P always moves to the next match."
+        ),
+        json_schema_extra=SETTING,
+    )
+    keys_ctrl_c_interrupts: bool = Field(
+        default=False,
+        description=(
+            "Press Ctrl+C to interrupt the agent, even on Mac. Ctrl+C still copies "
+            "selected text and keeps its usual behavior in menus, dialogs and "
+            "terminals and on links and buttons. ⌘C always copies."
         ),
         json_schema_extra=SETTING,
     )
     home: Literal["graph", "empty"] = Field(
         default="graph",
-        description=(
-            "What a new workspace's canvas opens on: the graph of what is "
-            "relevant, or an empty tab."
-        ),
+        description="Open new workspaces with the graph or an empty tab.",
         json_schema_extra=SETTING,
     )
     assistant_prompt: AssistantPrompt = Field(
         default="sagent",
         description=(
-            "The native sagent prompt and canvas environment for science chats. "
-            "Hosted assistant code ignores this legacy-compatible field."
+            "Prompt for science chats. Hosted assistants ignore this setting."
         ),
         json_schema_extra=SETTING,
     )
@@ -567,38 +610,54 @@ class Preferences(_Strict):
     ] = Field(
         default="",
         description=(
-            "The folder Chat's agent starts in on a host of yours, whose skills and "
-            "AGENTS.md it loads: ~/... under your home, or a full path. Empty for your "
-            "home directory. Our cloud starts in its own home directory."
+            "Your agent starts here on your host and loads the folder's skills and "
+            "AGENTS.md. Use a full path or ~/folder. Leave blank for your home "
+            "directory. Cloud agents use their own home directory."
+        ),
+        json_schema_extra=SETTING,
+    )
+    default_host: _HostName = Field(
+        default="",
+        description=(
+            "Host for the file explorer and paths opened from Chat. Leave blank to "
+            "use the first host you can browse."
         ),
         json_schema_extra=SETTING,
     )
     chat_view: ChatView = Field(
         default=_CHAT_VIEW,
         description=(
-            "How Chat draws a chat: its own lines or the terminal's rows (view), how "
-            "much of the tool calls shows (density), whether reasoning shows "
-            "(thinking), how much of a tool's output shows (output_lines), and when "
-            "each line was written (times)."
+            "Choose Chat or Terminal (view), tool call detail (density), output "
+            "length (output_lines), whether groups start collapsed (tool_groups) "
+            "and whether a call's line shows its command or the agent's "
+            "description (tool_label). Show reasoning summaries (thinking), "
+            "timestamps (times) and nested chats (nested)."
         ),
         json_schema_extra=SETTING,
     )
     autofix: bool = Field(
         default=True,
         description=(
-            "Auto-fix the pull requests your agents open or push: when one's checks "
-            "fail, its run tells the agent to fix them and push. Chat switches it for "
-            "each pull request."
+            "Ask agents to fix failing checks and push updates on pull requests "
+            "they open or update. You can change Auto-fix for each pull request in "
+            "Chat."
         ),
         json_schema_extra=SETTING,
     )
     automerge: bool = Field(
         default=False,
         description=(
-            "Turn on GitHub's auto-merge for each pull request your agents open or "
-            "push: GitHub merges it once its required checks pass and its reviews "
-            "allow, a draft once it is marked ready. Chat switches it for each pull "
-            "request."
+            "Enable GitHub auto-merge for pull requests your agents open or update. "
+            "GitHub waits for required checks, approvals and drafts marked ready. "
+            "You can change Auto-merge for each pull request in Chat."
+        ),
+        json_schema_extra=SETTING,
+    )
+    watcher: bool = Field(
+        default=True,
+        description=(
+            "Use a second agent on the same model to check that your cloud agent "
+            "follows your instructions. Changes apply the next time a chat starts."
         ),
         json_schema_extra=SETTING,
     )
@@ -646,6 +705,13 @@ class Preferences(_Strict):
         description=(
             "The tabs whose session finished since you looked, or that you marked "
             "unread, by canvas id: each shows a dot until you open it."
+        ),
+    )
+    viewed_tabs: Annotated[list[_Id], Field(max_length=500)] = Field(
+        default=list[_Id](),
+        description=(
+            "Other people's canvases you opened, by canvas id: each keeps a tab in "
+            "your bar, on every device, until you close it."
         ),
     )
     lens: _Id | None = Field(
@@ -725,7 +791,7 @@ def assistant_view(stored: object) -> dict[str, JsonValue]:
     view = stored_preferences(stored).model_dump(
         # Every field dumps alike in either mode today; "json" keeps a later
         # non-JSON type (a datetime, a set) sendable.
-        mode="json",  # pragma: no mutate
+        mode="json",  # pragma: no mutate -- JSON-native fields: modes dump alike.
         include=set(ASSISTANT_KEYS),
     )
     return from_plain(view, dict[str, JsonValue])
@@ -739,7 +805,8 @@ def stored_preferences(stored: object) -> Preferences:
         column's CHECK allows no other JSON), or None.
 
     Returns:
-      preferences: Every key; one stored under a name no longer known is ignored.
+      preferences: Every key; one stored under a name no longer known is ignored,
+        and so is an option of Chat's view no longer known.
 
     """
     known = {
@@ -751,6 +818,17 @@ def stored_preferences(stored: object) -> Preferences:
         ).items()
         if key in Preferences.model_fields
     }
+    # ChatView forbids keys it lacks, so a retired option still stored would
+    # fail every read of the user's preferences; a write drops it.
+    if "chat_view" in known:
+        known["chat_view"] = {
+            option: value
+            for option, value in from_plain(
+                known["chat_view"],
+                dict[str, object],
+            ).items()
+            if option in ChatView.model_fields
+        }
     return Preferences.model_validate(known)
 
 
@@ -828,13 +906,24 @@ async def write_preferences(
     """
     chosen = {key: value for key, value in change.items() if value is not None}
     checked = checked_change(change)
+    # Every field dumps alike in either mode today; "json" keeps a later
+    # non-JSON type (a datetime, a set) storable as jsonb.
+    written = checked.model_dump(
+        mode="json",  # pragma: no mutate -- Fields are JSON-native.
+        include=set(chosen),
+    )
+    # Chat's view keeps only the options that differ from their defaults, so a
+    # default changed later reaches each user who never chose that option.
+    if "chat_view" in written:
+        written["chat_view"] = checked.chat_view.model_dump(
+            mode="json",  # pragma: no mutate -- Fields are JSON-native.
+            exclude_defaults=True,
+        )
     stored = await conn.fetchrow(
         "UPDATE users SET preferences = "
         "(coalesce(preferences, '{}'::jsonb) || $1::jsonb) - $2::text[] "
         "WHERE id = $3 RETURNING preferences",
-        # Every field dumps alike in either mode today; "json" keeps a later
-        # non-JSON type (a datetime, a set) storable as jsonb.
-        checked.model_dump(mode="json", include=set(chosen)),  # pragma: no mutate
+        written,
         # A retired key goes with the next write, so a stored value never lingers.
         [
             *sorted(key for key, value in change.items() if value is None),

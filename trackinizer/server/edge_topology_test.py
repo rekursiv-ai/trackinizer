@@ -14,9 +14,7 @@ from pathlib import Path
 
 import re
 
-from trackinizer.server.schema_gen import (
-    substitute_schema_placeholders,
-)
+from trackinizer.server.schema_gen import substitute_schema_placeholders
 from trackinizer.server.sql import load_sql
 from trackinizer.types import inquiries
 from trackinizer.types.edges import edge_topology

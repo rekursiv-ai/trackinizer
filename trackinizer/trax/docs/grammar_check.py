@@ -78,10 +78,7 @@ import sys
 
 from lark import Lark, LarkError
 
-from trackinizer.trax.docs.grammar_gen import (
-    grammar_path,
-    render_grammar,
-)
+from trackinizer.trax.docs.grammar_gen import grammar_path, render_grammar
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -134,10 +131,7 @@ CORPUS: tuple[Case, ...] = (
     Case(label="verb host label del", tokens="host gpu-box label del gpu"),
     Case(label="verb host delete", tokens="host gpu-box del"),
     Case(label="verb host connect", tokens="host gpu-box connect"),
-    Case(
-        label="verb host connect sandbox",
-        tokens="host gpu-box connect --sandbox",
-    ),
+    Case(label="verb host connect sandbox", tokens="host gpu-box connect --sandbox"),
     Case(label="verb host own connect sandbox", tokens="host connect --sandbox"),
     # == row commands: a leading KIND, then the row grammar ===================
     # -- bare kind + list queries (no mutation) -----------------------------
@@ -275,10 +269,7 @@ CORPUS: tuple[Case, ...] = (
     # -- Read: mask a slice, no `to` = read ---------------------------------
     Case(label="metric whole grid (bare)", tokens="experiment 42 metric"),
     Case(label="metric bareword key read", tokens="experiment 42 metric at loss"),
-    Case(
-        label="metric explicit key is",
-        tokens="experiment 42 metric at key is loss",
-    ),
+    Case(label="metric explicit key is", tokens="experiment 42 metric at key is loss"),
     Case(label="metric step is", tokens="experiment 42 metric at step is 3"),
     Case(label="metric value gt", tokens="experiment 42 metric at value gt 0.9"),
     Case(

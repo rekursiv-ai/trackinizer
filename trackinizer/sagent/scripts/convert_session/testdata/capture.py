@@ -215,7 +215,7 @@ def _capture_claude(
     timeout_sec: int,
 ) -> list[Path]:
     """Drive one claude session and return the fixture paths written."""
-    home, work = _prepare(root, real_home=Path.home() / ".claude")  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+    home, work = _prepare(root, real_home=Path.home() / ".claude")
     _drive(
         ["claude", "--permission-mode", "bypassPermissions"],
         _session_script(),
@@ -248,7 +248,7 @@ def _capture_codex(
     timeout_sec: int,
 ) -> list[Path]:
     """Drive one codex session and return the fixture paths written."""
-    home, work = _prepare(root, real_home=Path.home() / ".codex")  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+    home, work = _prepare(root, real_home=Path.home() / ".codex")
     _drive(
         ["codex", *_codex_flags(work)],
         _session_script(),
@@ -333,8 +333,7 @@ def _drive(
         print(f"  turn {index}/{len(script)}: {step.line[:48]}", file=sys.stderr)
         if step.escape:
             _await_marks(logs, tool_call, above=calls, deadline_sec=turn_sec)
-            # The tool must be running when Esc lands; the TUI signals no start.
-            time.sleep(2.0)  # house-ignore[sleep] -- See above.
+            time.sleep(2.0)  # house-ignore[sleep] -- The TUI signals no tool start.
             relay.write(b"\x1b")
         done = _await_turn(logs, done=done, quiet_sec=20.0, deadline_sec=turn_sec)
     relay.submit("/exit")
@@ -380,7 +379,7 @@ def _await_logs(root: Path, *, deadline_sec: float) -> None:
         if _log_size(root) > 0:
             # The file exists, but the TUI draws its prompt slightly after
             # opening the log; submitting into that gap loses the first turn.
-            time.sleep(3.0)  # house-ignore[sleep] -- See above.
+            time.sleep(3.0)  # house-ignore[sleep] -- The TUI signals no prompt.
             return
         time.sleep(_POLL_SEC)  # house-ignore[sleep] -- A live CLI's log is polled.
     print(f"  no session log under {root} yet; proceeding", file=sys.stderr)
@@ -483,7 +482,7 @@ def _prepare(root: Path, *, real_home: Path) -> tuple[Path, Path]:
 # identically (both measured).
 def _seed_onboarding(home: Path, work: Path, *, real_home: Path) -> None:
     """Pre-answer claude's startup dialogs in a throwaway config root."""
-    source = Path.home() / ".claude.json"  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+    source = Path.home() / ".claude.json"
     if real_home.name != ".claude" or not source.is_file():
         return
     real = json_loads(source.read_text(encoding="utf-8"), dict[str, object])
@@ -572,7 +571,7 @@ def _emit(source: Path, target: Path, *, home: Path, work: Path) -> Path:
     for original, replacement in (
         (str(work), "/workspace"),
         (str(home), "/config"),
-        (str(Path.home()), "/home/user"),  # noqa: TID251 -- vendor fixed path, not ours (AGENTS.md rule 3)  # house-ignore[xdg-literal] -- Vendor CLI's fixed home path, not ours (AGENTS.md rule 3).
+        (str(Path.home()), "/home/user"),
     ):
         text = text.replace(original, replacement)
     # Claude flattens the workspace path into a scratch directory name under

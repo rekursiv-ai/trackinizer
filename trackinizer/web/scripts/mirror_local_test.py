@@ -339,11 +339,7 @@ def test_rerun_names_a_picked_session_that_ended_here_without_records() -> None:
 def test_a_refused_edge_is_reported_and_the_rest_still_land() -> None:
     edges: list[dict[str, object]] = [
         *_EDGES,
-        {
-            "from_id": str(_BELIEF),
-            "to_id": str(_ISSUE),
-            "edge_kind": "produced_by",
-        },
+        {"from_id": str(_BELIEF), "to_id": str(_ISSUE), "edge_kind": "produced_by"},
         {
             "from_id": str(_CHILD),
             "to_id": str(_BELIEF),

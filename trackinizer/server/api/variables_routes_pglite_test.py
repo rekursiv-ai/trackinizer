@@ -25,11 +25,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.secrets import (
-    FileSecrets,
-    SecretNotFoundError,
-    SecretRef,
-)
+from trackinizer.server.secrets import FileSecrets, SecretNotFoundError, SecretRef
 from trackinizer.wire.wire_variables import (
     MAX_VALUE_BYTES,
     VARIABLE_PATH,
@@ -55,10 +51,7 @@ _LOOP_TURNS: Final = 50
 _RELEASE_TIMEOUT_SEC: Final = 5.0
 """Bound on a held delete, so a broken test fails instead of hanging."""
 
-pytestmark = [
-    pytest.mark.db_pglite,
-    pytest.mark.asyncio(loop_scope="session"),
-]
+pytestmark = [pytest.mark.db_pglite, pytest.mark.asyncio(loop_scope="session")]
 
 
 @pytest.fixture
@@ -218,7 +211,9 @@ async def test_a_plain_put_cannot_turn_a_secret_into_a_plain_value(
     response = await client.put(_path("TOKEN"), json={"value": "exposed"})
 
     assert response.status_code == 409
-    assert _detail(response) == "TOKEN is a secret; delete it first"
+    assert _detail(response) == (
+        "TOKEN is a secret. Delete it before saving it as plain text."
+    )
     (listed,) = (await _listed(client)).variables
     assert (listed.secret, listed.value) == (True, None)
     assert vault.get(SecretRef(layer=_ORG, owner="", name="TOKEN")) == _HIDDEN
@@ -234,7 +229,7 @@ async def test_a_secret_without_a_backend_is_refused(
     response = await client.put(_path("TOKEN"), json={"value": _HIDDEN, "secret": True})
 
     assert response.status_code == 503
-    assert _detail(response) == "no secret store is configured"
+    assert _detail(response) == "Secret storage is not configured."
     assert (await _listed(client)).variables == []
 
 

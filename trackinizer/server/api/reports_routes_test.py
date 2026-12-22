@@ -118,10 +118,7 @@ async def test_report_key_does_not_reuse_an_unrelated_artifact(
             )
             == author
         )
-        context = await read_artifact_content_on_conn(
-            conn,
-            artifact_id,
-        )
+        context = await read_artifact_content_on_conn(conn, artifact_id)
         assert context is not None
         assert context.title == "Direction atlas"
     replay = await client.post(
@@ -138,7 +135,10 @@ async def test_report_key_does_not_reuse_an_unrelated_artifact(
 async def test_artifact_user_storage_quota_is_atomic_and_replayable(
     pglite_route_client: tuple[httpx2.AsyncClient, Store],
 ) -> None:
-    """A user at 500 MB cannot publish another file; an old retry still works."""
+    """A user at 500 MB cannot publish another file until they delete one.
+
+    An old retry still works, and a deleted Artifact's revision stops counting.
+    """
     client, store = pglite_route_client
     async with store.engine.acquire() as conn:
         await conn.execute(
@@ -165,15 +165,13 @@ async def test_artifact_user_storage_quota_is_atomic_and_replayable(
         headers={"Idempotency-Key": key},
     )
     assert first.status_code == 201, first.text
+    first_id = uuid.UUID(
+        from_plain(json_loads(first.content, dict[str, object])["artifact_id"], str),
+    )
     async with store.engine.acquire() as conn:
         stored = await conn.fetchval(
             "SELECT content_bytes FROM visual_report_revisions WHERE artifact_id = $1",
-            uuid.UUID(
-                from_plain(
-                    json_loads(first.content, dict[str, object])["artifact_id"],
-                    str,
-                ),
-            ),
+            first_id,
         )
         assert from_plain(stored, int) > 0
         await conn.execute(
@@ -203,6 +201,13 @@ async def test_artifact_user_storage_quota_is_atomic_and_replayable(
     )
     assert replay.status_code == 201
     assert json.loads(replay.content) == json.loads(first.content)
+    await store.purge(first_id, actor=TEST_USER_EMAIL)
+    freed = await client.post(
+        "/api/artifacts/content",
+        json={**payload, "title": "Next atlas"},
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert freed.status_code == 201, freed.text
 
 
 @pytest.mark.db_pglite
@@ -372,10 +377,7 @@ async def test_next_revision_supersedes_the_one_it_updates(
     )
     assert first.status_code == 201, first.text
     first_id = uuid.UUID(
-        from_plain(
-            json_loads(first.content, dict[str, object])["artifact_id"],
-            str,
-        ),
+        from_plain(json_loads(first.content, dict[str, object])["artifact_id"], str),
     )
     second_payload = {
         **payload,
@@ -390,10 +392,7 @@ async def test_next_revision_supersedes_the_one_it_updates(
     )
     assert second.status_code == 201, second.text
     second_id = uuid.UUID(
-        from_plain(
-            json_loads(second.content, dict[str, object])["artifact_id"],
-            str,
-        ),
+        from_plain(json_loads(second.content, dict[str, object])["artifact_id"], str),
     )
     replay = await client.post(
         "/api/artifacts/content",
@@ -405,9 +404,7 @@ async def test_next_revision_supersedes_the_one_it_updates(
         edges = await conn.fetch(
             "SELECT from_id, to_id FROM edges WHERE edge_kind = 'supersedes'",
         )
-    assert [(row["from_id"], row["to_id"]) for row in edges] == [
-        (second_id, first_id),
-    ]
+    assert [(row["from_id"], row["to_id"]) for row in edges] == [(second_id, first_id)]
 
 
 @pytest.mark.db_pglite
@@ -448,11 +445,13 @@ async def test_html_route_serves_the_revision_as_a_sandboxed_page(
 
     response = await client.get(f"/api/artifacts/{artifact_id}/html")
     assert response.status_code == 200
-    # The page is the author's, then the script that answers the canvas's request
-    # for a picture; the policy that runs both is the unchanged Artifact policy.
+    # The page is the author's, then the app's scrollbar and the script that answers
+    # the canvas's request for a picture; the policy that runs them is the unchanged
+    # Artifact policy.
     assert response.text.startswith(page)
     assert response.text.count("<script>") == 1
     assert "trax-capture" in response.text
+    assert response.text.count("scrollbar-width:thin") == 1
     assert response.headers["content-security-policy"] == CONTENT_SECURITY_POLICY
     assert response.headers["content-type"] == "text/html; charset=utf-8"
     policy = [
@@ -627,12 +626,7 @@ async def test_structured_report_freezes_signed_evidence(
     )
     assert oversized_note.status_code == 422
     async with store.engine.acquire() as conn:
-        assert (
-            await conn.fetchval(
-                "SELECT count(*) FROM visual_report_revisions",
-            )
-            == 1
-        )
+        assert await conn.fetchval("SELECT count(*) FROM visual_report_revisions") == 1
 
 
 @pytest.mark.asyncio

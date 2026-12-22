@@ -56,6 +56,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
+from functools import cache
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, Self, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -79,6 +80,7 @@ from trackinizer.lib.testing.resources import (
     pytest_configure,
 )
 from trackinizer.mock_test_support import MockConnection
+from trackinizer.server import auth
 from trackinizer.server.access_policy import AccessDeniedError
 from trackinizer.server.api.addons_routes import attach_deployment
 from trackinizer.server.auth import BOOTSTRAP_ADMIN_ENV, BOOTSTRAP_TOKEN_FILE_ENV
@@ -89,11 +91,7 @@ from trackinizer.types.errors import ConflictError
 
 
 if TYPE_CHECKING:
-    from collections.abc import (
-        AsyncGenerator,
-        AsyncIterator,
-        Iterator,
-    )
+    from collections.abc import AsyncGenerator, AsyncIterator, Iterator
     from contextlib import AbstractAsyncContextManager
 
     from fastapi import FastAPI
@@ -130,6 +128,23 @@ def isolate_bootstrap_environment() -> Iterator[None]:
         yield
 
 
+@pytest.fixture
+def cheap_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hash secrets at the least scrypt cost, for a test whose subject is not key strength.
+
+    A hash at the server's work factor costs ~40 ms, and :func:`auth.verify_secret` reads
+    the cost from the hash, so every hash and check stays real. The miss sentinel is
+    cached per process, so the test gets its own: one hashed cheaply here would make
+    every later miss in the process cheap too.
+    """
+    monkeypatch.setattr(auth, "_SCRYPT_N", 2)
+    monkeypatch.setattr(
+        auth,
+        "_dummy_verify_hash",
+        cache(auth._dummy_verify_hash.__wrapped__),  # noqa: SLF001 -- The per-process sentinel this fixture isolates.
+    )
+
+
 def make_conn() -> MockConnection:
     """Build an ``AsyncMock`` connection with permissive default returns.
 
@@ -158,6 +173,7 @@ def make_conn() -> MockConnection:
                 "new_agent": old_agent + agent,
                 "new_resource": old_resource + resource,
                 "current_subscribers": list[str](),
+                "filed": False,
             }
         if field_queue:
             return field_queue.pop(0)
@@ -264,11 +280,7 @@ TRANSACTION_BEGIN: Final = Says(method="execute", sql="BEGIN;", answer="BEGIN")
 TRANSACTION_COMMIT: Final = Says(method="execute", sql="COMMIT;", answer="COMMIT")
 """What asyncpg's ``conn.transaction()`` sends when its block ends cleanly."""
 
-TRANSACTION_ROLLBACK: Final = Says(
-    method="execute",
-    sql="ROLLBACK;",
-    answer="ROLLBACK",
-)
+TRANSACTION_ROLLBACK: Final = Says(method="execute", sql="ROLLBACK;", answer="ROLLBACK")
 """What asyncpg's ``conn.transaction()`` sends when its block raises."""
 
 
@@ -415,6 +427,15 @@ class RecordingPolicy:
         if self.deny_writes:
             raise AccessDeniedError("The row's write grant excludes the caller.")
 
+    async def chat_reader_groups(
+        self,
+        conn: Conn,
+        *,
+        conversation: uuid.UUID,
+    ) -> dict[str, frozenset[str]]:
+        self._called(conn, "chat_reader_groups", conversation)
+        return {}
+
     async def on_create(
         self,
         conn: Conn,
@@ -446,6 +467,16 @@ class RecordingPolicy:
         resource: Resource,
     ) -> None:
         self._called(conn, "on_audience", (principal, resource))
+
+    async def on_purge(
+        self,
+        conn: Conn,
+        *,
+        resource: Resource,
+        actor: str,
+        api_key_id: uuid.UUID | None,
+    ) -> None:
+        self._called(conn, "on_purge", (resource, actor, api_key_id))
 
     def of(self, name: str) -> list[object]:
         """Return the recorded arguments of every call to ``name``, in order."""
@@ -548,12 +579,7 @@ class Hosted:
         """
         self._app.router.routes[:] = self._routes
         self._app.state = State(
-            {
-                **self._built,
-                "engine": engine,
-                "store": store,
-                **state,
-            },
+            {**self._built, "engine": engine, "store": store, **state},
         )
         if deployment is not None:
             attach_deployment(self._app, deployment=deployment)
@@ -590,9 +616,7 @@ def pg_dsn(request: pytest.FixtureRequest) -> Iterator[str]:
 
 
 @pytest_asyncio.fixture(loop_scope="session", scope="session")
-async def integ_engine(
-    pg_dsn: str,
-) -> AsyncGenerator[postgres.PostgresEngine]:
+async def integ_engine(pg_dsn: str) -> AsyncGenerator[postgres.PostgresEngine]:
     """Session-scoped Postgres engine: one asyncpg pool for every integration test.
 
     Per-test pool/codec setup runs ~0.3s; amortizing across the suite
@@ -1114,10 +1138,7 @@ async def _copy(
     await conn.execute(_MAKE_COPIES)
     tables = [
         (str(row["schemaname"]), str(row["tablename"]))
-        for row in await conn.fetch(
-            _TABLES,
-            list(schemas),
-        )
+        for row in await conn.fetch(_TABLES, list(schemas))
     ]
     approximate = await _approximately_indexed(conn, schemas=schemas)
     script: list[str] = [*_RESET_START]
@@ -1128,7 +1149,7 @@ async def _copy(
     for table in tables:
         filled = await conn.fetchval(
             vetted_sql(
-                "SELECT EXISTS (SELECT 1 FROM ",  # pragma: no mutate[case-insensitive]
+                "SELECT EXISTS (SELECT 1 FROM ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 _name(table),
                 ")",  # pragma: no mutate -- a word after the table only aliases it.
             ),
@@ -1139,15 +1160,15 @@ async def _copy(
         target = _name((_COPIES, copy))
         await conn.execute(
             vetted_sql(
-                "DROP TABLE IF EXISTS ",  # pragma: no mutate[case-insensitive]
+                "DROP TABLE IF EXISTS ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 target,
             ),
         )
         await conn.execute(
             vetted_sql(
-                "CREATE TABLE ",  # pragma: no mutate[case-insensitive]
+                "CREATE TABLE ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 target,
-                " AS SELECT * FROM ",  # pragma: no mutate[case-insensitive]
+                " AS SELECT * FROM ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 _name(table),
             ),
         )
@@ -1165,19 +1186,19 @@ async def _copy(
         # never read, whose position is its start, which ``setval`` must be told.
         last = await conn.fetchval(
             vetted_sql(
-                "SELECT last_value FROM ",  # pragma: no mutate[case-insensitive]
+                "SELECT last_value FROM ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 sequence,
             ),
         )
         called = await conn.fetchval(
             vetted_sql(
-                "SELECT is_called FROM ",  # pragma: no mutate[case-insensitive]
+                "SELECT is_called FROM ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 sequence,
             ),
         )
         script.append(
             vetted_sql(
-                "SELECT setval('",  # pragma: no mutate[case-insensitive]
+                "SELECT setval('",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
                 sequence.replace("'", "''"),
                 "', ",
                 str(cast(int, last)),
@@ -1187,7 +1208,7 @@ async def _copy(
             ),
         )
     present = await conn.fetch(
-        "SELECT nspname FROM pg_namespace WHERE nspname = ANY($1::text[])",  # pragma: no mutate[case-insensitive]
+        "SELECT nspname FROM pg_namespace WHERE nspname = ANY($1::text[])",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
         list(schemas),
     )
     return _Baseline(
@@ -1222,9 +1243,9 @@ async def _drop(conn: Conn, schema: str) -> None:
     """Drop ``schema`` and everything in it, if it is there."""
     await conn.execute(
         vetted_sql(
-            "DROP SCHEMA IF EXISTS ",  # pragma: no mutate[case-insensitive]
+            "DROP SCHEMA IF EXISTS ",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
             _quoted(schema),
-            " CASCADE",  # pragma: no mutate[case-insensitive]
+            " CASCADE",  # pragma: no mutate[case-insensitive] -- Postgres reads unquoted SQL keywords ignoring case.
         ),
     )
 

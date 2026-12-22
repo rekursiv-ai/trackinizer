@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, urlsplit
 
 import asyncio
-import gc
 import hashlib
 import io
 import json
@@ -230,14 +229,15 @@ async def test_an_engine_dropped_unexited_releases_its_socket_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A claim held for an engine nothing exits goes with the engine."""
-    engine = PGliteEngine(workdir=tmp_path / "pg", extensions=())
     scratch = tmp_path / "tmp"
     _boot_without_node(monkeypatch, scratch=scratch)
+    engine = PGliteEngine(workdir=tmp_path / "pg", extensions=())
     await engine._start_once(tmp_path)
     assert len(list(scratch.iterdir())) == 2
 
+    # No collection: a reference cycle that kept the engine past its last
+    # reference would leave its claim to a later sweep.
     del engine
-    gc.collect()
 
     assert list(scratch.iterdir()) == []
 
@@ -965,7 +965,7 @@ def test_lock_owner_rejects_invalid_owner() -> None:
 
     with pytest.raises(
         ValueError,
-        match=r"^Expected owner is None or isinstance\(owner, asyncio\.Task\)\.$",
+        match=r"^The lock's owner must be an asyncio\.Task, not <object object at .+>\.$",
     ):
         substrate._lock_owner(lock)
 
@@ -1070,7 +1070,7 @@ async def test_pglite_open_conn_zero_attempts_has_clear_internal_error(
     engine = PGliteEngine(workdir=Path("unused"), extensions=())
     monkeypatch.setattr(engine, "_manager", MagicMock())
 
-    with pytest.raises(ValueError, match=r"^Expected last_error is not None\.$"):
+    with pytest.raises(ValueError, match=r"^attempts must be at least 1, not 0\.$"):
         await engine._open_conn(attempts=0)
 
 
@@ -1098,7 +1098,10 @@ async def test_pglite_live_conn_requires_connection_after_restart(
     monkeypatch.setattr(engine, "_shutdown", AsyncMock())
     monkeypatch.setattr(engine, "_start_with_retries", AsyncMock())
 
-    with pytest.raises(ValueError, match=r"^Expected self\._conn is not None\.$"):
+    with pytest.raises(
+        ValueError,
+        match=r"^PGlite restarted without opening a connection\.$",
+    ):
         await engine._live_conn()
 
 
@@ -1159,6 +1162,154 @@ async def test_postgres_enter_configures_pool_listener_and_exit(
     assert engine._listener is None
 
 
+@pytest.mark.asyncio
+async def test_postgres_engine_merges_pool_server_settings_leaving_listener_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pool = AsyncMock(close=AsyncMock())
+    listener = AsyncMock(add_listener=AsyncMock(), close=AsyncMock())
+    create_pool = AsyncMock(return_value=pool)
+    connect = AsyncMock(return_value=listener)
+    monkeypatch.setattr(asyncpg, "create_pool", create_pool)
+    monkeypatch.setattr(asyncpg, "connect", connect)
+    monkeypatch.setattr(substrate, "_init_connection", AsyncMock())
+    engine = PostgresEngine(
+        "postgresql:///unused",
+        listen_channel="updates",
+        max_size=16,
+        acquire_timeout=5.0,
+        server_settings={"statement_timeout": "30000", "lock_timeout": "5000"},
+    )
+
+    async with engine:
+        pass
+
+    assert create_pool.await_args is not None
+    assert create_pool.await_args.kwargs["max_size"] == 16
+    assert create_pool.await_args.kwargs["server_settings"] == {
+        "jit": "off",
+        "statement_timeout": "30000",
+        "lock_timeout": "5000",
+    }
+    assert connect.await_args is not None
+    assert connect.await_args.kwargs["server_settings"] == {"jit": "off"}
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
+def test_postgres_engine_rejects_non_positive_acquire_timeout(bad: float) -> None:
+    with pytest.raises(ValueError, match="acquire_timeout"):
+        PostgresEngine(
+            "postgresql:///unused",
+            listen_channel="updates",
+            acquire_timeout=bad,
+        )
+
+
+@pytest.mark.asyncio
+async def test_postgres_acquire_timeout_raises_dedicated_error_not_body_timeouts(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    engine = PostgresEngine(
+        "postgresql:///unused",
+        listen_channel="updates",
+        acquire_timeout=0.25,
+    )
+    seen_timeouts: list[float | None] = []
+
+    class SlowPool:
+        def acquire(self, *, timeout: float | None = None) -> object:
+            seen_timeouts.append(timeout)
+
+            class _Ctx:
+                async def __aenter__(self) -> object:
+                    raise TimeoutError("pool exhausted")
+
+                async def __aexit__(self, *exc: object) -> None:
+                    del exc
+
+            return _Ctx()
+
+    monkeypatch.setattr(engine, "_pool", SlowPool())
+
+    with caplog.at_level("WARNING"), pytest.raises(substrate.PoolAcquireTimeoutError):
+        async with engine.acquire():
+            pass
+
+    assert seen_timeouts == [0.25]
+    assert any("acquire timed out" in rec.message for rec in caplog.records)
+
+    class OkPool:
+        def acquire(self, *, timeout: float | None = None) -> object:
+            del timeout
+
+            class _Ctx:
+                async def __aenter__(self) -> object:
+                    return object()
+
+                async def __aexit__(self, *exc: object) -> None:
+                    del exc
+
+            return _Ctx()
+
+    monkeypatch.setattr(engine, "_pool", OkPool())
+
+    with pytest.raises(TimeoutError) as caught:
+        async with engine.acquire():
+            raise TimeoutError("caller body timeout")
+
+    assert type(caught.value) is TimeoutError
+
+
+@pytest.mark.asyncio
+async def test_postgres_acquire_warns_when_slow_and_propagates_timeout_when_unbounded(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    engine = PostgresEngine("postgresql:///unused", listen_channel="updates")
+    ticks = iter([10.0, 10.6])
+    with monkeypatch.context() as mp:
+        mp.setattr(time, "monotonic", lambda: next(ticks, 20.0))
+
+        class SlowOkPool:
+            def acquire(self) -> object:
+                class _Ctx:
+                    async def __aenter__(self) -> object:
+                        return object()
+
+                    async def __aexit__(self, *exc: object) -> None:
+                        del exc
+
+                return _Ctx()
+
+        mp.setattr(engine, "_pool", SlowOkPool())
+
+        with caplog.at_level("WARNING"):
+            async with engine.acquire():
+                pass
+
+    assert any("acquire waited" in rec.message for rec in caplog.records)
+
+    class FailingPool:
+        def acquire(self) -> object:
+            class _Ctx:
+                async def __aenter__(self) -> object:
+                    raise TimeoutError("unexpected")
+
+                async def __aexit__(self, *exc: object) -> None:
+                    del exc
+
+            return _Ctx()
+
+    monkeypatch.setattr(engine, "_pool", FailingPool())
+
+    with pytest.raises(TimeoutError) as caught:
+        async with engine.acquire():
+            pass
+
+    assert type(caught.value) is TimeoutError
+
+
 def test_postgres_on_notify_publishes_string_payload() -> None:
     engine = PostgresEngine("postgresql:///unused", listen_channel="updates")
     connection = asyncpg.Connection.__new__(asyncpg.Connection)  # pyrefly: ignore[bad-specialization] -- pyrefly reads a bare generic class as ``Connection[Unknown]``, outside its own bound.
@@ -1182,7 +1333,7 @@ def test_postgres_acquire_requires_entered_engine() -> None:
 
 @pytest.mark.asyncio
 async def test_postgres_exit_requires_pool() -> None:
-    with pytest.raises(ValueError, match=r"^Expected self\._pool is not None\.$"):
+    with pytest.raises(ValueError, match=r"^engine not entered$"):
         await PostgresEngine(
             "postgresql:///unused",
             listen_channel="updates",
@@ -1212,11 +1363,7 @@ async def test_postgres_notify_executes_parameterized_pg_notify(
 
     await engine.notify("updates", "payload")
 
-    execute.assert_awaited_once_with(
-        "SELECT pg_notify($1, $2)",
-        "updates",
-        "payload",
-    )
+    execute.assert_awaited_once_with("SELECT pg_notify($1, $2)", "updates", "payload")
 
 
 @pytest.mark.asyncio
@@ -1439,11 +1586,7 @@ async def test_only_a_new_database_opens_from_this_hosts_template(
     if made:
         (workdir / PGLITE_DATA_DIRNAME).mkdir(parents=True)
     workdir.mkdir(exist_ok=True)
-    engine = PGliteEngine(
-        workdir=workdir,
-        extensions=("pgvector",),
-        persist=persist,
-    )
+    engine = PGliteEngine(workdir=workdir, extensions=("pgvector",), persist=persist)
     monkeypatch.setattr(engine, "_open_conn", AsyncMock(return_value=_make_conn()))
 
     await engine._start_once(workdir)
@@ -1461,10 +1604,7 @@ def test_a_template_is_named_for_its_sorted_extensions_or_bare(tmp_path: Path) -
 
     assert [
         substrate._template(tmp_path, names) for names in ((), ("zeta", "alpha"))
-    ] == [
-        templates / f"{version}-bare.tar",
-        templates / f"{version}-alpha-zeta.tar",
-    ]
+    ] == [templates / f"{version}-bare.tar", templates / f"{version}-alpha-zeta.tar"]
 
 
 # Each initialization draws a new system identifier, so a copy keeps its original's.
@@ -1794,10 +1934,7 @@ async def test_pglite_missing_node_releases_slots_without_signalling_other_proce
     monkeypatch.setattr(os, "killpg", killpg)
     engine = PGliteEngine(workdir=tmp_path, extensions=())
 
-    with pytest.raises(
-        RuntimeError,
-        match=_FAILED_START,
-    ) as failed:
+    with pytest.raises(RuntimeError, match=_FAILED_START) as failed:
         await engine._start_with_retries()
 
     assert isinstance(failed.value.__cause__, FileNotFoundError)

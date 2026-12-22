@@ -47,7 +47,8 @@ def connect(args: argparse.Namespace) -> Client:
       1. ``--host`` / ``--port`` flags rewrite the host and port of the URL
          chosen below.
       2. ``--profile <name>`` (a saved profile, key included; missing on disk
-         is an error). ``$TRACKINIZER_TOKEN`` is ignored.
+         is an error). In an agent session, its injected key takes precedence
+         when the resolved URL matches the session's server URL.
       3. ``$TRACKINIZER_URL`` with ``$TRACKINIZER_TOKEN``, or the key in
          ``$TRACKINIZER_TOKEN_FILE`` (a raw URL and its
          key). A token without a URL is ignored, never sent to a profile's
@@ -90,14 +91,17 @@ def resolve_target(args: argparse.Namespace) -> Target:
     """
     host = cast(str | None, getattr(args, "host", None))  # -- argparse namespace field.
     port = cast(int | None, getattr(args, "port", None))  # -- argparse namespace field.
+    env_url = env("TRACKINIZER_URL") or ""
+    in_session = env("TRAX_SESSION") not in (None, "")
+    run_url = env_url.removesuffix("/") if in_session else ""
     if (
         name := cast(str | None, getattr(args, "profile", None)) or ""
     ):  # -- argparse field.
         profile = read_profile(name)
-    elif env_url := env("TRACKINIZER_URL") or "":
+    elif env_url:
         profile = Profile(
             url=server_url(env_url, "TRACKINIZER_URL"),
-            api_key=_env_key(),
+            api_key="" if run_url else _env_key(),
         )
     else:
         # ``TRACKINIZER_TOKEN`` alone is not read: ops shells export it without a URL,
@@ -106,11 +110,11 @@ def resolve_target(args: argparse.Namespace) -> Target:
     url = profile.url
     if host is not None or port is not None:
         parsed = urlparse(profile.url)
-        scheme = parsed.scheme or "http"
-        host = host or parsed.hostname or "127.0.0.1"
+        host = host or parsed.hostname
         port = port or parsed.port
-        url = f"{scheme}://{host if port is None else f'{host}:{port}'}"
-    return Target(url=url, author=profile.author, api_key=profile.api_key)
+        url = f"{parsed.scheme}://{host if port is None else f'{host}:{port}'}"
+    api_key = (_env_key() or profile.api_key) if url == run_url else profile.api_key
+    return Target(url=url, author=profile.author, api_key=api_key)
 
 
 def server_dir(url: str) -> str:

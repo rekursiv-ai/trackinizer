@@ -1,6 +1,22 @@
 # NEVER EDIT THIS FILE!
-# uv sync --all-groups --frozen  # cu132 aka "cuda"
-# uv sync --all-groups --frozen --no-group cuda --extra cpu
+# Example Installation:
+#
+# Typical:
+#   uv sync --all-groups --frozen  # cu132 aka "default-cuda"
+#
+# No GPU:
+#   uv sync --all-groups --frozen --no-group default-cuda --extra cpu
+#   export UV_NO_SYNC=1
+#
+# Old GPU (eg sm_5x):
+#   uv sync --all-groups --frozen --no-group default-cuda --extra cu126
+#   export UV_NO_SYNC=1
+
+# sudo apt-get install curl gh git fd-find nodejs ripgrep rustup -y
+# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# rustup default stable
+# curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
+# ./ops/github/shared/install-libjpeg-turbo.sh
 
 [project]
 name = "trackinizer"
@@ -33,8 +49,9 @@ dependencies = [
     # through `lib/`, at import time or later.
     # 0.3.3 adds `default_concrete_types`, `target` and `classes`, which session
     # records and the wire documents are written and read with.
-    # 0.4.1 leaves dataclass fields at their defaults out of trees.
-    "treekle>=0.4.1",
+    # 0.4.1 leaves dataclass fields at their defaults out of trees. 0.4.10 writes a
+    # class named in ``classes`` as ``py/type`` by that name, as records store it.
+    "treekle>=0.4.10",
     "websockets>=17.4",
     # http client
     "httpx2>=2.16.0",
@@ -53,7 +70,7 @@ dependencies = [
     "watchdog>=7.0.0 ; sys_platform == 'darwin'",
     # shell parsing: lifts a captured `cat`/`echo >` into a typed file result.
     # The agent runner's session capture does this on the client, through
-    # `sagent/session/shell_results.py`; without it every such command is
+    # `sagent/scripts/convert_session/shell_results.py`; without it every such command is
     # left unlifted, silently.
     "bashlex>=0.18",
     # lazy imports
@@ -72,15 +89,15 @@ trax = "trackinizer.trax.cli:main"
 # Requirements are floors; uv.lock fixes versions. Never cap a dependency.
 # Public package deltas replace project.dependencies; these groups are monorepo-only.
 
-cuda = [
+default-cuda = [
     "torch",
     "torchao",
     "torchvision",
 ]
 
 lint = [
-    "codespell>=2.4.3",
     "ruff>=0.17.3",
+    "typos>=1.53.0",
 ]
 test = [
     "pytest-timeout>=2.4.0",
@@ -102,7 +119,7 @@ test = [
 typecheck = [
     "basedpyright>=1.40.2",
     "pyrefly>=1.4.0",
-    "ty>=0.0.104",
+    "ty>=1.2.0",
     "rekursiv-ai-typings>=0.1.11",
     "hatchling>=1.33.0",  # web/hatch_build.py subscripts its one-parameter BuildHookInterface.
 ]
@@ -134,6 +151,9 @@ cu126 = [
     "torchao",
     "torchvision",
 ]
+# cu128 Not Recommended: download.pytorch.org/whl/cu128 stops at torch 2.11.0, so the
+# extra locked to a stale torch. Its builds also lack sm_5x kernels which is likely the
+# reason you'd want older CUDA; use cu126.
 cu128 = [
     "torch",
     "torchao",
@@ -247,7 +267,6 @@ path = "trackinizer/web/hatch_build.py"
 # fails the wheel build from the sdist.
 exclude = [
     ".github/**",
-    ".codespell-ignore",
     "trackinizer/web/node_modules",
     "trackinizer/web/.node-bin*",
     "trackinizer/web/dist-*",
@@ -327,7 +346,7 @@ markers = [
 # "benchmark"/"performance"/"integration", and the filter above then silently
 # deselected 82 unit tests. PGlite fixtures come from a conftest-registered plugin.
 addopts = "-m 'not ci_smoke and not cuda and not integration and not performance and not cluster and not slow' --durations=0 --durations-min=0.250 --dist=worksteal -p no:py_pglite"
-timeout = 60
+timeout = 20
 # "error" = treat all warnings as errors (same as -Werror).
 # Using filterwarnings instead of addopts so we can add exceptions.
 filterwarnings = [
@@ -652,7 +671,7 @@ extend-safe-fixes = [
 #
 # runtime-evaluated-*: never move an import USED IN annotations of these.
 #   - pydantic.BaseModel: validates fields from annotations.
-#   - configgle Fig/Makes/Maker: resolves Config fields and owner __init__ hints.
+#   - configgle Fig/Makes/Makes2/Maker: resolves Config fields and owner __init__ hints.
 #   - dataclasses.dataclass: codec.from_plain, cli_override, and
 #     tool_spec.coerce_kwargs call get_type_hints on any dataclass. This pins
 #     every bare name in a dataclass field type eager. A heavy type stays lazy
@@ -670,6 +689,7 @@ runtime-evaluated-base-classes = [
     "trackinizer.wire.bodies.ActorMixin",
     "configgle.Fig",
     "configgle.Makes",
+    "configgle.Makes2",
     "configgle.Maker",
 ]
 runtime-evaluated-decorators = [
@@ -688,7 +708,6 @@ runtime-evaluated-decorators = [
 "math.sqrt".msg = "Operators over functions: write `x**0.5` (STYLE.md Code Style)."
 "math.pow".msg = "Operators over functions: write `x**y` (STYLE.md Code Style)."
 "os.environ.setdefault".msg = "Assign, never setdefault: a deferred default writes a different tree per caller (AGENTS.md Provisioned Paths)."
-"pathlib.Path.home".msg = "Per-user paths go through trackinizer.lib.userdirs (XDG base directories)."
 
 [tool.ruff.lint.isort]
 case-sensitive = false
@@ -849,44 +868,32 @@ no-access = "ignore"           # reportPrivateUsage
 missing-super-call = "ignore"  # reportMissingSuperCall
 unused-call-result = "ignore"  # reportUnusedCallResult
 
-[tool.codespell]
-# some_variable_with_typo = "connexion"  # codespell:ignore
-builtin = "clear,rare,code"
-ignore-words = ".codespell-ignore"
-# Pre-commit exclude handles most skips. This covers direct CLI invocations.
-# Don't add new folder paths here -- add them to .pre-commit-config.yaml's
-# codespell exclude regex instead. This list is only for file patterns.
-skip = "htmlcov,.doctrees,*.pyc,*.ico,*.png,*.jpg,*.PNG,*.inv,*.dot,*.css,*.html,*.egg-info,uv.lock,__pycache__,.git,.venv,typings,**/third_party/,*.sql"
-# URLs, inline code spans, mixed-case identifiers, and fenced code blocks are
-# names, not prose; skipping them stops `-w` rewriting ``SimPy`` -> ``simply``.
-ignore-regex = '(?:https?://[^\s)>\]]+|`[^`\n]+`|\b\w*[a-z][A-Z]\w*\b)'
-ignore-multiline-regex = '(?m)^[ \t]*```.*?^[ \t]*```'
-
 [tool.jupytext]
 formats = "ipynb,py:percent"
 
 [tool.uv]
 package = true
-default-groups = ["dev", "cuda"]
+default-groups = ["dev", "default-cuda"]
 conflicts = [[
     {extra = "cpu"},
     {extra = "cu126"},
-    {extra = "cu128"},
+    {extra = "cu128"},  # Not Recommended; see project.optional-dependencies.
     {extra = "cu130"},
     {extra = "cu132"},
     {extra = "cu134"},
 ], [
-    {group = "cuda"},
+    {group = "default-cuda"},
     {extra = "cpu"},
     {extra = "cu126"},
-    {extra = "cu128"},
+    {extra = "cu128"},  # Not Recommended; see project.optional-dependencies.
     {extra = "cu130"},
     {extra = "cu134"},
 ]]
-environments = [
-    "sys_platform == 'linux'",
-    "sys_platform == 'darwin'",
-]
+# Locks only the Pythons every export's classifiers declare. Lock-only: wheel
+# metadata keeps no ceiling. A dependency that forks the lock at an undeclared
+# Python (libcst 1.10 at 3.15) made it demand wheels no one ships there yet
+# (nvidia-cutlass-dsl), so priml could not lock. Raise it with the classifiers.
+environments = ["python_full_version < '3.15'"]
 required-environments = [
     "sys_platform == 'linux' and platform_machine == 'x86_64'",
     "sys_platform == 'linux' and platform_machine == 'aarch64'",

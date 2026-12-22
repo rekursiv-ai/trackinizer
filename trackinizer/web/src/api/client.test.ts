@@ -91,7 +91,8 @@ test("a detail object's message is the error's text, with its code", async () =>
       {
         detail: {
           code: "chat_not_shared",
-          message: "This chat is not shared with you; fork it to continue",
+          message:
+            "You may not post into that chat; say it in a chat of your own, or ask its starter to let you write",
         },
       },
       { status: 403, statusText: "Forbidden" },
@@ -99,7 +100,8 @@ test("a detail object's message is the error's text, with its code", async () =>
   );
   expect(await failure(profile())).toMatchObject({
     status: 403,
-    detail: "This chat is not shared with you; fork it to continue",
+    detail:
+      "You may not post into that chat; say it in a chat of your own, or ask its starter to let you write",
     code: "chat_not_shared",
   });
 });

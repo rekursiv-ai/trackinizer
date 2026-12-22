@@ -17,12 +17,7 @@ import uuid
 
 import pytest
 
-from trackinizer.conftest import (
-    ExchangeEngine,
-    RecordingPolicy,
-    Says,
-    set_field_row,
-)
+from trackinizer.conftest import ExchangeEngine, RecordingPolicy, Says, set_field_row
 from trackinizer.server.access_policy import Principal
 from trackinizer.server.api._deps import Later
 from trackinizer.server.api.conftest import (
@@ -252,7 +247,7 @@ def test_a_host_that_is_not_the_callers_reads_as_none(
     stopped = client.post(_stop_path("box", _FIRST))
 
     assert (listed.status_code, stopped.status_code) == (404, 404)
-    assert stopped.json() == {"detail": "no host box of yours", "code": "not_found"}
+    assert stopped.json() == {"detail": "Host box not found.", "code": "not_found"}
     assert engine.conn.fetch.call_count == 0
     assert relay.processes(_HOST_ID) == running
     assert later.asked == []
@@ -285,7 +280,7 @@ def test_stopping_a_live_process_stops_it_as_its_sessions_own_stop_does(
 
     assert (stopped.status_code, stopped.content) == (204, b"")
     assert again.json() == {
-        "detail": f"no live session {_FIRST} on box",
+        "detail": "This session is not running on box.",
         "code": "not_found",
     }
     assert (again.status_code, elsewhere.status_code) == (404, 404)
@@ -437,6 +432,7 @@ def _start(
         host="box",
         token=f"key-{process_id.hex}",
         remote=remote,
+        watcher=False,
     )
 
 

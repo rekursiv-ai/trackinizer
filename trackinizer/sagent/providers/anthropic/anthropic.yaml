@@ -30,6 +30,7 @@ reference:
     effort: [low, medium, high, xhigh, max]
     budget: [auto]
     output: [none, text, redacted]
+  compaction: [bespoke, provider]
 
 profiles:
   # ``disabled`` is taken at any effort, but Opus 5 and Haiku 5.5 take it only
@@ -89,7 +90,7 @@ models:
 - model_id: fable-5.2
   wire_model_id: claude-fable-5-2
   thinking_effort_default: medium
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 8.0
@@ -106,7 +107,7 @@ models:
 
 - model_id: fable-5.1
   wire_model_id: claude-fable-5-1
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 10.0
@@ -117,7 +118,7 @@ models:
 
 - model_id: fable-5.0
   wire_model_id: claude-fable-5
-  knowledge_cutoff: '2026-01'
+  knowledge_cutoff: '2026-01-01'
   prices:
   - service_tier: auto
     request: 10.0
@@ -128,7 +129,7 @@ models:
 
 - model_id: mythos-5.2
   wire_model_id: claude-mythos-5-2
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 8.0
@@ -145,7 +146,7 @@ models:
 
 - model_id: mythos-5.1
   wire_model_id: claude-mythos-5-1
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 10.0
@@ -156,7 +157,7 @@ models:
 
 - model_id: mythos-5.0
   wire_model_id: claude-mythos-5
-  knowledge_cutoff: '2026-01'
+  knowledge_cutoff: '2026-01-01'
   prices:
   - service_tier: auto
     request: 10.0
@@ -165,10 +166,22 @@ models:
     cache_write_1h: 20.0
     cache_read: 1.0
 
+- model_id: opus-5.6
+  wire_model_id: claude-opus-5-6
+  thinking_effort_default: medium
+  knowledge_cutoff: '2026-10-01'
+  prices:
+  - service_tier: auto
+    request: 4.0
+    response: 20.0
+    cache_write: 5.0
+    cache_write_1h: 8.0
+    cache_read: 0.2
+
 - model_id: opus-5.5
   wire_model_id: claude-opus-5-5
   thinking_effort_default: medium
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 4.0
@@ -187,7 +200,7 @@ models:
   wire_model_id: claude-opus-5
   profile: thinking_off
   thinking_off_max_effort: high
-  knowledge_cutoff: '2026-05'
+  knowledge_cutoff: '2026-05-01'
   prices:
   - service_tier: auto
     request: 5.0
@@ -205,7 +218,7 @@ models:
 - model_id: opus-4.8
   wire_model_id: claude-opus-4-8
   profile: thinking_off
-  knowledge_cutoff: '2026-01'
+  knowledge_cutoff: '2026-01-01'
   prices:
   - service_tier: auto
     request: 5.0
@@ -213,18 +226,12 @@ models:
     cache_write: 6.25
     cache_write_1h: 10.0
     cache_read: 0.5
-  - service_tier: priority
-    request: 10.0
-    response: 50.0
-    cache_write: 12.5
-    cache_write_1h: 20.0
-    cache_read: 1.0
 
 - model_id: opus-4.7
   wire_model_id: claude-opus-4-7
   profile: thinking_off
   thinking_effort_default: xhigh
-  knowledge_cutoff: '2026-01'
+  knowledge_cutoff: '2026-01-01'
   prices:
   - service_tier: auto
     request: 5.0
@@ -236,7 +243,7 @@ models:
 - model_id: opus-4.6
   wire_model_id: claude-opus-4-6
   profile: extended
-  knowledge_cutoff: '2025-05'
+  knowledge_cutoff: '2025-05-01'
   prices:
   - service_tier: auto
     request: 5.0
@@ -248,7 +255,7 @@ models:
 - model_id: opus-4.5
   wire_model_id: claude-opus-4-5
   profile: extended_200k
-  knowledge_cutoff: '2025-05'
+  knowledge_cutoff: '2025-05-01'
   prices:
   - service_tier: auto
     request: 5.0
@@ -257,10 +264,22 @@ models:
     cache_write_1h: 10.0
     cache_read: 0.5
 
+- model_id: sonnet-5.6
+  wire_model_id: claude-sonnet-5-6
+  thinking_effort_default: medium
+  knowledge_cutoff: '2026-10-01'
+  prices:
+  - service_tier: auto
+    request: 2.0
+    response: 10.0
+    cache_write: 2.5
+    cache_write_1h: 4.0
+    cache_read: 0.1
+
 - model_id: sonnet-5.5
   wire_model_id: claude-sonnet-5-5
   thinking_effort_default: medium
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 2.0
@@ -279,7 +298,7 @@ models:
 - model_id: sonnet-5.0
   wire_model_id: claude-sonnet-5
   profile: thinking_off
-  knowledge_cutoff: '2026-01'
+  knowledge_cutoff: '2026-01-01'
   prices:
   - service_tier: auto
     request: 2.0
@@ -291,19 +310,7 @@ models:
 - model_id: sonnet-4.6
   wire_model_id: claude-sonnet-4-6
   profile: extended
-  knowledge_cutoff: '2025-08'
-  prices:
-  - service_tier: auto
-    request: 3.0
-    response: 15.0
-    cache_write: 3.75
-    cache_write_1h: 6.0
-    cache_read: 0.3
-
-- model_id: sonnet-4.5
-  wire_model_id: claude-sonnet-4-5
-  profile: fixed
-  knowledge_cutoff: '2025-01'
+  knowledge_cutoff: '2025-08-01'
   prices:
   - service_tier: auto
     request: 3.0
@@ -317,7 +324,7 @@ models:
   profile: thinking_off
   thinking_off_max_effort: high
   thinking_effort_default: medium
-  knowledge_cutoff: '2026-06'
+  knowledge_cutoff: '2026-06-01'
   prices:
   - service_tier: auto
     request: 0.1
@@ -336,7 +343,7 @@ models:
 - model_id: haiku-4.5
   wire_model_id: claude-haiku-4-5
   profile: fixed
-  knowledge_cutoff: '2025-02'
+  knowledge_cutoff: '2025-02-01'
   prices:
   - service_tier: auto
     request: 1.0
@@ -349,28 +356,13 @@ providers:
   anthropic:
     sends:
       [thinking_effort, thinking_budget, thinking_output, service_tier,
-       cache_ttl_sec, manage_context_server_side]
+       cache_ttl_sec, manage_context_server_side, compaction]
     cache_ttl_sec: [300.0, 3600.0]
     retries_internally: true
-    models: &anthropic_models
-      fable-5.2:
-      fable-5.1:
-      fable-5.0:
-      mythos-5.2:
-      mythos-5.1:
-      mythos-5.0:
-      opus-5.5:
-      opus-5.0:
-      opus-4.8:
-      opus-4.7:
-      opus-4.6:
-      opus-4.5:
-      sonnet-5.5:
-      sonnet-5.0:
-      sonnet-4.6:
-      sonnet-4.5:
-      haiku-5.5:
-      haiku-4.5:
+    # The API writes a summary (``compact-2026-09-04``) whose kept thinking stays
+    # valid; ours leaves it stale. Measured 2026-11-22 on fable and opus.
+    compaction: [bespoke, provider]
+    compaction_default: provider
   # Claude Code on the subscription, as sagent's anthropic-cli runs it and as
   # Trackinizer prices a person's sessions (``session_usage.py``).
   anthropic-cli: &anthropic_cli
@@ -386,4 +378,3 @@ providers:
     # sealed-only display to match the API's redaction.
     thinking:
       output: [none, text]
-    models: *anthropic_models

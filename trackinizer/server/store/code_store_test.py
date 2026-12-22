@@ -72,7 +72,7 @@ _HELD_BLOBS: Final = (
 @pytest.mark.asyncio
 async def test_put_blobs_sends_each_blob_once_compressed_and_counts_the_new() -> None:
     engine = FakeEngine()
-    engine.conn.fetch.return_value = [{"sha256": bytes.fromhex(_sha("é"))}]
+    engine.conn.fetch.return_value = [{"sha256": hashlib.sha256("é".encode()).digest()}]
 
     stored = await put_blobs(
         cast(DatabaseEngine, engine),
@@ -83,7 +83,10 @@ async def test_put_blobs_sends_each_blob_once_compressed_and_counts_the_new() ->
     [call] = engine.conn.fetch.call_args_list
     sql, owner, hashes, sizes, data = call.args
     assert (sql, owner) == (_INSERT_BLOBS, _ADA)
-    assert hashes == [bytes.fromhex(_sha("é")), bytes.fromhex(_sha(""))]
+    assert hashes == [
+        hashlib.sha256("é".encode()).digest(),
+        hashlib.sha256(b"").digest(),
+    ]
     assert sizes == [2, 0]
     assert [zstd_compat.decompress(d) for d in from_plain(data, list[bytes])] == [
         "é".encode(),
@@ -123,7 +126,8 @@ async def test_put_blobs_takes_up_to_its_bounds_and_refuses_one_more() -> None:
 @pytest.mark.asyncio
 async def test_missing_blobs_asks_once_per_hash_and_keeps_the_order() -> None:
     engine = FakeEngine()
-    held, other = _sha("held"), _sha("other")
+    held = hashlib.sha256(b"held").hexdigest()
+    other = hashlib.sha256(b"other").hexdigest()
     engine.conn.fetch.return_value = [{"sha256": bytes.fromhex(held)}]
 
     missing = await missing_blobs(
@@ -192,8 +196,14 @@ def test_context_bounds_the_lines_around_a_change() -> None:
 
 def test_a_chunk_is_cut_after_its_last_whole_line_inside_the_budget() -> None:
     texts = {"one": "a\n", "two": "b\nc\nd\n", "three": "e\n"}
-    blobs = {(_ADA, _sha(t)): zstd_compat.compress(t.encode()) for t in texts.values()}
-    chunk = [(f"{name}.py", None, _sha(text)) for name, text in texts.items()]
+    blobs = {
+        (_ADA, hashlib.sha256(t.encode()).hexdigest()): zstd_compat.compress(t.encode())
+        for t in texts.values()
+    }
+    chunk = [
+        (f"{name}.py", None, hashlib.sha256(text.encode()).hexdigest())
+        for name, text in texts.items()
+    ]
     first = _unified("one.py", old="", new="a\n", context=3)
     second_head = "--- a/two.py\n+++ b/two.py\n@@ -0,0 +1,3 @@\n+b\n"
 
@@ -246,7 +256,7 @@ def test_a_chunk_is_cut_after_its_last_whole_line_inside_the_budget() -> None:
 )
 def test_a_path_is_plain_relative_posix(path: str) -> None:
     with pytest.raises(ValidationError) as refused:
-        _check_files({path: _sha("")})
+        _check_files({path: hashlib.sha256(b"").hexdigest()})
 
     assert str(refused.value) == (
         f"{path[:100]!r} is not a relative POSIX path of at most 1024 characters "
@@ -257,13 +267,20 @@ def test_a_path_is_plain_relative_posix(path: str) -> None:
 def test_plain_relative_paths_pass_up_to_the_bounds() -> None:
     _check_files(
         {
-            p: _sha("")
+            p: hashlib.sha256(b"").hexdigest()
             for p in ("a.py", "a/b.py", ".hidden/x", "a..b", "a" * MAX_PATH_CHARS)
         },
     )
-    _check_files({f"{n}.py": _sha("") for n in range(MAX_SNAPSHOT_FILES)})
+    _check_files(
+        {f"{n}.py": hashlib.sha256(b"").hexdigest() for n in range(MAX_SNAPSHOT_FILES)},
+    )
     with pytest.raises(ValidationError) as many:
-        _check_files({f"{n}.py": _sha("") for n in range(MAX_SNAPSHOT_FILES + 1)})
+        _check_files(
+            {
+                f"{n}.py": hashlib.sha256(b"").hexdigest()
+                for n in range(MAX_SNAPSHOT_FILES + 1)
+            },
+        )
 
     assert str(many.value) == "a snapshot maps at most 20000 files, not 20001"
 
@@ -272,20 +289,33 @@ def test_a_blob_is_its_texts_utf8_under_its_hash() -> None:
     full = "a" * MAX_BLOB_BYTES
     big = f"{full}a"
 
-    assert _verified(CodeBlob(sha256=_sha("é"), text="é")) == "é".encode()
-    assert len(_verified(CodeBlob(sha256=_sha(full), text=full))) == MAX_BLOB_BYTES
+    assert (
+        _verified(CodeBlob(sha256=hashlib.sha256("é".encode()).hexdigest(), text="é"))
+        == "é".encode()
+    )
+    assert (
+        len(
+            _verified(
+                CodeBlob(sha256=hashlib.sha256(full.encode()).hexdigest(), text=full),
+            ),
+        )
+        == MAX_BLOB_BYTES
+    )
     for blob, problem in (
         (
-            CodeBlob(sha256=_sha("b"), text="a"),
-            f"blob {_sha('b')} is not the sha256 of its text",
+            CodeBlob(sha256=hashlib.sha256(b"b").hexdigest(), text="a"),
+            f"blob {hashlib.sha256(b'b').hexdigest()} is not the sha256 of its text",
         ),
         (
-            CodeBlob(sha256=_sha(big), text=big),
-            f"blob {_sha(big)} holds 1048577 bytes, over 1048576",
+            CodeBlob(sha256=hashlib.sha256(big.encode()).hexdigest(), text=big),
+            (
+                f"blob {hashlib.sha256(big.encode()).hexdigest()} holds 1048577 bytes, "
+                "over 1048576"
+            ),
         ),
         (
-            CodeBlob(sha256=_sha(""), text="\ud800"),
-            f"blob {_sha('')} has no UTF-8 form",
+            CodeBlob(sha256=hashlib.sha256(b"").hexdigest(), text="\ud800"),
+            f"blob {hashlib.sha256(b'').hexdigest()} has no UTF-8 form",
         ),
     ):
         with pytest.raises(ValidationError) as refused:
@@ -306,7 +336,9 @@ class TestBlobs:
         self,
         engine: PGliteEngine,
     ) -> None:
-        held, other, third = _sha("held"), _sha("other"), _sha("third")
+        held = hashlib.sha256(b"held").hexdigest()
+        other = hashlib.sha256(b"other").hexdigest()
+        third = hashlib.sha256(b"third").hexdigest()
         await put_blobs(engine, owner=_ADA, blobs=[_blob("held")])
 
         missing = await missing_blobs(
@@ -320,9 +352,11 @@ class TestBlobs:
     async def test_dedupe_never_crosses_owners(self, engine: PGliteEngine) -> None:
         await put_blobs(engine, owner=_ADA, blobs=[_blob("shared")])
 
-        assert await missing_blobs(engine, owner=_BOB, hashes=[_sha("shared")]) == [
-            _sha("shared"),
-        ]
+        assert await missing_blobs(
+            engine,
+            owner=_BOB,
+            hashes=[hashlib.sha256(b"shared").hexdigest()],
+        ) == [hashlib.sha256(b"shared").hexdigest()]
         assert await put_blobs(engine, owner=_BOB, blobs=[_blob("shared")]) == 1
 
     async def test_put_counts_new_blobs_and_a_repeat_is_a_no_op(
@@ -338,7 +372,7 @@ class TestBlobs:
         async with engine.acquire() as conn:
             row = await conn.fetchrow(
                 "SELECT size, data_zst FROM code_blobs WHERE sha256 = $1",
-                bytes.fromhex(_sha("héllo")),
+                hashlib.sha256("héllo".encode()).digest(),
             )
 
         assert (first, second) == (2, 1)
@@ -356,12 +390,17 @@ class TestBlobs:
             await put_blobs(
                 engine,
                 owner=_ADA,
-                blobs=[_blob("good"), CodeBlob(sha256=_sha("x"), text="y")],
+                blobs=[
+                    _blob("good"),
+                    CodeBlob(sha256=hashlib.sha256(b"x").hexdigest(), text="y"),
+                ],
             )
 
-        assert await missing_blobs(engine, owner=_ADA, hashes=[_sha("good")]) == [
-            _sha("good"),
-        ]
+        assert await missing_blobs(
+            engine,
+            owner=_ADA,
+            hashes=[hashlib.sha256(b"good").hexdigest()],
+        ) == [hashlib.sha256(b"good").hexdigest()]
 
 
 @pytest.mark.db_pglite
@@ -416,7 +455,12 @@ class TestSnapshots:
             await put_snapshot(
                 engine,
                 record_id=record,
-                body=_put({"a.py": _sha("stored"), "b.py": _sha("bobs")}),
+                body=_put(
+                    {
+                        "a.py": hashlib.sha256(b"stored").hexdigest(),
+                        "b.py": hashlib.sha256(b"bobs").hexdigest(),
+                    },
+                ),
                 created_by=None,
                 replace_others=False,
             )
@@ -499,9 +543,9 @@ class TestReads:
 
         assert snapshot is not None
         assert [(f.path, f.sha256, f.size) for f in snapshot.files] == [
-            ("a.py", _sha(""), 0),
-            ("a/b.py", _sha("é"), 2),
-            ("z.py", _sha("zz"), 2),
+            ("a.py", hashlib.sha256(b"").hexdigest(), 0),
+            ("a/b.py", hashlib.sha256("é".encode()).hexdigest(), 2),
+            ("z.py", hashlib.sha256(b"zz").hexdigest(), 2),
         ]
         assert _ADA not in snapshot.model_dump_json()
 
@@ -525,7 +569,7 @@ class TestReads:
         assert found is not None
         assert (found.path, found.sha256, found.text) == (
             "a.py",
-            _sha("print('hi')\n"),
+            hashlib.sha256(b"print('hi')\n").hexdigest(),
             "print('hi')\n",
         )
         assert absent is None
@@ -603,20 +647,20 @@ class TestDiffs:
                 "a.py",
                 "added",
                 None,
-                _sha("new\n"),
+                hashlib.sha256(b"new\n").hexdigest(),
                 _unified("a.py", old="", new="new\n", context=3),
             ),
             (
                 "b.py",
                 "modified",
-                _sha("1\n"),
-                _sha("2\n"),
+                hashlib.sha256(b"1\n").hexdigest(),
+                hashlib.sha256(b"2\n").hexdigest(),
                 _unified("b.py", old="1\n", new="2\n", context=3),
             ),
             (
                 "c.py",
                 "deleted",
-                _sha("gone\n"),
+                hashlib.sha256(b"gone\n").hexdigest(),
                 None,
                 _unified("c.py", old="gone\n", new="", context=3),
             ),
@@ -671,12 +715,8 @@ class TestDiffs:
         ]
 
 
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
 def _blob(text: str) -> CodeBlob:
-    return CodeBlob(sha256=_sha(text), text=text)
+    return CodeBlob(sha256=hashlib.sha256(text.encode()).hexdigest(), text=text)
 
 
 def _put(
@@ -743,7 +783,10 @@ async def _file(
         engine,
         record_id=record,
         body=_put(
-            {path: _sha(text) for path, text in texts.items()},
+            {
+                path: hashlib.sha256(text.encode()).hexdigest()
+                for path, text in texts.items()
+            },
             owner=owner,
             private=private,
             parent=parent,

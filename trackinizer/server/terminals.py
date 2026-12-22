@@ -24,8 +24,9 @@ A restart of this process forgets every terminal, so a resume after one finds it
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Protocol
+from typing import Protocol
 from uuid import UUID, uuid4
 
 import asyncio
@@ -41,10 +42,6 @@ from trackinizer.lib.posix.host import (
 )
 from trackinizer.lib.posix.ring import Ring
 from trackinizer.wire import wire_terminals
-
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
 
 
 __all__ = [
@@ -135,6 +132,11 @@ class Terminal:
     """When the daemon of its started shell dropped; ``None`` while one holds it."""
 
     browser: Socket | None = None
+    signed_in: Callable[[], Awaitable[bool]] | None = None
+    """Asks again whether the attached browser is still signed in as the opener, from
+    this server's pages, as a browser's tool connection is asked; its route sets it
+    as the browser attaches."""
+
     ended: bool = False
     stopping: bool = False
     """Whether the shell was told to stop; the canvas no longer lists it."""
@@ -247,6 +249,32 @@ class TerminalRelay:
             waited is not None
             and self._clock() - waited <= wire_terminals.WAIT_LEASE_SEC
         )
+
+    def arrive(self, host_id: UUID) -> bool:
+        """Note that the host's daemon waits for an open now; say if it was not ready.
+
+        Args:
+          host_id: The host whose daemon is asking.
+
+        Returns:
+          became_ready: True when the host was not ready before this wait.
+
+        """
+        became_ready = not self.ready(host_id)
+        self._waited[host_id] = self._clock()
+        return became_ready
+
+    def lapsed(self) -> list[UUID]:
+        """Forget each host whose daemon stopped waiting past the lease; return them.
+
+        Returns:
+          hosts: The hosts no longer ready since the last call, each named once.
+
+        """
+        gone = [host for host in self._waited if not self.ready(host)]
+        for host in gone:
+            del self._waited[host]
+        return gone
 
     # Held in memory only, as every terminal is: after a restart a host's clock starts
     # at the restart, so an idle rule built on it acts at most that much late.
@@ -411,7 +439,7 @@ class TerminalRelay:
         """
         loop = asyncio.get_running_loop()
         deadline = self._clock() + wait_sec
-        self._waited[host_id] = self._clock()
+        _ = self.arrive(host_id)
         waiting = self._instances.get(host_id)
         if waiting is None or waiting[0] != instance:
             self._instances[host_id] = (instance, self._clock())
@@ -478,10 +506,30 @@ class TerminalRelay:
                 term.replaying = None
             replayed.set()
 
-    def detach_browser(self, term: Terminal, socket: Socket) -> None:
-        """Note that ``socket`` left; a taken-over browser's departure changes nothing."""
-        if term.browser is socket:
-            term.browser = None
+    async def detach_browser(self, term: Terminal, socket: Socket) -> None:
+        """Note that ``socket`` left, and take back any direct link it opened.
+
+        A taken-over browser's departure changes nothing: the attach that took it over
+        sent the daemon its route.
+
+        Args:
+          term: The terminal.
+          socket: The browser's socket that left.
+
+        """
+        if term.browser is not socket:
+            return
+        term.browser = None
+        term.signed_in = None
+        # The daemon drops a direct channel its browser opened only on a ROUTE back to
+        # the relay, as an attach sends: a client that dropped its socket and kept its
+        # channel, signed out or not, would type on.
+        term.direct_until = 0.0
+        await self._to_daemon(
+            term,
+            Frame.ROUTE,
+            wire_terminals.encode_route(wire_terminals.ROUTE_RELAY, term.ring.end),
+        )
 
     async def daemon_connected(
         self,
@@ -680,7 +728,9 @@ class TerminalRelay:
     async def sweep(self) -> None:
         """End terminals past a limit: an open never started, a shell left unresumed.
 
-        A terminal whose host credential or owner no longer stands ends too.
+        A terminal whose host credential or owner no longer stands ends too. A browser
+        no longer signed in as its opener is closed, and the shell waits for one that
+        is: attaching needs a ticket only a signed-in browser gets.
 
         One terminal that fails, or one failing liveness question, never keeps the
         rest from being looked at.
@@ -694,6 +744,15 @@ class TerminalRelay:
                 if code is not None:
                     await self._to_daemon(term, Frame.STOP, b"")
                     await self.end(term, code=code)
+                elif (
+                    (browser := term.browser) is not None
+                    and not await self._signed_in(term)
+                    # A browser that took the terminal over while it was asked is
+                    # signed in by its own question, not this one's answer.
+                    and term.browser is browser
+                ):
+                    await self.detach_browser(term, browser)
+                    await self._close(browser, wire_terminals.CLOSE_REFUSED)
             except Exception:
                 _logger.warning("terminal %s: sweep failed", term.id, exc_info=True)
 
@@ -725,6 +784,16 @@ class TerminalRelay:
     def _touch(self, host_id: UUID, *, at: float) -> None:
         """Record activity on the host at ``at``; an older report moves nothing."""
         self._active[host_id] = max(at, self._active.get(host_id, at))
+
+    async def _signed_in(self, term: Terminal) -> bool:
+        """Ask whether the browser is still its opener's; a failed question says yes."""
+        if term.signed_in is None:
+            return True
+        try:
+            return await term.signed_in()
+        except Exception:
+            _logger.warning("terminal %s: sign-in unknown", term.id, exc_info=True)
+            return True
 
     async def _still_alive(self, term: Terminal) -> bool:
         """Ask whether the credential and owner stand; a failed question says yes."""
@@ -829,7 +898,7 @@ class TerminalRelay:
         try:
             await socket.send_bytes(encode_frame(kind, payload))
         except SocketClosedError:
-            self.detach_browser(term, socket)
+            await self.detach_browser(term, socket)
 
 
 class _Swept(Protocol):
@@ -853,8 +922,7 @@ async def sweep_loop(
 
     """
     while True:
-        # A periodic sweep; the interval is the schedule.
-        await asyncio.sleep(interval_sec)  # house-ignore[sleep] -- See above.
+        await asyncio.sleep(interval_sec)  # house-ignore[sleep] -- The sweep period.
         try:
             await relay.sweep()
         except Exception:

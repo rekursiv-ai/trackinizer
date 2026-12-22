@@ -191,12 +191,7 @@ def showcase(structure: Structure, found: Islands) -> Showcase:
     return Showcase(root=root, belief=belief[1])
 
 
-def seed_graph(
-    client: GraphClient,
-    structure: Structure,
-    *,
-    actor: str,
-) -> SeededGraph:
+def seed_graph(client: GraphClient, structure: Structure, *, actor: str) -> SeededGraph:
     """Write ``structure``'s nodes oldest first, and its edges, through ``client``.
 
     Args:
@@ -421,12 +416,7 @@ def _cascade_key(
 
 # A valenced edge weighs 0.3 to 0.9, cycling by its ends, so the graph's citations draw
 # at several widths.
-def _edge(
-    link: Link,
-    *,
-    carrier: int,
-    ids: Sequence[uuid.UUID],
-) -> dict[str, object]:
+def _edge(link: Link, *, carrier: int, ids: Sequence[uuid.UUID]) -> dict[str, object]:
     """One edge of a batch that creates node ``carrier``: by its index there, others by id."""
     edge: dict[str, object] = {"edge_kind": link.kind}
     for end, index in (("from", link.from_index), ("to", link.to_index)):

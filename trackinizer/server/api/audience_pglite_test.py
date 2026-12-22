@@ -20,7 +20,7 @@ from treekle import from_plain, immutable
 import pytest
 import pytest_asyncio
 
-from trackinizer.sagent.session.types import UserMessage
+from trackinizer.sagent.journal.types import UserMessage
 from trackinizer.server.api.app import app
 from trackinizer.server.api.conftest import (
     clear_identity_override,
@@ -28,10 +28,7 @@ from trackinizer.server.api.conftest import (
     make_test_identity,
     patch_state,
 )
-from trackinizer.server.api.session_test_support import (
-    ASSISTANT_CONFIG,
-    ServingRelay,
-)
+from trackinizer.server.api.session_test_support import ASSISTANT_CONFIG, ServingRelay
 from trackinizer.server.auth import create_api_key
 from trackinizer.server.config import Config
 from trackinizer.server.route_iter import iter_routes
@@ -96,9 +93,6 @@ VIEWER: Final = _principal("vi@open.example", "viewer", OPEN)
 CAMPAIGN: Final = _principal("cam@staff.example", "writer", OPEN)
 ASSISTANT: Final = _principal("scout@example.com", "writer", OPEN)
 ALL: Final = (STAFF_USER, WRITER, VIEWER, CAMPAIGN, ASSISTANT)
-# The configuration under which the server itself finds the staff user to be staff, as
-# it must for an asker the assistant names.
-_SERVING_STAFF: Final[Config] = replace(ASSISTANT_CONFIG, staff=(STAFF_USER.email,))
 
 
 def _as(principal: _Principal) -> None:
@@ -214,7 +208,18 @@ async def _session_audience(store: Store, session_id: uuid.UUID) -> str:
     return from_plain(found, str)
 
 
-@pytest.mark.parametrize("route", ["parts", "records", "turns", "usage"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "parts",
+        "records",
+        "turns",
+        "history?of=lines",
+        "history?of=tasks",
+        "usage",
+        "download",
+    ],
+)
 async def test_an_open_reader_is_refused_a_staff_sessions_transcript(
     pglite_route_client: _Client,
     hidden: _Hidden,
@@ -232,8 +237,9 @@ async def test_an_open_reader_is_refused_a_staff_sessions_transcript(
 
     assert refusals == [{"code": "session_audience", "audience": "staff"}] * 3
     assert allowed.status_code == 200
-    # A part list and a usage total name no line, so only the others carry the canary.
-    assert route in {"parts", "usage"} or _CANARY in allowed.text
+    # A part list, a usage total and a session's tasks name no line, so only the others
+    # carry the canary.
+    assert route in {"parts", "usage", "history?of=tasks"} or _CANARY in allowed.text
 
 
 async def test_the_key_that_opened_a_staff_session_reads_appends_and_ends_it(
@@ -373,13 +379,11 @@ async def test_staff_edits_and_purges_a_staff_session_by_id(
     assert (edited.status_code, purged.status_code) == (200, 200)
 
 
-async def test_staff_visibility_does_not_grant_the_assistants_asker_input(
+async def test_staff_visibility_does_not_grant_the_assistant_input(
     pglite_route_client: _Client,
     hidden: _Hidden,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The opening key sends input; the assistant's asker only reads the session."""
-    patch_state(monkeypatch, "config", _SERVING_STAFF)
+    """The opening key sends input; the assistant sends none, for itself or anyone."""
     client, _ = pglite_route_client
     answers = {}
     for name, principal in (
@@ -390,8 +394,6 @@ async def test_staff_visibility_does_not_grant_the_assistants_asker_input(
     ):
         _as(principal)
         body = {"actor": "lead", "room": "ops", "text": "hi"}
-        if name == "assistant":
-            body["asker"] = STAFF_USER.email
         answers[name] = (await client.post("/api/messages", json=body)).status_code
 
     assert answers == {"writer": 403, "viewer": 403, "staff": 200, "assistant": 403}
@@ -419,9 +421,7 @@ async def test_a_message_to_a_staff_actor_is_refused_whole_and_sends_nothing(
 async def test_only_the_opening_key_messages_this_staff_actor(
     pglite_route_client: _Client,
     hidden: _Hidden,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    patch_state(monkeypatch, "config", _SERVING_STAFF)
     client, _ = pglite_route_client
 
     delivered: list[object] = []
@@ -429,12 +429,7 @@ async def test_only_the_opening_key_messages_this_staff_actor(
         _as(principal)
         sent = await client.post(
             "/api/messages",
-            json={
-                "actor": "lead",
-                "room": "ops",
-                "text": "hi",
-                **({"asker": STAFF_USER.email} if principal is ASSISTANT else {}),
-            },
+            json={"actor": "lead", "room": "ops", "text": "hi"},
         )
         if principal is ASSISTANT:
             assert sent.status_code == 403, sent.text
@@ -557,10 +552,11 @@ async def test_the_audience_of_each_session_is_read_by_id(
 async def staff_owner(
     pglite_route_client: _Client,
     monkeypatch: pytest.MonkeyPatch,
+    cheap_scrypt: None,
 ) -> None:
     """Seed the staff user whose keys the tests below present, and serve as staff."""
+    del cheap_scrypt
     _, store = pglite_route_client
-    monkeypatch.setattr("trackinizer.server.auth._SCRYPT_N", 2)
     patch_state(monkeypatch, "config", Config(staff=(STAFF_USER.email,)))
     async with store.engine.acquire() as conn:
         await conn.execute(

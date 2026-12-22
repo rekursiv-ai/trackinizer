@@ -11,7 +11,7 @@ import pytest
 
 from trackinizer.runs.adapters.claude import ClaudeAdapter
 from trackinizer.runs.adapters.custom_types import Subagent
-from trackinizer.sagent.session.types import UserMessage
+from trackinizer.sagent.journal.types import UserMessage
 
 
 adapter = ClaudeAdapter()
@@ -21,7 +21,7 @@ class TestClaudeSessionId:
     """Claude's own session id is the ``<session-id>.jsonl`` filename stem."""
 
     def test_session_id_from_path_is_filename_stem(self) -> None:
-        path = Path.home() / ".claude" / "projects" / "hash" / "abc-123-def.jsonl"  # noqa: TID251 -- Vendor fixed path, not ours (AGENTS.md rule 3).
+        path = Path.home() / ".claude" / "projects" / "hash" / "abc-123-def.jsonl"
         assert adapter.session_id_from_path(path) == "abc-123-def"
 
     def test_session_id_from_non_jsonl_path_is_none(self, tmp_path: Path) -> None:

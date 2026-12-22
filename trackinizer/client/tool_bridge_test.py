@@ -14,11 +14,7 @@ from websockets.frames import Close
 import pytest
 
 from trackinizer.client import tool_bridge
-from trackinizer.client.tool_bridge import (
-    ToolsRefusedError,
-    bridged,
-    dial_tools,
-)
+from trackinizer.client.tool_bridge import ToolsRefusedError, bridged, dial_tools
 from trackinizer.server.config import Config
 from trackinizer.wire.wire_tools import FRAME_BYTES
 
@@ -38,18 +34,26 @@ _MOST_WRITTEN: Final = 256 << 20
 class _FakeWebsocket:
     """A websocket whose incoming messages the test feeds and whose sends it gates."""
 
-    def __init__(self, *, fail_sends: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        fail_sends: BaseException | None = None,
+        fail_close: BaseException | None = None,
+    ) -> None:
         self.sent: list[bytes] = []
         self.started_bytes = 0
         self.closed = False
+        self.pending_at_close: int | None = None
         self.gate = asyncio.Event()
         self.gate.set()
         self.received = asyncio.Event()
         self.want_bytes = 0
         self._fail_sends = fail_sends
-        self._incoming: asyncio.Queue[bytes | Exception | None] = asyncio.Queue()
+        self._fail_close = fail_close
+        self._tasks_before = asyncio.all_tasks()
+        self._incoming: asyncio.Queue[str | bytes | Exception | None] = asyncio.Queue()
 
-    def feed(self, message: bytes | None) -> None:
+    def feed(self, message: str | bytes | None) -> None:
         self._incoming.put_nowait(message)
 
     def feed_close(self, code: int | None, reason: str = "") -> None:
@@ -60,14 +64,18 @@ class _FakeWebsocket:
     async def send(self, message: bytes, /) -> None:
         self.started_bytes += len(message)
         await self.gate.wait()
-        if self._fail_sends:
-            raise ConnectionClosedError(Close(1006, ""), None)
+        if self._fail_sends is not None:
+            raise self._fail_sends
         self.sent.append(message)
         if sum(map(len, self.sent)) >= self.want_bytes:
             self.received.set()
 
     async def close(self) -> None:
+        pending = asyncio.all_tasks() - self._tasks_before - {asyncio.current_task()}
+        self.pending_at_close = len(pending)
         self.closed = True
+        if self._fail_close is not None:
+            raise self._fail_close
 
     def __aiter__(self) -> AsyncIterator[str | bytes]:
         return self._messages()
@@ -80,10 +88,11 @@ class _FakeWebsocket:
 
 
 async def _settled(before: set[asyncio.Task[object]]) -> None:
-    """Wait until every task the bridge started has finished."""
+    """Wait until every task the bridge started has finished, none with an error."""
     pending = asyncio.all_tasks() - before - {asyncio.current_task()}
     async with asyncio.timeout(_SETTLE_SEC):
-        await asyncio.gather(*pending, return_exceptions=True)
+        results = await asyncio.gather(*pending, return_exceptions=True)
+    assert not [result for result in results if isinstance(result, Exception)]
     assert not (asyncio.all_tasks() - before - {asyncio.current_task()})
 
 
@@ -198,9 +207,13 @@ async def test_a_closed_writer_closes_the_socket() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_failing_send_ends_everything() -> None:
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionClosedError(Close(1006, ""), None), BrokenPipeError()],
+)
+async def test_a_failing_send_ends_everything(error: BaseException) -> None:
     before = asyncio.all_tasks()
-    fake = _FakeWebsocket(fail_sends=True)
+    fake = _FakeWebsocket(fail_sends=error)
     reader, writer = await bridged(fake, limit=_LIMIT)
 
     writer.write(b"into the void")
@@ -251,7 +264,6 @@ async def test_the_agents_leg_reads_a_line_past_the_relays_limit_and_refuses_pas
         "http://h",
         api_key="k",
         host="m",
-        asker="a@b.c",
         limit=2 * Config().tool_line_bytes,
     )
     # A result larger than the relay's own cap, which it never reads.
@@ -262,13 +274,7 @@ async def test_the_agents_leg_reads_a_line_past_the_relays_limit_and_refuses_pas
     socket.feed(None)
 
     socket = _FakeWebsocket()
-    reader, writer = await dial_tools(
-        "http://h",
-        api_key="k",
-        host="m",
-        asker="a@b.c",
-        limit=8,
-    )
+    reader, writer = await dial_tools("http://h", api_key="k", host="m", limit=8)
     socket.feed(b"x" * 64 + b"\n")
     with pytest.raises(ValueError, match="limit"):
         _ = await asyncio.wait_for(reader.readline(), _SETTLE_SEC)
@@ -279,13 +285,7 @@ async def test_the_agents_leg_reads_a_line_past_the_relays_limit_and_refuses_pas
 @pytest.mark.asyncio
 async def test_a_server_url_with_no_host_is_a_value_error() -> None:
     with pytest.raises(ValueError, match="hostname"):
-        _ = await dial_tools(
-            "http://:80",
-            api_key="k",
-            host="m",
-            asker="a@b.c",
-            limit=_LIMIT,
-        )
+        _ = await dial_tools("http://:80", api_key="k", host="m", limit=_LIMIT)
 
 
 @pytest.mark.asyncio
@@ -354,7 +354,6 @@ async def test_dial_tools_reaches_a_real_server_and_refusal_is_an_oserror() -> N
             url,
             api_key="secret",
             host="my box/1",
-            asker="a+b@example.com",
             limit=_LIMIT,
         )
         payload = b"z" * 300_000
@@ -365,27 +364,12 @@ async def test_dial_tools_reaches_a_real_server_and_refusal_is_an_oserror() -> N
         await writer.wait_closed()
 
         with pytest.raises(ToolsRefusedError, match="403") as refused:
-            await dial_tools(
-                url,
-                api_key="wrong",
-                host="m",
-                asker="x@example.com",
-                limit=_LIMIT,
-            )
+            await dial_tools(url, api_key="wrong", host="m", limit=_LIMIT)
         assert isinstance(refused.value, OSError)
         with pytest.raises(ValueError, match=r"http://"):
-            await dial_tools(
-                "ws://x",
-                api_key="k",
-                host="m",
-                asker="x@y.z",
-                limit=_LIMIT,
-            )
+            await dial_tools("ws://x", api_key="k", host="m", limit=_LIMIT)
 
-    assert seen[0] == (
-        "/api/hosts/my%20box%2F1/tools/ws?asker=a%2Bb%40example.com",
-        "Bearer secret",
-    )
+    assert seen[0] == ("/api/hosts/my%20box%2F1/tools/ws", "Bearer secret")
     await _settled(before)
 
 
@@ -409,12 +393,11 @@ async def test_dial_tools_dials_what_its_arguments_name(
             "https://http.boX/",
             api_key="k",
             host="my box/1",
-            asker="a+b@c.d",
             limit=_LIMIT,
         )
     assert dialed == [
         (
-            "wss://http.boX/api/hosts/my%20box%2F1/tools/ws?asker=a%2Bb%40c.d",
+            "wss://http.boX/api/hosts/my%20box%2F1/tools/ws",
             {
                 "additional_headers": {"Authorization": "Bearer k"},
                 "max_size": None,
@@ -426,21 +409,85 @@ async def test_dial_tools_dials_what_its_arguments_name(
 
 
 @pytest.mark.asyncio
-async def test_a_dial_that_names_no_asker_opens_for_the_keys_own_account(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_a_text_message_crosses_as_its_utf8_bytes() -> None:
+    before = asyncio.all_tasks()
+    fake = _FakeWebsocket()
+    reader, writer = await bridged(fake, limit=_LIMIT)
+
+    fake.feed("hi\n")
+    fake.feed(None)
+    async with asyncio.timeout(_SETTLE_SEC):
+        assert await reader.read() == b"hi\n"
+    await _settled(before)
+    writer.close()
+    await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionClosedError(Close(1006, ""), None), OSError("gone")],
+)
+async def test_a_websocket_that_fails_to_close_still_ends_the_bridge(
+    error: BaseException,
 ) -> None:
-    dialed: list[str] = []
+    before = asyncio.all_tasks()
+    fake = _FakeWebsocket(fail_close=error)
+    reader, writer = await bridged(fake, limit=_LIMIT)
 
-    async def refuse(url: str, **kwargs: object) -> None:
-        del kwargs
-        dialed.append(url)
-        raise InvalidHandshake("no upgrade")
+    writer.close()
+    await writer.wait_closed()
+    async with asyncio.timeout(_SETTLE_SEC):
+        assert await reader.read() == b""
+    await _settled(before)
+    assert fake.closed
 
-    monkeypatch.setattr(tool_bridge, "connect", refuse)
-    with pytest.raises(ToolsRefusedError):
-        await dial_tools("http://box", api_key="k", host="lab", limit=_LIMIT)
 
-    assert dialed == ["ws://box/api/hosts/lab/tools/ws"]
+@pytest.mark.asyncio
+async def test_the_websocket_closes_only_after_both_pumps_end() -> None:
+    before = asyncio.all_tasks()
+    fake = _FakeWebsocket()
+    reader, writer = await bridged(fake, limit=_LIMIT)
+
+    fake.feed(None)
+    async with asyncio.timeout(_SETTLE_SEC):
+        assert await reader.read() == b""
+    await _settled(before)
+    assert fake.pending_at_close == 0
+    writer.close()
+    await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_a_finished_bridge_releases_its_task() -> None:
+    before = asyncio.all_tasks()
+    fake = _FakeWebsocket()
+    reader, writer = await bridged(fake, limit=_LIMIT)
+
+    fake.feed(None)
+    async with asyncio.timeout(_SETTLE_SEC):
+        assert await reader.read() == b""
+    await _settled(before)
+    assert all(not task.done() for task in tool_bridge._RUNNING)
+    writer.close()
+    await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_a_writer_reports_the_socket_error_its_reader_holds() -> None:
+    before = asyncio.all_tasks()
+    fake = _FakeWebsocket()
+    reader, writer = await bridged(fake, limit=_LIMIT)
+
+    fake.feed(None)
+    async with asyncio.timeout(_SETTLE_SEC):
+        assert await reader.read() == b""
+    writer.write(b"x")
+    await asyncio.sleep(0)
+    with pytest.raises(BrokenPipeError):
+        await writer.drain()
+    await _settled(before)
+    writer.close()
 
 
 if __name__ == "__main__":
