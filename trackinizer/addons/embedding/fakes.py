@@ -9,7 +9,7 @@
   leave it.
 
 Not a ``_test.py``: it is imported BY tests, so it carries no test collection.
-It is not shipped either (``.export/pyproject.delta.toml``).
+It is not shipped either (``pyproject.toml``).
 """
 
 from __future__ import annotations

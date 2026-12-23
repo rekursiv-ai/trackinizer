@@ -107,6 +107,8 @@ _MODEL_FILE_MODULES: Final = (
     f"{_PACKAGE}.addons.embedding.bucket_embed",
     # The priml model shares the shipped one's name, recipe and truncation.
     f"{_PACKAGE}.addons.embedding.qwen3_0p6b",
+    # Sizes the torch threads; the export vendors it into the package.
+    f"{_PACKAGE}.lib.worker_count",
 )
 
 
