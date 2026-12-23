@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from configgle.cli_override import apply_overrides
+
 import pytest
 
 from trackinizer.addons.embedding.addon import EmbeddingAddon
 from trackinizer.addons.embedding.qwen3_0p6b import Qwen06BEmbedder
+from trackinizer.addons.embedding.qwen3_priml import PrimlQwen3Embedder
 from trackinizer.addons.embedding.search import Nearest
 from trackinizer.addons.embedding.sweep import Sweep
 from trackinizer.addons.embedding.units import Settings, settings_key
 from trackinizer.sagent.journal.types import AgentMessage, first_name, stored_names
 
 
-def test_the_default_model_is_qwen3_0p6b() -> None:
+def test_the_default_model_is_qwen3_0p6b_on_priml() -> None:
     addon = EmbeddingAddon.Config().make()
     renamed = AgentMessage.__name__
     # Keyed by the name the class first had, so a rename embeds nothing again; its
@@ -25,7 +28,7 @@ def test_the_default_model_is_qwen3_0p6b() -> None:
         ("Paper", ("title", "paper_abstract")),
     )
 
-    assert isinstance(addon.model, Qwen06BEmbedder)
+    assert isinstance(addon.model, PrimlQwen3Embedder)
     assert addon.settings == Settings(
         key=settings_key(
             model="qwen3-embedding-0.6b@1024",
@@ -44,6 +47,19 @@ def test_the_default_model_is_qwen3_0p6b() -> None:
         edge_notes=True,
     )
     assert not addon.loaded.is_set()
+
+
+def test_an_override_selects_the_shipped_model_under_the_same_settings() -> None:
+    """Both models embed one model's weights, so stored vectors stay comparable."""
+    config = EmbeddingAddon.Config()
+    shipped = f"{Qwen06BEmbedder.__module__}.Qwen06BEmbedder.Config"
+    apply_overrides(config, [f"model={shipped}", "model.threads=4"])
+
+    addon = config.make()
+
+    assert isinstance(addon.model, Qwen06BEmbedder)
+    assert config.model == Qwen06BEmbedder.Config(threads=4)
+    assert addon.settings == EmbeddingAddon.Config().make().settings
 
 
 def test_manifest_has_one_sweep_the_migration_and_the_slot() -> None:

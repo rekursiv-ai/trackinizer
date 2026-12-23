@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 # The top-level ``loop.<package>`` names core may import. Each is exported, or
 # is a public sibling package core depends on.
 _ALLOWED: Final = frozenset(
-    {"configgle", "copybarista", "lib", "sagent", "trackinizer", "treekle"},
+    {"configgle", "copybarista", "lib", "priml", "sagent", "trackinizer", "treekle"},
 )
 
 
@@ -100,11 +100,13 @@ def test_core_imports_only_allowlisted_monorepo_packages(relative: str) -> None:
 
 # A model file turns text into vectors and knows nothing of where they are kept: of
 # trackinizer it imports the model interface and the GPU bucketing alone.
-_MODEL_FILES: Final = ("model.py", "qwen3_0p6b.py", "bucket_embed.py")
+_MODEL_FILES: Final = ("model.py", "qwen3_0p6b.py", "qwen3_priml.py", "bucket_embed.py")
 _PACKAGE: Final = __name__.rpartition(".")[0]
 _MODEL_FILE_MODULES: Final = (
     f"{_PACKAGE}.addons.embedding.model",
     f"{_PACKAGE}.addons.embedding.bucket_embed",
+    # The priml model shares the shipped one's name, recipe and truncation.
+    f"{_PACKAGE}.addons.embedding.qwen3_0p6b",
 )
 
 

@@ -3,7 +3,7 @@
 ``trax``, the client, the wire models and the types need no server package.
 FastAPI, asyncpg and the rest of the ``server`` extra install only with
 ``trackinizer[server]``, and the embedding add-on's model stack (torch,
-transformers) only with ``trackinizer[embedding]``. These tests keep that true:
+transformers, priml) only with ``trackinizer[embedding]``. These tests keep that true:
 every client-side module imports with the server extra's packages unimportable,
 the server and the add-on import with the embedding extra's, and the
 ``trackinizer`` command explains a missing extra instead of printing a traceback.
@@ -132,7 +132,7 @@ def test_client_side_modules_import_without_server_only_packages() -> None:
 
 @pytest.mark.cli_python_subprocess
 def test_server_and_embedding_addon_import_without_the_embedding_extra() -> None:
-    """The server and the embedding add-on import without the ``embedding`` extra.
+    """The server and the embedding add-on import without the embedding extra.
 
     A ``trackinizer[server]`` install must start a server, and the add-on's modules
     must import there too, deferring the model stack to the first embed. One module

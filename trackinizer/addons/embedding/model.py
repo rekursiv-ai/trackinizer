@@ -2,9 +2,9 @@
 
 A model file turns text into vectors and knows nothing else: not the sweep, not
 the vector table, not search. The embedding add-on builds the one model its config
-names (``EmbeddingAddon.Config.model``). The shipped default is
-:class:`~trackinizer.addons.embedding.qwen3_0p6b.Qwen06BEmbedder`; a site's
-own model is a class of this shape, named in the site's factory.
+names (``EmbeddingAddon.Config.model``). The default is
+:class:`~trackinizer.addons.embedding.qwen3_priml.PrimlQwen3Embedder`; a
+site's own model is a class of this shape, named in the site's factory.
 """
 
 from __future__ import annotations

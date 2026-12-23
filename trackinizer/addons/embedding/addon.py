@@ -19,7 +19,7 @@ from configgle import Fig, Makeable
 
 from trackinizer.addons.addon import AddonManifest
 from trackinizer.addons.embedding.model import Embedder
-from trackinizer.addons.embedding.qwen3_0p6b import Qwen06BEmbedder
+from trackinizer.addons.embedding.qwen3_priml import PrimlQwen3Embedder
 from trackinizer.addons.embedding.search import Nearest
 from trackinizer.addons.embedding.sweep import Sweep
 from trackinizer.addons.embedding.units import Settings, settings_key
@@ -46,9 +46,11 @@ class EmbeddingAddon:
     """
 
     class Config(Fig["EmbeddingAddon"]):
-        model: Makeable[Embedder] = field(default_factory=Qwen06BEmbedder.Config)
-        """The model that turns text into vectors: Qwen3-Embedding-0.6B unless the
-        site's factory names its own model's config here."""
+        model: Makeable[Embedder] = field(default_factory=PrimlQwen3Embedder.Config)
+        """The model that turns text into vectors: Qwen3-Embedding-0.6B on priml
+        unless the site's factory or an override names another model's config
+        here, as this one does, the same weights on Hugging Face's model:
+        ``model=trackinizer.addons.embedding.qwen3_0p6b.Qwen06BEmbedder.Config``"""
 
         chunk_chars: int = 1_500
         """Characters per chunk of a long text; each chunk gets one vector."""
