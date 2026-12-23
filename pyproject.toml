@@ -160,8 +160,9 @@ server = [
     "uvicorn>=0.54.0",
     # session signing
     "itsdangerous>=2.2.0",
-    # data models
-    "configgle>=1.4.4",
+    # data models; 1.4.11 lets a config override set a Makeable slot by dotted
+    # path, which selecting an embedder needs
+    "configgle>=1.4.11",
     # session-body compression (the read path decompresses zstd blobs). The
     # stdlib `compression.zstd` is 3.14-only; the package validates on 3.12.
     "zstandard>=0.25.0",
