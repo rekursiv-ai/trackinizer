@@ -283,21 +283,35 @@ class _EngineCache:
         self._engines.clear()
 
 
-# pytest-postgresql's order: a PGDG install keeps its binaries off ``PATH``
-# (``/usr/lib/postgresql/<major>/bin``) and exposes them only through ``pg_config``.
+# A PGDG install keeps its binaries off ``PATH`` (``/usr/lib/postgresql/<major>/bin``)
+# and exposes them only through ``pg_config``, which names the newest major. An upgrade
+# can add a major before anyone installs pgvector for it, so an older one that has it
+# beats the newest.
 def _pg_ctl() -> str | None:
-    """Find ``pg_ctl`` beside the binaries ``pg_config`` names, else on ``PATH``."""
+    """Find ``pg_ctl`` in an install with pgvector, else ``pg_config``'s, else ``PATH``."""
     pg_config = shutil.which("pg_config")
-    if pg_config is not None:
-        bindir = subprocess.run(  # noqa: S603 -- The install's pg_config, fixed arguments.
-            [pg_config, "--bindir"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        if (found := shutil.which("pg_ctl", path=bindir)) is not None:
-            return found
-    return shutil.which("pg_ctl")
+    if pg_config is None:
+        return shutil.which("pg_ctl")
+    bindir, has_vector = _install(pg_config)
+    found = shutil.which("pg_ctl", path=bindir)
+    if found is None or not has_vector:
+        for sibling in sorted(Path(bindir).parent.parent.glob("*/bin/pg_config")):
+            other, has_vector = _install(str(sibling))
+            pg_ctl = shutil.which("pg_ctl", path=other)
+            if has_vector and pg_ctl is not None:
+                return pg_ctl
+    return found or shutil.which("pg_ctl")
+
+
+def _install(pg_config: str) -> tuple[str, bool]:
+    """Return the directory of an install's binaries, and whether it has pgvector."""
+    bindir, sharedir = subprocess.run(  # noqa: S603 -- An install's pg_config, fixed arguments.
+        [pg_config, "--bindir", "--sharedir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    return bindir, (Path(sharedir) / "extension/vector.control").is_file()
 
 
 def _run_pg_ctl(pg_ctl: str, *argv: str | Path, log: Path) -> None:

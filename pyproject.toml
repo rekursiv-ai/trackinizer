@@ -1,30 +1,12 @@
 # NEVER EDIT THIS FILE!
-# Example Installation:
-#
-# Typical:
-#   uv sync --all-groups --frozen  # cu132 aka "default-cuda"
-#
-# No GPU:
-#   uv sync --all-groups --frozen --no-group default-cuda --extra cpu
-#   export UV_NO_SYNC=1
-#
-# Old GPU (eg sm_5x):
-#   uv sync --all-groups --frozen --no-group default-cuda --extra cu126
-#   export UV_NO_SYNC=1
-
-# sudo apt-get install curl gh git fd-find nodejs ripgrep rustup -y
-# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-# rustup default stable
-# curl --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
-# ./ops/github/shared/install-libjpeg-turbo.sh
-
 [project]
 name = "trackinizer"
-description = "Centralized agent database for Inquiries (Issues + Artifacts)."
+dynamic = ["version"]
 readme = "README.md"
-requires-python = ">=3.12"
 license = "Apache-2.0"
 authors = [{name = "rekursiv.ai", email = "hello@rekursiv.ai"}]
+requires-python = ">=3.12"
+description = "Centralized agent database for Inquiries (Issues + Artifacts)."
 keywords = ["agent", "database", "tracking", "postgres", "fastapi"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -78,7 +60,6 @@ dependencies = [
     # the model catalog: `sagent/providers/table.py` loads it from YAML.
     "pyyaml>=6.0.3",
 ]
-dynamic = ["version"]
 
 [project.scripts]
 trackinizer = "trackinizer.server.entry:main"
@@ -86,18 +67,33 @@ trax = "trackinizer.trax.cli:main"
 
 [dependency-groups]
 
-# Requirements are floors; uv.lock fixes versions. Never cap a dependency.
-# Public package deltas replace project.dependencies; these groups are monorepo-only.
-
-default-cuda = [
-    "torch",
-    "torchao",
-    "torchvision",
-]
-
 lint = [
     "ruff>=0.17.3",
     "typos>=1.53.0",
+]
+# Stated whole: it replaces the group every package shares.
+typecheck = [
+    "basedpyright>=1.40.2",
+    "pyrefly>=1.4.0",
+    "ty>=1.2.0",
+    "rekursiv-ai-typings>=0.1.12",
+    "hatchling>=1.33.0",  # web/hatch_build.py subscripts its one-parameter BuildHookInterface.
+]
+"pre-commit" = [
+    "pre-commit>=4.7.0",
+    "ruamel-yaml>=0.18.6",
+    {include-group = "lint"},
+    {include-group = "test"},
+    {include-group = "typecheck"},
+    "codedoctor[coverage,mutation,notebook]",
+]
+debug = [
+    "ipython>=9.18.0",
+    "tqdm>=4.70.1",
+]
+dev = [
+    {include-group = "pre-commit"},
+    {include-group = "debug"},
 ]
 test = [
     "pytest-timeout>=2.4.0",
@@ -115,29 +111,6 @@ test = [
     "trackinizer[embedding]",
     # web/hatch_build_test.py imports the build hook, which subclasses hatchling's.
     "hatchling>=1.33.0",
-]
-typecheck = [
-    "basedpyright>=1.40.2",
-    "pyrefly>=1.4.0",
-    "ty>=1.2.0",
-    "rekursiv-ai-typings>=0.1.11",
-    "hatchling>=1.33.0",  # web/hatch_build.py subscripts its one-parameter BuildHookInterface.
-]
-"pre-commit" = [
-    "pre-commit>=4.7.0",
-    "ruamel-yaml>=0.18.6",
-    {include-group = "lint"},
-    {include-group = "test"},
-    {include-group = "typecheck"},
-    "codedoctor[coverage,mutation,notebook]",
-]
-dev = [
-    {include-group = "pre-commit"},
-    {include-group = "debug"},
-]
-debug = [
-    "ipython>=9.18.0",
-    "tqdm>=4.70.1",
 ]
 
 [project.optional-dependencies]
@@ -239,53 +212,6 @@ Changelog = "https://github.com/rekursiv-ai/trackinizer/releases"
 requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
 
-[tool.hatch.build.targets.wheel]
-packages = ["trackinizer"]
-# The web app ships built, not as source: the hook below runs `npm run build` in
-# trackinizer/web, and the server serves this copy at /trax/ by default; the sdist
-# carries both. An artifact, not a force-include: hatch applies a force-include to
-# the editable install too, so `uv sync` would fail in every checkout that has not
-# built the app yet. The shared wheel test checks that the wheel carries it.
-exclude = [
-    "**/*_test.py",
-    "**/conftest.py",
-    "trackinizer/web/**",
-    # Test support no shipped module imports.
-    "trackinizer/inquiry_readers_test_support.py",
-    "trackinizer/lib/testing/**",
-    "trackinizer/sagent/scripts/convert_session/testdata/**",
-    "trackinizer/lib/posix/testing.py",
-    "trackinizer/lib/postgres/testing.py",
-    "trackinizer/server/api/session_test_support.py",
-    "trackinizer/addons/embedding/fakes.py",
-]
-artifacts = ["trackinizer/web/dist/**", "trackinizer/py.typed"]
-
-[tool.hatch.build.targets.wheel.hooks.custom]
-path = "trackinizer/web/hatch_build.py"
-
-[tool.hatch.build.targets.sdist]
-# `uv build` builds the wheel from the sdist, so the sdist must carry the built
-# app too, as an artifact, since the root .gitignore ignores every dist/. Hatch
-# reads that root file only, never web/.gitignore, so the web app's other local
-# output is excluded here: left in, the staged Node's absolute `node` symlink
-# fails the wheel build from the sdist.
-exclude = [
-    ".github/**",
-    "trackinizer/web/node_modules",
-    "trackinizer/web/.node-bin*",
-    "trackinizer/web/dist-*",
-    "trackinizer/web/test-results",
-    "trackinizer/web/playwright-report",
-]
-artifacts = ["trackinizer/web/dist/**"]
-
-[tool.hatch.build.targets.sdist.hooks.custom]
-path = "trackinizer/web/hatch_build.py"
-
-[tool.hatch.version]
-source = "vcs"
-
 [tool.pytest.ini_options]
 python_files = ["*_test.py", "test_*.py"]
 markers = [
@@ -352,13 +278,28 @@ markers = [
 # deselected 82 unit tests. PGlite fixtures come from a conftest-registered plugin.
 addopts = "-m 'not ci_smoke and not cuda and not integration and not performance and not cluster and not slow' --durations=0 --durations-min=0.250 --dist=worksteal -p no:py_pglite"
 timeout = 20
+# A pytest-asyncio option: a package without that plugin errors on it, so each one with
+# it states this in its own file.
 # "error" = treat all warnings as errors (same as -Werror).
 # Using filterwarnings instead of addopts so we can add exceptions.
 filterwarnings = [
     "error",
     "ignore::pytest.PytestUnraisableExceptionWarning",  # async subprocess cleanup after event loop closes
-    "ignore:Using .httpx. with .starlette.testclient. is deprecated:starlette.exceptions.StarletteDeprecationWarning",
+    "ignore:Can.t initialize NVML:UserWarning",  # Optional torch runtimes may lack GPU drivers.
+    "ignore:CUDA initialization. Unexpected error from cudaGetDeviceCount:UserWarning",  # GPU present but unusable (e.g. under -n parallel workers); CPU-only tests probe CUDA during backward and torch warns benignly.
+    "ignore:.*invalid escape sequence:SyntaxWarning",  # torchao 0.17.0 FqnToConfig docstring.
+    "ignore:.*torch\\.jit\\.script_method.*:DeprecationWarning",
+    "ignore:.*should not be instantiated.*:DeprecationWarning:torch._dynamo.side_effects",
+    # Dynamo probes `hasattr(t, "grad")` while TRACING (builder.py:345), which
+    # warns for a non-leaf tensor. Torch already wraps that probe in
+    # `hide_warnings(safe_grad_filter)`, but `error` above outranks the filter
+    # and the warning becomes an InternalTorchDynamoError. The warning is
+    # raised from C++, so no module scope can narrow it further.
+    "ignore:The .grad attribute of a Tensor that is not a leaf Tensor:UserWarning",
+    # By its base class: pytest imports a named category, and most packages lack starlette.
+    "ignore:Using .httpx. with .starlette.testclient. is deprecated:UserWarning",
     "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",  # starlette 1.6.0 issue.
+    "ignore:'asyncio.iscoroutinefunction' is deprecated and slated for removal in Python 3.16:DeprecationWarning:zendriver.core.connection",
     # NEVER ADD MORE FILTERWARNINGS!
 ]
 norecursedirs = [
@@ -433,9 +374,9 @@ omit = [
     "*/tests/*",
     "*/.venv/*",
     "*/typings/*",
-    "*/scripts/*",
     "*/testdata/*",
     "*/__main__.py",
+    "*/scripts/*",
 ]
 
 [tool.coverage.report]
@@ -586,26 +527,12 @@ extend-safe-fixes = [
     # NEVER ADD MORE SUPPRESSIONS! SUPPRESS IN FILE!
 ]
 
-"*.ipynb" = [
-    "ARG001",  # Unused function argument (callbacks).
-    "BLE001",  # Blind exception (sandboxed exec).
-    "E402",    # Module level import not at top of file.
-    "F811",    # Redefinition across cells.
-    "F821",    # Undefined name (e.g., `display` from IPython).
-    "INP001",  # Implicit namespace package.
-    "PLC0415", # Import not at top level.
-    "RUF100",  # Preserve noqa for jupytext-synced .py files.
-    "S102",    # Use of exec.
-    "S301",    # Pickle usage.
-    "T201",    # Print found.
-    # NEVER ADD MORE SUPPRESSIONS! SUPPRESS IN FILE!
-]
-
 # Stub generation workflow:
 #    basedpyright --createstub
+#    tools/ruff_check_extra_autofix.py --select PYI002,PYI036,PYI051 typings
 #    uv --quiet run --frozen ruff check typings --fix --unsafe-fixes
 #    uv --quiet run --frozen ruff format typings
-"**/typings/**" = [
+"{**/typings/**/*.pyi,typings/**}" = [
     # Autofix will break.
     "ANN",     # Flake8 annotations.
     "PYI015",  # assignment-default-in-stub -- strips dataclass_transform field-specifier; breaks synthesized __init__.
@@ -657,6 +584,22 @@ extend-safe-fixes = [
     "TID251",  # Banned API.
     # NEVER ADD MORE SUPPRESSIONS! SUPPRESS IN FILE!
 ]
+
+"*.ipynb" = [
+    "ARG001",  # Unused function argument (callbacks).
+    "BLE001",  # Blind exception (sandboxed exec).
+    "E402",    # Module level import not at top of file.
+    "F811",    # Redefinition across cells.
+    "F821",    # Undefined name (e.g., `display` from IPython).
+    "INP001",  # Implicit namespace package.
+    "PLC0415", # Import not at top level.
+    "RUF100",  # Preserve noqa for jupytext-synced .py files.
+    "S102",    # Use of exec.
+    "S301",    # Pickle usage.
+    "T201",    # Print found.
+    # NEVER ADD MORE SUPPRESSIONS! SUPPRESS IN FILE!
+]
+
 "{**/docs/**,**/scripts/**}" = [
     "INP001",  # Standalone example scripts.
     "T201",    # Print found. (Eval scripts use print for output.)
@@ -746,11 +689,11 @@ useLibraryCodeForTypes = false
 # `stubPath` (not `extraPaths`) is the one root that resolves ahead of an
 # installed package's inline types.
 stubPath = "typings"
-# typings/ is ALSO a source root so a local stub can ship a placeholder .py.
-# `rekursiv-ai-typings` installs its own placeholder trees (triton is
-# linux-only, so without one every `import triton` fails
-# `reportMissingModuleSource` on macOS) under .venv/share. Stubs still win
-# over source, so no type changes.
+# typings/ is ALSO a source root so a stub package can ship a placeholder .py:
+# triton is linux-only (uv.lock `sys_platform == 'linux'`), so without this
+# every `import triton` fails `reportMissingModuleSource` on macOS, and an inline
+# suppression would fail `reportUnnecessaryTypeIgnoreComment` on linux. Stubs
+# still win over source, so no type changes. Mirrors [tool.ty.environment].
 extraPaths = ["typings", ".venv/share/rekursiv-ai-typings"]
 # `exclude` and `ignore` are the SAME list on purpose. `exclude` stops a path
 # from being a checked source; `ignore` also silences diagnostics when an
@@ -766,8 +709,9 @@ exclude = [
     "build/",
     "dist/",
     "**/third_party/",
+    "typings/",
+    # Agent and/or generated.
     # NEVER ADD MORE EXCLUSIONS! SUPPRESS IN FILE!
-    "**/typings/",
 ]
 ignore = [
     "**/.venv/",
@@ -779,8 +723,9 @@ ignore = [
     "build/",
     "dist/",
     "**/third_party/",
+    "typings/",
+    # Agent and/or generated.
     # NEVER ADD MORE IGNORES! SUPPRESS IN FILE!
-    "**/typings/",
 ]
 pythonPlatform = "All"
 pythonVersion = "3.12"  # Intentional; test at 3.12 for exports.
@@ -793,9 +738,6 @@ reportUnannotatedClassAttribute = false    # Class attributes don't always need 
 reportUnsafeMultipleInheritance = false    # Mixin patterns are intentional.
 reportUnusedCallResult = false             # Discarding return values is idiomatic Python.
 reportInvalidCast = false                  # All cast() calls are intentional.
-# NEVER ADD MORE SUPPRESSIONS! SUPPRESS IN FILE!
-
-# Extra.
 reportUnknownMemberType = false
 # NEVER ADD MORE SUPPRESSIONS! SUPPRESS IN FILE!
 
@@ -817,8 +759,9 @@ exclude = [
     "build/",
     "dist/",
     "**/third_party/",
+    "typings/",
+    # Agent and/or generated.
     # NEVER ADD MORE EXCLUSIONS! SUPPRESS IN FILE!
-    "**/typings/",
 ]
 
 [tool.ty.rules]
@@ -854,7 +797,6 @@ project-excludes = [
     "dist/",
     "**/third_party/",
     "typings/",
-    "**/.export/typings/",
 ]
 search-path = ["typings"]
 # Pinned beside the config: an interpreter found through a symlinked home splits
@@ -877,21 +819,13 @@ unused-call-result = "ignore"  # reportUnusedCallResult
 formats = "ipynb,py:percent"
 
 [tool.uv]
-package = true
-default-groups = ["dev", "default-cuda"]
+default-groups = ["dev"]
 conflicts = [[
     {extra = "cpu"},
     {extra = "cu126"},
     {extra = "cu128"},  # Not Recommended; see project.optional-dependencies.
     {extra = "cu130"},
     {extra = "cu132"},
-    {extra = "cu134"},
-], [
-    {group = "default-cuda"},
-    {extra = "cpu"},
-    {extra = "cu126"},
-    {extra = "cu128"},  # Not Recommended; see project.optional-dependencies.
-    {extra = "cu130"},
     {extra = "cu134"},
 ]]
 # Locks only the Pythons every export's classifiers declare. Lock-only: wheel
@@ -905,33 +839,72 @@ required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
-[tool.uv.workspace]
-members = []
+[tool.uv.sources]
+codedoctor = { git = "https://github.com/rekursiv-ai/codedoctor", branch = "main" }
+rekursiv-ai-typings = { git = "https://github.com/rekursiv-ai/typings", branch = "main" }
+# Linux only: macOS torch has no +cpu variant, so it comes from PyPI.
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+# priml's main branch, so the export tests against the priml it was written with;
+# the published floor above is what a pip install gets.
+priml = { git = "https://github.com/rekursiv-ai/priml", branch = "main" }
 
 [tool.uv.pip]
 compile-bytecode = true
 
-# CPU torch index, consulted ONLY for the `torch` source pin below (explicit =
-# true keeps every other package off it). This governs OUR lock resolution, not
-# the published wheel: the wheel's `torch>=2.11.0` stays index-free (PyPI = CUDA
-# on linux), while `uv sync --frozen` / `--refresh-public-lockfile` here resolve
-# the +cpu build so export/validation CI never pulls the ~2.5 GB CUDA stack.
+# CPU torch index, consulted ONLY for the `torch` source pin below (explicit = true
+# keeps every other package off it). It governs this repository's lock, not the
+# published wheel, whose `torch>=2.11.0` stays index-free (PyPI = CUDA on linux), so CI
+# never pulls the ~2.5 GB CUDA stack.
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
-# [[tool.uv.index]]
-# url = "https://pypi.together.ai/"
-
-[tool.uv.sources]
-# uv-only (stripped from the built wheel). Linux -> CPU wheel for lock/CI;
-# non-linux falls through to PyPI (macOS torch has no +cpu variant).
-torch = [
-    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+[tool.hatch.build.targets.wheel]
+packages = ["trackinizer"]
+# The web app ships built, not as source: the hook below runs `npm run build` in
+# trackinizer/web, and the server serves this copy at /trax/ by default; the sdist
+# carries both. An artifact, not a force-include: hatch applies a force-include to
+# the editable install too, so `uv sync` would fail in every checkout that has not
+# built the app yet. The shared wheel test checks that the wheel carries it.
+exclude = [
+    "**/*_test.py",
+    "**/conftest.py",
+    "trackinizer/web/**",
+    # Test support no shipped module imports.
+    "trackinizer/inquiry_readers_test_support.py",
+    "trackinizer/lib/testing/**",
+    "trackinizer/sagent/scripts/convert_session/testdata/**",
+    "trackinizer/lib/posix/testing.py",
+    "trackinizer/lib/postgres/testing.py",
+    "trackinizer/server/api/session_test_support.py",
+    "trackinizer/addons/embedding/fakes.py",
 ]
-rekursiv-ai-typings = { git = "https://github.com/rekursiv-ai/typings", branch = "main" }
-codedoctor = { git = "https://github.com/rekursiv-ai/codedoctor", branch = "main" }
-# priml's main branch, so the export tests against the priml it was written with;
-# the published floor above is what a pip install gets.
-priml = { git = "https://github.com/rekursiv-ai/priml", branch = "main" }
+artifacts = ["trackinizer/web/dist/**", "trackinizer/py.typed"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "trackinizer/web/hatch_build.py"
+
+[tool.hatch.build.targets.sdist]
+# `uv build` builds the wheel from the sdist, so the sdist must carry the built
+# app too, as an artifact, since the root .gitignore ignores every dist/. Hatch
+# reads that root file only, never web/.gitignore, so the web app's other local
+# output is excluded here: left in, the staged Node's absolute `node` symlink
+# fails the wheel build from the sdist.
+exclude = [
+    ".github/**",
+    "trackinizer/web/node_modules",
+    "trackinizer/web/.node-bin*",
+    "trackinizer/web/dist-*",
+    "trackinizer/web/test-results",
+    "trackinizer/web/playwright-report",
+]
+artifacts = ["trackinizer/web/dist/**"]
+
+[tool.hatch.build.targets.sdist.hooks.custom]
+path = "trackinizer/web/hatch_build.py"
+
+[tool.hatch.version]
+source = "vcs"
+
+# NEVER EDIT THIS FILE!

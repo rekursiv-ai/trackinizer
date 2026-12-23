@@ -48,7 +48,7 @@ _ROOT: Final = _CWD.parents[_BASE.count(".")]
 
 _CLIENT_PACKAGES: Final = ("client", "trax", "types", "wire")
 
-# Test support the wheel leaves out (``.export/pyproject.delta.toml``), so no
+# Test support the wheel leaves out (``pyproject.toml``), so no
 # install imports it; it imports torch at module scope.
 _TEST_SUPPORT_MODULES: Final = frozenset({"addons.embedding.fakes"})
 
@@ -538,18 +538,14 @@ def _import_failures(
 
 def _extra_packages(extra: str) -> frozenset[str]:
     """Return the import name of each requirement of ``extra``, less trackinizer's own."""
-    # The monorepo keeps the extra in the export's pyproject delta; the exported
-    # package has the rendered pyproject.toml at its root instead.
-    for candidate in (
-        _CWD / ".export" / "pyproject.delta.toml",
-        _CWD.parent / "pyproject.toml",
-    ):
+    # The package's own file sits beside this module in the monorepo; the exported
+    # package has the rendered one at its root instead.
+    for candidate in (_CWD / "pyproject.toml", _CWD.parent / "pyproject.toml"):
         if candidate.is_file():
             project = from_plain(
                 tomllib.loads(candidate.read_text()),
                 dict[str, dict[str, object]],
             )["project"]
-            # The delta also holds operations on the base's extras, as ``!name = true``.
             extras = from_plain(project["optional-dependencies"], dict[str, object])
             # An extra that names another, ``trackinizer[server]``, installs that one's
             # packages too; they are not this extra's own.
@@ -558,7 +554,7 @@ def _extra_packages(extra: str) -> frozenset[str]:
                 for requirement in from_plain(extras[extra], list[str])
             )
             return frozenset(name for name in names if name != "trackinizer")
-    raise FileNotFoundError("no pyproject.toml or pyproject.delta.toml found")
+    raise FileNotFoundError("no pyproject.toml found")
 
 
 if __name__ == "__main__":

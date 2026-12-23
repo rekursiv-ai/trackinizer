@@ -8,7 +8,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
 from typing import TYPE_CHECKING, Protocol, Self, cast, override, runtime_checkable
-from unittest.mock import MagicMock, call
+from unittest.mock import MagicMock
 
 import os
 import subprocess
@@ -23,6 +23,9 @@ from trackinizer.lib.userdirs import cache_dir
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
+
+
+_BOTH = ("pg_config", "pg_ctl")
 
 
 @runtime_checkable
@@ -334,38 +337,53 @@ async def test_two_servers_on_one_host_run_at_once(
 
 
 @pytest.mark.parametrize(
-    ("on_path", "in_bindir", "found"),
+    ("on_path", "installs", "found"),
     [
-        (("pg_config", "pg_ctl"), ("pg_ctl",), "pgdg/pg_ctl"),
-        (("pg_config", "pg_ctl"), (), "bin/pg_ctl"),
-        (("pg_ctl",), ("pg_ctl",), "bin/pg_ctl"),
-        ((), ("pg_ctl",), None),
+        # The install pg_config names, unless only another one has pgvector.
+        (_BOTH, {"19": (_BOTH, True), "18": (_BOTH, True)}, "pgdg/19/bin/pg_ctl"),
+        (_BOTH, {"19": (_BOTH, False), "18": (_BOTH, True)}, "pgdg/18/bin/pg_ctl"),
+        (_BOTH, {"19": (_BOTH, False), "18": (_BOTH, False)}, "pgdg/19/bin/pg_ctl"),
+        # An install without a server is no use, even with pgvector.
+        (
+            _BOTH,
+            {"19": (_BOTH, False), "18": (("pg_config",), True)},
+            "pgdg/19/bin/pg_ctl",
+        ),
+        (_BOTH, {"19": (("pg_config",), True)}, "bin/pg_ctl"),
+        (("pg_ctl",), {"19": (_BOTH, True)}, "bin/pg_ctl"),
+        ((), {"19": (_BOTH, True)}, None),
     ],
 )
-def test_pg_ctl_is_found_beside_pg_configs_binaries_then_on_path(
+def test_pg_ctl_comes_from_an_install_with_pgvector_where_there_is_one(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     *,
     on_path: tuple[str, ...],
-    in_bindir: tuple[str, ...],
+    installs: dict[str, tuple[tuple[str, ...], bool]],
     found: str | None,
 ) -> None:
-    bindir = _executables(tmp_path / "pgdg", in_bindir)
     path = _executables(tmp_path / "bin", on_path)
     monkeypatch.setenv("PATH", str(path))
-    # Answers as ``pg_config --bindir`` does; the fake on PATH is never run.
-    answer = CompletedProcess(args=(), returncode=0, stdout=f"{bindir}\n")
-    run = MagicMock(return_value=answer)
-    monkeypatch.setattr(subprocess, "run", run)
+    answers = dict[str, str]()
+    for major, (names, has_vector) in installs.items():
+        bindir = _executables(tmp_path / "pgdg" / major / "bin", names)
+        share = tmp_path / "share" / major
+        (share / "extension").mkdir(parents=True)
+        if has_vector:
+            (share / "extension/vector.control").touch()
+        answers[str(bindir / "pg_config")] = f"{bindir}\n{share}\n"
+    # The one on PATH names the newest major, as postgresql-common's does.
+    answers[str(path / "pg_config")] = answers[str(tmp_path / "pgdg/19/bin/pg_config")]
+
+    # Answers as pg_config does; the fakes are never run.
+    def answer(argv: list[str], **kwargs: object) -> CompletedProcess[str]:
+        assert argv[1:] == ["--bindir", "--sharedir"]
+        assert kwargs == {"capture_output": True, "text": True, "check": True}
+        return CompletedProcess(args=argv, returncode=0, stdout=answers[argv[0]])
+
+    monkeypatch.setattr(subprocess, "run", answer)
 
     assert testing._pg_ctl() == (None if found is None else str(tmp_path / found))
-    asked = call(
-        [str(path / "pg_config"), "--bindir"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert run.call_args_list == ([asked] if "pg_config" in on_path else [])
 
 
 @pytest.mark.parametrize(
@@ -464,7 +482,7 @@ def _record(
 
 def _executables(where: Path, names: tuple[str, ...]) -> Path:
     """Make ``where`` holding an executable file per name, never run; return it."""
-    where.mkdir()
+    where.mkdir(parents=True)
     for name in names:
         (where / name).touch(mode=0o755)
     return where
