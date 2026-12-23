@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, ClassVar, cast, override
 
 import asyncio
-import os
 import threading
 
 import pytest
@@ -112,16 +111,13 @@ def test_the_name_and_dim_are_the_native_1024() -> None:
     assert (model.dim, model.name) == (_DIM, "qwen3-embedding-0.6b@1024")
 
 
-@pytest.mark.parametrize(("cpus", "threads"), [(None, 1), (4, 1), (40, 10), (128, 16)])
-def test_threads_default_to_a_quarter_of_the_cpus_from_1_to_16(
+def test_threads_default_to_the_hosts_worker_count(
     monkeypatch: pytest.MonkeyPatch,
-    cpus: int | None,
-    threads: int,
 ) -> None:
-    monkeypatch.setattr(os, "cpu_count", lambda: cpus)
+    monkeypatch.setenv("WORKERS_DEFAULT", "7")
     config = Qwen06BEmbedder.Config()
 
-    assert Qwen06BEmbedder(config)._threads == threads
+    assert Qwen06BEmbedder(config)._threads == 7
     config.threads = 3
     assert Qwen06BEmbedder(config)._threads == 3
 

@@ -1,4 +1,4 @@
-r"""Qwen3-Embedding-0.6B: the embedding add-on's default model, in one file.
+r"""Qwen3-Embedding-0.6B on Hugging Face's model, in one file.
 
 The recipe the card documents: ``AutoModel`` with ``padding_side="left"``,
 last-token pooling, then L2-normalize, with the corpus/query asymmetry: a QUERY is
@@ -22,12 +22,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, Final, Protocol, cast
 
 import asyncio
-import os
 
 from configgle import Fig
 
 from trackinizer.addons.embedding import bucket_embed
 from trackinizer.addons.embedding.bucket_embed import ModelShape
+from trackinizer.lib.worker_count import default_workers
 
 
 if TYPE_CHECKING:
@@ -50,7 +50,13 @@ else:
     AutoTokenizer = lazy_import("transformers", "AutoTokenizer")
 
 
-__all__ = ["QUERY_INSTRUCT", "QWEN_MODEL_ID", "Qwen06BEmbedder", "hf_load"]
+__all__ = [
+    "MAX_TOKENS",
+    "QUERY_INSTRUCT",
+    "QWEN_MODEL_ID",
+    "Qwen06BEmbedder",
+    "hf_load",
+]
 
 
 QWEN_MODEL_ID: Final = "Qwen/Qwen3-Embedding-0.6B"
@@ -59,7 +65,7 @@ pass ``cache_dir=`` -- an explicit dir overrides the shared cache."""
 
 # Model max is 32k; the add-on hands us <=1500-char chunks, so a shorter window
 # never truncates real input and keeps the padded batch tensor small.
-_MAX_TOKENS: Final = 8_192
+MAX_TOKENS: Final = 8_192
 
 QUERY_INSTRUCT: Final = (
     "Given a web search query, retrieve relevant passages that answer the query"
@@ -86,7 +92,7 @@ class Qwen06BEmbedder:
         """Torch device: ``"cpu"`` in the server; ``"cuda:0"`` for the re-embed."""
 
         threads: int = 0
-        """Torch CPU threads; 0 is a quarter of the host's CPUs, from 1 to 16."""
+        """Torch CPU threads; 0 is the host's ``default_workers()``."""
 
         batch_size: int = 16
         """Texts per forward on the CPU."""
@@ -97,9 +103,7 @@ class Qwen06BEmbedder:
 
     def __init__(self, config: Config) -> None:
         self._device = config.device
-        # A quarter of the CPUs, at most 16: one forward gains little past 16
-        # threads (measured on a 64-core host), and the server's work needs the rest.
-        self._threads = config.threads or min(16, max(1, (os.cpu_count() or 1) // 4))
+        self._threads = config.threads or default_workers()
         self._batch_size = config.batch_size
         # ``torch.compile`` returns a callable wrapper, not always a Module: the
         # monorepo torch stub narrows it back to the input Module, but the
@@ -224,7 +228,7 @@ class Qwen06BEmbedder:
             texts,
             padding=True,
             truncation=True,
-            max_length=_MAX_TOKENS,
+            max_length=MAX_TOKENS,
             return_tensors="pt",
         ).to(self._device)
         with torch.no_grad():
@@ -382,7 +386,7 @@ class _HfTokenBatcher:
             self._tokenizer(
                 self._prefix + text,
                 truncation=True,
-                max_length=_MAX_TOKENS,
+                max_length=MAX_TOKENS,
             )["input_ids"],
         )
         return len(cast("list[int]", ids))
