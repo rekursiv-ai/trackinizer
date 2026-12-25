@@ -388,12 +388,19 @@ async def test_a_key_refused_on_reconnecting_closes_it_as_refused() -> None:
 
 
 @pytest.mark.asyncio
-async def test_down_past_its_bound_it_gives_up() -> None:
-    async with _relay() as relay, _socket(relay, give_up_sec=0.05) as socket:
+async def test_down_past_its_bound_it_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    loop = asyncio.get_running_loop()
+    now = loop.time
+    # The bound covers the first connection too, so a short one fails a slow machine
+    # before the drop: the clock passes a long one instead.
+    async with _relay() as relay, _socket(relay, give_up_sec=60) as socket:
         _ = await relay.until(1)
         relay.refusing = HTTPStatus.SERVICE_UNAVAILABLE
         assert relay.live is not None
         await relay.live.close(code=1011)
+        async with asyncio.timeout(5):
+            _ = await relay.refused.wait()
+        monkeypatch.setattr(loop, "time", lambda: now() + 60)
         async with asyncio.timeout(5):
             closed = await socket.closed
 

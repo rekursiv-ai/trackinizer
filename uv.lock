@@ -1590,8 +1590,8 @@ wheels = [
 
 [[package]]
 name = "priml"
-version = "0.1.12.dev1+gc1babf3c7"
-source = { git = "https://github.com/rekursiv-ai/priml?branch=main#c1babf3c7680b6e141988dbd4cd85618f60d6ee0" }
+version = "0.1.12.dev16+g7ef84e9d5"
+source = { git = "https://github.com/rekursiv-ai/priml?branch=main#7ef84e9d54215db11416bd3b924c7b7576c60e6a" }
 dependencies = [
     { name = "configgle" },
     { name = "jaxtyping" },
@@ -2240,8 +2240,8 @@ wheels = [
 
 [[package]]
 name = "rekursiv-ai-typings"
-version = "0.1.34.dev1+g4714a0298"
-source = { git = "https://github.com/rekursiv-ai/typings?branch=main#4714a02989d7c30b2faca06f378a887950d7ac28" }
+version = "0.1.34.dev9+g26f42f8ee"
+source = { git = "https://github.com/rekursiv-ai/typings?branch=main#26f42f8ee7a399ed828896af494bf789dd3b8b8f" }
 
 [[package]]
 name = "rich"
