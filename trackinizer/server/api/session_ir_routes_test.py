@@ -26,10 +26,13 @@ import pytest
 
 from trackinizer.sagent.journal.types import (
     AgentMessage,
+    Attachment,
+    ReadResult,
     SessionContext,
     SessionRecord,
     Thinking,
     TokenUsage,
+    ToolMessage,
     UncategorizedRecord,
     UserMessage,
     stored_names,
@@ -125,6 +128,15 @@ def _row(idx: int, record: SessionRecord | None = None) -> SessionRecordRow:
         idx=idx,
         record=UserMessage(content=f"line {idx}") if record is None else record,
     )
+
+
+_PICTURED: Final = ToolMessage(
+    call_id="c",
+    state="done",
+    stdout=("[image: a.png]", Attachment(mime_descriptor="image/png", data=b"\x89PNG")),
+    result=ReadResult(path="a.png"),
+)
+"""A picture a tool read."""
 
 
 class TestReadParts:
@@ -411,6 +423,50 @@ class TestReadRecords:
         assert [
             from_plain(from_plain(r, dict[str, object])["idx"], int) for r in records
         ] == [0, 1]
+
+    @pytest.mark.parametrize(
+        ("query", "data"),
+        [
+            ("", b"\x89PNG"),
+            ("&plaintext_only=true", b"\x89PNG"),
+            ("&tool_attachments=false", {"omitted_bytes": 4}),
+        ],
+        ids=["replay", "plaintext", "viewer"],
+    )
+    def test_only_a_reader_that_asks_is_spared_a_tools_images(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        monkeypatch: pytest.MonkeyPatch,
+        query: str,
+        data: bytes | dict[str, object],
+    ) -> None:
+        client, store, _engine = route_client
+        monkeypatch.setattr(
+            store,
+            "get_inquiry",
+            AsyncMock(
+                return_value=AgentSession(
+                    cli="sagent",
+                    audience="open",
+                    opened_by_api_key_id=TEST_API_KEY_ID,
+                ),
+            ),
+        )
+        monkeypatch.setattr(
+            store,
+            "read_session_records",
+            AsyncMock(return_value=[_row(0, _PICTURED)]),
+        )
+
+        response = client.get(f"/api/sessions/{uuid.uuid4()}/records?part=0{query}")
+
+        assert response.status_code == 200, response.text
+        page = from_plain(response.json(), _BodyPage)
+        stdout = from_plain(page["records"][0]["payload"]["stdout"], list[object])
+        assert stdout == [
+            "[image: a.png]",
+            {"py/object": "Attachment", "mime_descriptor": "image/png", "data": data},
+        ]
 
     def test_a_legacy_tool_call_row_is_returned_in_the_current_shape(
         self,
@@ -1334,7 +1390,7 @@ def test_a_row_under_a_renamed_class_s_other_kind_is_served_under_its_name_now()
         payload=immutable({"py/object": other, "model": "m"}),
         text="",
     )
-    body = session_ir_routes._served(row)
+    body = session_ir_routes._served(row, tool_attachments=True)
     assert (body.kind, body.payload) == (name, {"py/object": name, "model": "m"})
 
 
@@ -1397,6 +1453,40 @@ def test_a_legacy_tool_call_an_upload_stored_reaches_a_viewer_in_the_current_sha
             },
         ),
     )
+
+
+def test_a_picture_a_tool_read_is_pushed_to_a_viewer_as_its_size_alone(
+    route_client: tuple[TestClient, Store, FakeEngine],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, store, _engine = route_client
+    session = AgentSession(cli="sagent", opened_by_api_key_id=TEST_API_KEY_ID)
+    monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
+    monkeypatch.setattr(
+        store,
+        "append_session_part",
+        AsyncMock(return_value=AppendedPart(part=0, written=(0,), skipped=0)),
+    )
+    monkeypatch.setattr(
+        store,
+        "read_session_records",
+        AsyncMock(return_value=[_row(0, _PICTURED)]),
+    )
+    relay = SessionRelay()
+    publish = Mock()
+    monkeypatch.setattr(relay, "publish_records", publish)
+    monkeypatch.setattr(relay, "watched", Mock(return_value=True))
+    patch_state(monkeypatch, "session_relay", relay)
+
+    response = client.post(
+        f"/api/sessions/{uuid.uuid4()}/records",
+        json=_sagent_body(0, records=1, ir_id=uuid.uuid4()),
+    )
+
+    assert response.status_code == 200, response.text
+    [pushed] = cast(list[RecordBody], publish.call_args.kwargs["records"])
+    stdout = from_plain(pushed.payload["stdout"], list[object])
+    assert from_plain(stdout[1], dict[str, object])["data"] == {"omitted_bytes": 4}
 
 
 def test_a_write_to_a_part_another_process_moved_on_from_is_refused_as_stale(

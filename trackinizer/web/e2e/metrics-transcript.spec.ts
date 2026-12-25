@@ -272,7 +272,9 @@ test("a record appended to a live session shows with one read of what follows th
   await expect(page.locator('[data-part="0"] [data-idx="250"]')).toContainText(
     "live.jsonl turn 250",
   );
-  expect(reads).toEqual(["?part=0&after_idx=249&limit=1&plaintext_only=true"]);
+  expect(reads).toEqual([
+    "?part=0&after_idx=249&limit=1&plaintext_only=true&tool_attachments=false",
+  ]);
 });
 
 test("a 1,000-record transcript draws with no main-thread task over 50 ms, with the CPU slowed 4x", async ({

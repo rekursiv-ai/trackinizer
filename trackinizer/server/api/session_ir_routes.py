@@ -52,7 +52,11 @@ from trackinizer.server.auth import AuthIdentity, require_role
 from trackinizer.server.session_reaper import revive_if_reaped
 from trackinizer.server.store.session_ir import PartFile, StalePartError
 from trackinizer.server.visuals.session_usage import SessionUsage, session_usage
-from trackinizer.types.session_records import served_kind, served_payload
+from trackinizer.types.session_records import (
+    served_kind,
+    served_payload,
+    tool_attachments_omitted,
+)
 from trackinizer.wire.routes import DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT
 from trackinizer.wire.wire_session_ir import (
     CLIENT_OUTDATED,
@@ -94,7 +98,8 @@ async def append_session_records_route(
     The manifest and the records are stored in one transaction, the manifest
     first: it assigns the part number the records are keyed by, and it bounds
     every reader (``idx < records``). Once it commits, each record it wrote is
-    pushed to the session's open viewers, as ``GET .../records`` returns it.
+    pushed to the session's open viewers, as ``GET .../records`` returns it without
+    ``tool_attachments``.
 
     A ``sagent`` journal is written only to the session's newest part or a new
     one: another process continued the session in a newer part, and an older one
@@ -159,6 +164,7 @@ async def append_session_records_route(
                 request,
                 session_id=session_id,
                 rows=[row for row in stored if row.idx in shown],
+                tool_attachments=False,
             ),
         )
     # After the store commits, so the policy is shown only records that are kept.
@@ -291,6 +297,7 @@ async def read_session_records_route(
     after_idx: int = -1,
     limit: int = DEFAULT_LIST_LIMIT,
     plaintext_only: bool = False,
+    tool_attachments: bool = True,
     asker: str | None = None,
     chat: UUID | None = None,
 ) -> ReadRecordsResponse:
@@ -302,7 +309,8 @@ async def read_session_records_route(
 
     ``plaintext_only`` skips the ciphertext splice, which is what a viewer
     wants -- only a replay needs the encrypted half, and it is the largest
-    thing on the row.
+    thing on the row. A viewer leaves out ``tool_attachments`` too: it shows an
+    image a tool read by its type and size alone.
 
     Args:
       session_id: AgentSession ID to read from.
@@ -313,6 +321,8 @@ async def read_session_records_route(
       after_idx: Exclusive lower bound on idx (cursor-based paging).
       limit: Max rows per page.
       plaintext_only: Omit ciphertext.
+      tool_attachments: Serve the bytes of what tools attached to their output;
+        without them each attachment's ``data`` is ``{"omitted_bytes": N}``.
       asker: The account the configured assistant reads for.
       chat: The conversation the configured assistant reads into.
 
@@ -345,7 +355,12 @@ async def read_session_records_route(
     )
     return ReadRecordsResponse(
         part=part,
-        records=await _served_records(request, session_id=session_id, rows=rows),
+        records=await _served_records(
+            request,
+            session_id=session_id,
+            rows=rows,
+            tool_attachments=tool_attachments,
+        ),
     )
 
 
@@ -417,6 +432,7 @@ async def download_session_route(
                     request,
                     session_id=session_id,
                     rows=page,
+                    tool_attachments=True,
                 )
             )
             if len(page) < MAX_LIST_LIMIT:
@@ -539,7 +555,12 @@ async def read_session_history_route(
         else (before_part, before_idx),
         limit=limit,
     )
-    served = await _served_records(request, session_id=session_id, rows=history.rows)
+    served = await _served_records(
+        request,
+        session_id=session_id,
+        rows=history.rows,
+        tool_attachments=True,
+    )
     # The rows come in part order, so each part's list is made in that order.
     parts: dict[int, list[RecordBody]] = {}
     for row, record in zip(history.rows, served, strict=True):
@@ -562,6 +583,7 @@ async def _served_records(
     *,
     session_id: UUID,
     rows: Sequence[SessionRecordRow],
+    tool_attachments: bool,
 ) -> list[RecordBody]:
     """Return ``rows`` as a client reads them, each naming whose line it is."""
     stamped = [_senders(row.payload) for row in rows]
@@ -579,7 +601,7 @@ async def _served_records(
                 assistant="" if assistant is None else assistant.email,
             )
     return [
-        _served(row).model_copy(
+        _served(row, tool_attachments=tool_attachments).model_copy(
             update={
                 "names": {
                     email: names[email.lower()]
@@ -630,13 +652,14 @@ _Extra = TypedDict(
 # A legacy tool-call row holds a retired record class's payload, and clients read
 # only the current ``ToolMessage`` shape, so each payload is converted on the way
 # out, to a reader and to a viewer alike. The stored row is not rewritten.
-def _served(row: SessionRecordRow) -> RecordBody:
+def _served(row: SessionRecordRow, *, tool_attachments: bool) -> RecordBody:
     """Return ``row`` as a client reads it, a legacy payload in the current shape."""
+    payload = served_payload(row.kind, row.payload)
     return RecordBody.of(
         replace(
             row,
             kind=served_kind(row.kind),
-            payload=served_payload(row.kind, row.payload),
+            payload=payload if tool_attachments else tool_attachments_omitted(payload),
         ),
     )
 

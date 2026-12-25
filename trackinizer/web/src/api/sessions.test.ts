@@ -57,7 +57,13 @@ test("a page of records names its part, the idx it follows, and asks for plainte
     [
       "GET",
       `/api/sessions/${ID}/records`,
-      { part: "-1", after_idx: "199", limit: "200", plaintext_only: "true" },
+      {
+        part: "-1",
+        after_idx: "199",
+        limit: "200",
+        plaintext_only: "true",
+        tool_attachments: "false",
+      },
     ],
   ]);
 });

@@ -605,7 +605,7 @@ session's agent process by the session or by routing name.
 GET    /api/sessions?days=N&limit=N
 POST   /api/sessions/start
 POST   /api/sessions/<uuid>/records
-GET    /api/sessions/<uuid>/records?part=N&after_idx=N&limit=N&plaintext_only=B&asker=EMAIL&chat=UUID
+GET    /api/sessions/<uuid>/records?part=N&after_idx=N&limit=N&plaintext_only=B&tool_attachments=B&asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/parts?asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/turns?limit=N&asker=EMAIL&chat=UUID
 GET    /api/sessions/<uuid>/history?of=lines|tasks&before_part=N&before_idx=N&limit=N&asker=EMAIL&chat=UUID
