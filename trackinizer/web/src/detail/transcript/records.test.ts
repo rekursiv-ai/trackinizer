@@ -1227,6 +1227,22 @@ test("py/object is dropped from what a tool call shows", () => {
   expect(JSON.stringify(view)).not.toContain("py/object");
 });
 
+test("a tool's attachment served as its size alone shows its type and that size", () => {
+  const read = record("ReadResult", {
+    "py/object": "ToolMessage",
+    state: "done",
+    stdout: [
+      {
+        "py/object": "Attachment",
+        mime_descriptor: "image/png",
+        data: { omitted_bytes: 7_800_000 },
+      },
+    ],
+    result: { "py/object": "ReadResult", path: "a.png" },
+  });
+  expect(recordView(read).attachments).toBe("1 attachment (image/png, 7.4 MB)");
+});
+
 test("an attachment chip sizes its py/b64 data", () => {
   const png = (b64: string) => ({
     "py/object": "Attachment",

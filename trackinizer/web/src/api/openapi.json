@@ -6268,7 +6268,7 @@
     "type": "object"
    },
    "RecordLine": {
-    "description": "A record the server has stored, as ``GET .../records`` returns it.",
+    "description": "A record the server has stored, as ``GET .../records`` returns it to a viewer.\n\nSo without the bytes of what a tool attached (``tool_attachments=false``).",
     "properties": {
      "part": {
       "title": "Part",
@@ -18932,7 +18932,7 @@
   },
   "/api/sessions/{session_id}/records": {
    "get": {
-    "description": "Read one page of a part's records.\n\n``after_idx`` is an EXCLUSIVE lower bound rather than an offset, so paging\nis stable while a capture is still appending: an offset would re-window\nevery time the part grew.\n\n``plaintext_only`` skips the ciphertext splice, which is what a viewer\nwants -- only a replay needs the encrypted half, and it is the largest\nthing on the row.\n\nArgs:\n  session_id: AgentSession ID to read from.\n  request: FastAPI request (carries auth and store).\n  identity: Authenticated reader.\n  part: Which file, as ``GET .../parts`` numbers it; ``-1`` holds turns\n    backfilled from the retired event log.\n  after_idx: Exclusive lower bound on idx (cursor-based paging).\n  limit: Max rows per page.\n  plaintext_only: Omit ciphertext.\n  asker: The account the configured assistant reads for.\n  chat: The conversation the configured assistant reads into.\n\nReturns:\n  result: ReadRecordsResponse with matching records.",
+    "description": "Read one page of a part's records.\n\n``after_idx`` is an EXCLUSIVE lower bound rather than an offset, so paging\nis stable while a capture is still appending: an offset would re-window\nevery time the part grew.\n\n``plaintext_only`` skips the ciphertext splice, which is what a viewer\nwants -- only a replay needs the encrypted half, and it is the largest\nthing on the row. A viewer leaves out ``tool_attachments`` too: it shows an\nimage a tool read by its type and size alone.\n\nArgs:\n  session_id: AgentSession ID to read from.\n  request: FastAPI request (carries auth and store).\n  identity: Authenticated reader.\n  part: Which file, as ``GET .../parts`` numbers it; ``-1`` holds turns\n    backfilled from the retired event log.\n  after_idx: Exclusive lower bound on idx (cursor-based paging).\n  limit: Max rows per page.\n  plaintext_only: Omit ciphertext.\n  tool_attachments: Serve the bytes of what tools attached to their output;\n    without them each attachment's ``data`` is ``{\"omitted_bytes\": N}``.\n  asker: The account the configured assistant reads for.\n  chat: The conversation the configured assistant reads into.\n\nReturns:\n  result: ReadRecordsResponse with matching records.",
     "operationId": "read_session_records_route_api_sessions__session_id__records_get",
     "parameters": [
      {
@@ -18982,6 +18982,16 @@
       "schema": {
        "default": false,
        "title": "Plaintext Only",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "tool_attachments",
+      "required": false,
+      "schema": {
+       "default": true,
+       "title": "Tool Attachments",
        "type": "boolean"
       }
      },
@@ -19044,7 +19054,7 @@
     "summary": "Read Session Records Route"
    },
    "post": {
-    "description": "Append one file's records, resolving its part server-side.\n\nThe manifest and the records are stored in one transaction, the manifest\nfirst: it assigns the part number the records are keyed by, and it bounds\nevery reader (``idx < records``). Once it commits, each record it wrote is\npushed to the session's open viewers, as ``GET .../records`` returns it.\n\nA ``sagent`` journal is written only to the session's newest part or a new\none: another process continued the session in a newer part, and an older one\nis refused with 409 ``stale_part``. So is a new part from an agent process\nonce one started later for its session has opened the newest: stopped while it\nstill restored the session, it would end the one started in its place.\n\nArgs:\n  session_id: AgentSession ID to append to.\n  request: FastAPI request (carries auth and store).\n  body: Records and manifest to append.\n  identity: Authenticated writer or viewer who opened this session.\n\nReturns:\n  result: AppendRecordsResponse with row counts.",
+    "description": "Append one file's records, resolving its part server-side.\n\nThe manifest and the records are stored in one transaction, the manifest\nfirst: it assigns the part number the records are keyed by, and it bounds\nevery reader (``idx < records``). Once it commits, each record it wrote is\npushed to the session's open viewers, as ``GET .../records`` returns it without\n``tool_attachments``.\n\nA ``sagent`` journal is written only to the session's newest part or a new\none: another process continued the session in a newer part, and an older one\nis refused with 409 ``stale_part``. So is a new part from an agent process\nonce one started later for its session has opened the newest: stopped while it\nstill restored the session, it would end the one started in its place.\n\nArgs:\n  session_id: AgentSession ID to append to.\n  request: FastAPI request (carries auth and store).\n  body: Records and manifest to append.\n  identity: Authenticated writer or viewer who opened this session.\n\nReturns:\n  result: AppendRecordsResponse with row counts.",
     "operationId": "append_session_records_route_api_sessions__session_id__records_post",
     "parameters": [
      {

@@ -1041,12 +1041,14 @@ function attachmentsChip(attachments: unknown): string {
   const each = plain(attachments);
   if (!Array.isArray(each) || each.length === 0) return "";
   const named = each.filter(isFields).map((attachment) => {
-    const data = isFields(attachment.data)
-      ? stringField(attachment.data, "py/b64")
-      : "";
+    const { data } = attachment;
+    const held = isFields(data) ? stringField(data, "py/b64") : "";
+    // A tool's comes as its size alone (`tool_attachments`).
     const size =
-      Math.floor((data.length * 3) / 4) -
-      (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+      isFields(data) && typeof data.omitted_bytes === "number"
+        ? data.omitted_bytes
+        : Math.floor((held.length * 3) / 4) -
+          (held.endsWith("==") ? 2 : held.endsWith("=") ? 1 : 0);
     return `${stringField(attachment, "mime_descriptor") || "file"}, ${bytes(size)}`;
   });
   return `${named.length} ${named.length === 1 ? "attachment" : "attachments"} (${named.join("; ")})`;

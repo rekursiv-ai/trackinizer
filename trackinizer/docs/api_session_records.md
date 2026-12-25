@@ -430,6 +430,7 @@ part            int    0        any part the listing names, -1 included; a
 after_idx       int    -1       EXCLUSIVE lower bound, not an offset
 limit           int    50       min 1; max 1000 else 400
 plaintext_only  bool   false    skip the ciphertext splice
+tool_attachments bool  true     false: size, not bytes, of tools' attachments
 
 parts: none
 ```
@@ -440,6 +441,12 @@ part grew.
 
 `plaintext_only` is what a VIEWER wants -- only a replay needs the encrypted
 half, and it is the largest thing on the row.
+
+`tool_attachments=false` is what a VIEWER wants too: an image a tool read is
+served as `"data": {"omitted_bytes": N}` in place of its bytes, in a tool
+call's `stdout` and in each record of a window's `history`. What a person
+attached to a line (`attachments`) is served whole. A record pushed on
+`GET .../lines` is served this way.
 
 A tool-call record is returned under its row's stored kind, with a `ToolMessage`
 payload even when the row is a legacy one (§3.1, §4.1).

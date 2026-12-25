@@ -62,6 +62,7 @@ from trackinizer.types.session_records import (
     sql_kinds,
     stored_kinds,
     stored_payload,
+    tool_attachments_omitted,
 )
 from trackinizer.types.streams import Stdout, TraxRecord
 
@@ -908,6 +909,70 @@ def test_a_tool_call_row_under_the_records_other_name_is_served_as_one() -> None
         assert served_payload(kind, current) == {**current, "py/object": name}
     # No tool call's row is one, whatever its payload.
     assert not legacy_tool_call("UserMessage", immutable(legacy))
+
+
+_PICTURE: Final = Attachment(mime_descriptor="image/png", data=b"\x89PNG-1")
+
+
+def test_omitting_a_tools_attachments_keeps_their_type_and_size() -> None:
+    read = ToolMessage(
+        call_id="c",
+        state="done",
+        stdout=("[image: a.png]", _PICTURE),
+        result=ReadResult(path="a.png"),
+    )
+    whole = stored_payload(read)
+    omitted = tool_attachments_omitted(whole)
+    assert omitted == immutable(
+        {
+            **whole,
+            "stdout": [
+                "[image: a.png]",
+                {
+                    "py/object": "Attachment",
+                    "mime_descriptor": "image/png",
+                    "data": {"omitted_bytes": 6},
+                },
+            ],
+        },
+    )
+    # Read back mutable, as a client's own payload may be, it is served the same.
+    assert tool_attachments_omitted(mutable(whole)) == omitted
+    # A window's start holds its history's records, their tools' attachments with them.
+    cleared = immutable({"py/object": "ContextClear", "history": [whole, "a line"]})
+    assert tool_attachments_omitted(cleared) == immutable(
+        {"py/object": "ContextClear", "history": [omitted, "a line"]},
+    )
+
+
+@pytest.mark.parametrize("size", [0, 1, 2, 3, 4])
+def test_an_omitted_attachment_counts_the_bytes_its_base64_held(size: int) -> None:
+    held = Attachment(mime_descriptor="image/gif", data=b"x" * size)
+    payload = stored_payload(ToolMessage(call_id="c", state="done", stdout=(held,)))
+    stdout = tool_attachments_omitted(payload)["stdout"]
+    assert isinstance(stdout, tuple)
+    data = from_plain(stdout[0], dict[str, object])["data"]
+    # Read as written: 3.0 equals 3, and a size is a whole number.
+    assert repr(data) == repr({"omitted_bytes": size})
+
+
+def test_omitting_a_tools_attachments_leaves_every_other_payload_as_it_is() -> None:
+    for record in (
+        # What a person attached to their line, which Chat draws.
+        UserMessage(content="look", attachments=(_PICTURE,)),
+        ToolMessage(call_id="c", state="done", stdout=("text", Splice())),
+    ):
+        payload = stored_payload(record)
+        assert tool_attachments_omitted(payload) is payload
+    # A client writes its payloads, and one that is no record of ours is still served.
+    odd: tuple[dict[str, object], ...] = (
+        {"stdout": "text"},
+        {"stdout": [{"py/object": "Attachment"}, 3]},
+        {},
+    )
+    for each in odd:
+        payload = immutable(each)
+        assert tool_attachments_omitted(payload) == payload
 
 
 if __name__ == "__main__":

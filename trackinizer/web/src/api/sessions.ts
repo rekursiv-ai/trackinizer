@@ -46,7 +46,8 @@ export async function listSessionParts(
  * `afterIdx` is an exclusive bound, not an offset, so pages stay stable while
  * a capture is still appending. A page shorter than `limit` is the part's end.
  * It asks for `plaintext_only`: sealed reasoning is base64 with nothing to read,
- * and the largest thing on a row; only a replay needs it.
+ * and the largest thing on a row; only a replay needs it. Nor does it ask for `tool_attachments`: an image a tool
+ * read shows by its type and size (`attachmentsChip`), and hundreds of them made one chat's pages 472 MB.
  */
 export async function readSessionRecords(
   sessionId: string,
@@ -57,7 +58,13 @@ export async function readSessionRecords(
     client.GET("/api/sessions/{session_id}/records", {
       params: {
         path: { session_id: sessionId },
-        query: { part, after_idx: afterIdx, limit, plaintext_only: true },
+        query: {
+          part,
+          after_idx: afterIdx,
+          limit,
+          plaintext_only: true,
+          tool_attachments: false,
+        },
       },
       signal,
     }),

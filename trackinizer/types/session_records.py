@@ -52,6 +52,7 @@ from trackinizer.sagent.journal.types import (
     AgentMessage,
     AgentSpawnResult,
     AssistantMessage,
+    Attachment,
     BashResult,
     ContextCompaction,
     ContextState,
@@ -225,6 +226,36 @@ def served_payload(
     # one such row; its ``text`` column is still shown.
     except (TypeError, ValueError):
         return payload
+
+
+# Only a tool's: an ``Attachment`` a person sent rides in ``attachments``, and Chat
+# draws it. Both places a tool's can lie are named rather than the whole tree walked:
+# a page is a thousand payloads.
+def tool_attachments_omitted(
+    payload: Mapping[str, PlainTree],
+) -> Mapping[str, PlainTree]:
+    """Return a served payload with its tools' attachments' bytes left out.
+
+    An image a tool read is most of what a session's page weighs, and a viewer shows
+    only its type and size: ``data`` is ``{"omitted_bytes": N}`` in place of the bytes.
+    A replay needs them, so nothing stored is read back this way.
+
+    Args:
+      payload: The payload, as :func:`served_payload` returns it.
+
+    Returns:
+      omitted: The payload with each ``Attachment`` of its ``stdout``, and of each
+        record's in its ``history``, sized; the same ``payload`` when it has none.
+
+    """
+    changed: dict[str, PlainTree] = {}
+    for key, omit in (("stdout", _attachment_omitted), ("history", _record_omitted)):
+        items = payload.get(key)
+        if isinstance(items, Sequence) and not isinstance(items, str):
+            kept = tuple(omit(item) for item in items)
+            if kept != tuple(items):
+                changed[key] = kept
+    return immutable({**payload, **changed}) if changed else payload
 
 
 # The tag alone does not prove the current shape. A legacy placeholder row is tagged
@@ -598,3 +629,25 @@ def _renamed_tags(tree: PlainTree) -> PlainTree:
     if isinstance(tree, Sequence) and not isinstance(tree, str):
         return tuple(_renamed_tags(item) for item in tree)
     return tree
+
+
+def _record_omitted(item: PlainTree) -> PlainTree:
+    """Return ``item``, a record a window's history holds, its attachments sized."""
+    return tool_attachments_omitted(item) if isinstance(item, Mapping) else item
+
+
+def _attachment_omitted(item: PlainTree) -> PlainTree:
+    """Return ``item``, one item of a tool's output, sized when it is an attachment."""
+    if isinstance(item, Mapping) and item.get("py/object") == Attachment.__name__:
+        return _attachment_sized(item)
+    return item
+
+
+def _attachment_sized(attachment: Mapping[str, PlainTree]) -> Mapping[str, PlainTree]:
+    """Return ``attachment`` with its size for its bytes; itself when it holds none."""
+    data = attachment.get("data")
+    held = data.get("py/b64") if isinstance(data, Mapping) else None
+    if not isinstance(held, str):
+        return attachment
+    size = len(held) * 3 // 4 - held.count("=")
+    return immutable({**attachment, "data": {"omitted_bytes": size}})

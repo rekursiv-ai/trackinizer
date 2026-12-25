@@ -432,7 +432,10 @@ class SettingsLine(BaseModel):
 
 
 class RecordLine(BaseModel):
-    """A record the server has stored, as ``GET .../records`` returns it."""
+    """A record the server has stored, as ``GET .../records`` returns it to a viewer.
+
+    So without the bytes of what a tool attached (``tool_attachments=false``).
+    """
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
