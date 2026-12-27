@@ -10,7 +10,7 @@ audited ``marginal_cost`` emit on :class:`_CascadeAuditMixin`.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 from uuid import UUID
 
 import json
@@ -47,15 +47,16 @@ if TYPE_CHECKING:
 __all__ = ["_EditMixin"]
 
 
-def _snapshot_field(
-    column: str,
-    value: object,
-    *,
-    prefix: Literal["old_", "new_"],
-) -> Snapshot:
+_UNGUARDED: Final = object()
+"""``_set_field``'s ``expected`` for a blind set, which overwrites any stored value.
+A value of its own, since ``None`` expects the column to be unset."""
+
+
+# ``Snapshot.from_row`` reads a ``change_log`` row, whose columns name a side; the
+# Snapshot keeps no side, so either prefix builds the same one.
+def _snapshot_field(column: str, value: object) -> Snapshot:
     """Build a typed snapshot containing one dynamically selected field."""
-    row: dict[str, object] = {prefix + column: value}
-    return Snapshot.from_row(row, prefix=prefix)
+    return Snapshot.from_row({"new_" + column: value}, prefix="new_")
 
 
 class _EditMixin(_CascadeAuditMixin):
@@ -241,6 +242,49 @@ class _EditMixin(_CascadeAuditMixin):
             reason=reason,
         )
 
+    async def transition_description(
+        self,
+        target_id: UUID,
+        *,
+        expected_from: str | None,
+        to: str | None,
+        api_key_id: UUID | None = None,
+        actor: Inquiry.Actor,
+        reason: str = "",
+    ) -> UUID | None:
+        """Compare-and-set description: refuse if current != ``expected_from``.
+
+        An editor saves the whole text, so two people editing one description
+        would otherwise each erase the other's edit. Holding the row lock across
+        the read of ``description`` and the UPDATE makes the second writer get a
+        :class:`ConflictError`; it reads again and decides.
+
+        Args:
+          target_id: ID of the row to edit.
+          expected_from: The text editing began from, compared exactly; ``None``
+            when the description must be unset, which blank text also is.
+          to: The new text; ``None`` or blank text clears it.
+          api_key_id: ID of the API key used for this edit, if any.
+          actor: Identifier of the user making this edit.
+          reason: Optional audit context, stored on the change log entry.
+
+        Returns:
+          change_id: Audit change identifier, or ``None`` for a no-op.
+
+        Raises:
+          ConflictError: The current description differs from ``expected_from``.
+
+        """
+        return await self._set_field(
+            target_id,
+            to,
+            column="description",
+            expected=empty_optional_to_none(expected_from),
+            api_key_id=api_key_id,
+            actor=actor,
+            reason=reason,
+        )
+
     # The single mutation pipeline that every ``set_X`` setter delegates into. Replaces
     # 15 hand-written copies of the same five-step recipe -- previously every setter
     # independently composed the lock, the dedup, the optional validator, the
@@ -254,6 +298,7 @@ class _EditMixin(_CascadeAuditMixin):
         value: object,
         *,
         column: str,
+        expected: object = _UNGUARDED,
         api_key_id: UUID | None,
         actor: Inquiry.Actor,
         reason: str = "",
@@ -263,13 +308,12 @@ class _EditMixin(_CascadeAuditMixin):
         if spec.immutable:
             raise ConflictError(
                 f"{column!r} is immutable; correct by supersession "
-                "(submit a fresh row), not in-place edit",
+                "(submit a fresh row), not in-place edit",  # pragma: no mutate[diagnostic-text] -- Clients display this 409 detail; no production code matches its wording.
             )
         hooks = RUNTIME_HOOKS.get(column, NO_HOOKS)
-        expected = (
-            cast(frozenset[Inquiry.InquiryKind], spec.applies_to_inquiry_kinds)
-            if spec.applies_to_inquiry_kinds is not None
-            else None
+        kinds = cast(
+            frozenset[Inquiry.InquiryKind] | None,
+            spec.applies_to_inquiry_kinds,
         )
         # Unset is one encoding: SQL NULL. Collapse the *normalized* value --
         # the normalizer (``canonical_strs``) drops blanks, so a non-empty
@@ -286,16 +330,10 @@ class _EditMixin(_CascadeAuditMixin):
         # wire-layer validation reject ``""`` before it reaches here, so no
         # runtime guard is added for an input the type system already forbids.
         collapsible = not spec.required and spec.min_items == 0
-        if value is None:
-            new_value = None
-            storage_value = None
-        else:
-            new_value = hooks.normalize(value)
-            if collapsible and empty_optional_to_none(new_value) is None:
-                new_value = None
-                storage_value = None
-            else:
-                storage_value = hooks.encode(new_value)
+        new_value = None if value is None else hooks.normalize(value)
+        if collapsible:
+            new_value = empty_optional_to_none(new_value)
+        storage_value = hooks.encode(new_value)
         async with notify_after_commit(), self.engine.acquire() as conn, tx(conn):
             replay = await self._replay_field_change(
                 conn,
@@ -314,12 +352,7 @@ class _EditMixin(_CascadeAuditMixin):
                         account=from_plain(new_value, str),
                     ),
                 )
-            row = await self._read_field(
-                conn,
-                target_id,
-                column,
-                expected_kinds=expected,
-            )
+            row = await self._read_field(conn, target_id, column, expected_kinds=kinds)
             replay = await self._replay_field_change(
                 conn,
                 target_id,
@@ -329,6 +362,18 @@ class _EditMixin(_CascadeAuditMixin):
             if replay is not None:
                 return replay
             old_value = hooks.decode_old(row[column])
+            # After both replay probes: a resend of a write that landed finds its own
+            # value stored, so a guard checked first would refuse it. ``expected`` is
+            # as the column stores it, unset as ``None``; a create stores blank text
+            # as given, which is unset too. A description runs to megabytes, so the
+            # refusal does not quote the values.
+            if expected is not _UNGUARDED and expected != (
+                empty_optional_to_none(old_value) if collapsible else old_value
+            ):
+                raise ConflictError(
+                    f"{column} transition rejected: "
+                    f"the {column} changed since it was read",
+                )
             if old_value == new_value:
                 return None
             if hooks.validate is not None:
@@ -358,8 +403,8 @@ class _EditMixin(_CascadeAuditMixin):
                 target_id,
                 cast(Inquiry.InquiryKind, row["kind"]),
                 cast(Change.Kind, column),
-                _snapshot_field(column, old_value, prefix="old_"),
-                new=_snapshot_field(column, new_value, prefix="new_"),
+                _snapshot_field(column, old_value),
+                new=_snapshot_field(column, new_value),
                 api_key_id=api_key_id,
                 actor=actor,
                 reason=reason,
@@ -1205,10 +1250,9 @@ class _EditMixin(_CascadeAuditMixin):
         """Atomic add/remove on a list column, on an already-open transaction."""
         spec = COLUMN_SPECS[column]
         hooks = RUNTIME_HOOKS.get(column, NO_HOOKS)
-        expected = (
-            cast(frozenset[Inquiry.InquiryKind], spec.applies_to_inquiry_kinds)
-            if spec.applies_to_inquiry_kinds is not None
-            else None
+        expected = cast(
+            frozenset[Inquiry.InquiryKind] | None,
+            spec.applies_to_inquiry_kinds,
         )
         replay = await self._replay_field_change(
             conn,
@@ -1272,17 +1316,10 @@ class _EditMixin(_CascadeAuditMixin):
             else:
                 remainder = tuple(x for x in working if x != normalized_item)
             new_value = (
-                remainder
-                if COLUMN_SPECS[column].min_items > 0
-                else empty_optional_to_none(remainder)
+                remainder if spec.min_items > 0 else empty_optional_to_none(remainder)
             )
         try:
-            await self._update_field(
-                conn,
-                target_id,
-                column,
-                None if new_value is None else hooks.encode(new_value),
-            )
+            await self._update_field(conn, target_id, column, hooks.encode(new_value))
         except asyncpg.CheckViolationError as exc:
             raise ConflictError("This value is not valid for this record.") from exc
         extra_subs = (
@@ -1295,11 +1332,8 @@ class _EditMixin(_CascadeAuditMixin):
             target_id,
             cast(Inquiry.InquiryKind, row["kind"]),
             cast(Change.Kind, column),
-            # ``cast(Any, {...})`` because the kwargs spread can't be statically
-            # matched against Snapshot's per-field types (the column name is only
-            # known at runtime).
-            _snapshot_field(column, old_snapshot, prefix="old_"),
-            new=_snapshot_field(column, new_value, prefix="new_"),
+            _snapshot_field(column, old_snapshot),
+            new=_snapshot_field(column, new_value),
             api_key_id=api_key_id,
             actor=actor,
             reason=reason,

@@ -668,6 +668,13 @@ class Preferences(_Strict):
             "requests that are merged or closed."
         ),
     )
+    description_editor: Literal["rich", "markdown"] = Field(
+        default="rich",
+        description=(
+            "How a description opens for editing: as rich text, or as its Markdown "
+            "source. The editor's own switch sets it."
+        ),
+    )
     stars: Annotated[list[_Id], Field(max_length=2_000)] = Field(
         default=list[_Id](),
         description="The inquiries you starred, by id: your bookmarks, never a label.",

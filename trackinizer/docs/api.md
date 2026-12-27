@@ -1787,6 +1787,7 @@ request commits many items.
   "value": <field_value>,
   "actor": "<actor>",
   "reason": "<text>",
+  "mode": "set" | "cas",
   "expected": <expected_value>
 }
 ```
@@ -1794,11 +1795,13 @@ request commits many items.
 ```
 actor   optional Agent label;
 reason  optional; default is empty string
+mode    optional; default is "set"; "cas" requires expected, "set" forbids it
 ```
 
 ```
-expected only valid for PUT owner, status, judgement, and app.
+expected only valid for PUT owner, status, description, judgement, and app.
 expected for app is the whole object read before; null when unset.
+expected for description is the whole text read before; null when unset.
 expected omitted means blind overwrite.
 expected mismatch returns 409.
 expected on any other field returns 400.

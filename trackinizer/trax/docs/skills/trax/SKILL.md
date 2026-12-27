@@ -202,6 +202,24 @@ trax issue title to "Clear title" description to @body.md
 trax issue title to "Clear title" description to @<(printf '%s\n' '# Body')
 ```
 
+### Markdown bodies
+
+A `description` is Markdown, and people edit it as rich text. The editor keeps
+a block nobody touched byte for byte and rewrites a block someone edits, so
+write a body the editor reads as you meant it:
+
+1. Pass a body with `description to -` or `to @file`. Never escape line breaks.
+2. Headings `#`; bullets `-`; numbers `1.`; fenced code with backticks.
+3. A list is all tight or all blank-line-separated.
+4. Every table row has as many cells as the header.
+5. Paths, commands, SQL and anything holding `*`, `_`, `~`, `[` or `<` go in
+   backticks.
+6. Inline code and emphasis stay on one line.
+7. A list item's text does not start with `-`, `+` or `*`.
+8. Never raw HTML. A placeholder such as `<id>` goes in backticks.
+
+### Edges
+
 Every edge is stored child -> parent (`from` = younger/dependent, `to` = older
 parent), and there are exactly seven stored kinds: `narrows`, `requires`,
 `produced_by`, `supersedes`, `proves`, `favors`, `cites_paper`. The CLI offers

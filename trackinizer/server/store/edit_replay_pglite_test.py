@@ -467,7 +467,15 @@ async def test_list_mutation_drifted_retry_replays_before_reference_validation(
     assert replay == key
 
 
-_KEYED_EDITS = ("title", "priority", "owner", "judgement", "app", "label")
+_KEYED_EDITS = (
+    "title",
+    "priority",
+    "description",
+    "owner",
+    "judgement",
+    "app",
+    "label",
+)
 
 
 async def _keyed_edit(
@@ -490,6 +498,13 @@ async def _keyed_edit(
     edits: dict[str, Callable[[], Awaitable[uuid.UUID | None]]] = {
         "title": partial(store.set_title, task, "Task: renamed", actor="scientist1"),
         "priority": partial(store.set_priority, task, 3, actor="scientist1"),
+        "description": partial(
+            store.transition_description,
+            task,
+            expected_from=None,
+            to="Spec arm 42.",
+            actor="scientist1",
+        ),
         "owner": partial(
             store.transition_owner,
             task,

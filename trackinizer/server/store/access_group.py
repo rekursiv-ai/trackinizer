@@ -7,7 +7,7 @@ the change log as a submit or a field edit does; no route reaches the controls.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from trackinizer.server.primitives import insert_inquiry
@@ -25,13 +25,6 @@ if TYPE_CHECKING:
 
 
 __all__ = ["insert_access_group", "set_access_group_controls"]
-
-
-_CONTROLS: Final[tuple[Change.Kind, ...]] = (
-    "accessgroup_read_group",
-    "accessgroup_write_group",
-)
-"""The audited control columns, each its own change kind."""
 
 
 async def insert_access_group(
@@ -126,7 +119,11 @@ async def set_access_group_controls(
             f"inquiry {group_id} is a {row['kind']}, not an AccessGroup",
         )
     changes: list[UUID] = []
-    for column, value in zip(_CONTROLS, (read_group, write_group), strict=True):
+    controls: tuple[tuple[Change.Kind, UUID], ...] = (
+        ("accessgroup_read_group", read_group),
+        ("accessgroup_write_group", write_group),
+    )
+    for column, value in controls:
         before = row[column]
         if before == value:
             continue
@@ -144,8 +141,8 @@ async def set_access_group_controls(
                 conn,
                 group_id,
                 kind=column,
-                old=_snapshot_field(column, before, prefix="old_"),
-                new=_snapshot_field(column, value, prefix="new_"),
+                old=_snapshot_field(column, before),
+                new=_snapshot_field(column, value),
                 actor=actor,
                 api_key_id=api_key_id,
             ),

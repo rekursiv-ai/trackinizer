@@ -90,6 +90,7 @@ _DEFAULTS: dict[str, object] = {
     "automerge": False,
     "watcher": True,
     "hide_closed_pulls": True,
+    "description_editor": "rich",
     "stars": [],
     "views": [],
     "console_views": [],

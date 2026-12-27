@@ -566,6 +566,7 @@ class TestProfile:
             "automerge": False,
             "watcher": True,
             "hide_closed_pulls": True,
+            "description_editor": "rich",
             **_EMPTY_USER_DATA,
         }
 
@@ -759,6 +760,7 @@ class TestPreferences:
             "automerge": False,
             "watcher": True,
             "hide_closed_pulls": True,
+            "description_editor": "rich",
             **_EMPTY_USER_DATA,
         }
         call = engine.conn.fetchrow.call_args

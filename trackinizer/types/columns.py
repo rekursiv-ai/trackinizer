@@ -108,7 +108,8 @@ class ColumnSpec(Mapping[str, "ColumnSpec"]):
 
     compare_and_set: bool = False
     """``PUT`` accepts a compare-and-set ``expected`` guard (owner, status,
-    judgement, app). The route rejects ``expected`` on any other column."""
+    description, judgement, app), which ``Store.transition_<column>`` checks.
+    The route rejects ``expected`` on any other column."""
 
     list_verb_stem: str = ""
     """Singular stem for a list column's atomic Store methods, e.g.

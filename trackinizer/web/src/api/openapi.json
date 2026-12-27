@@ -5470,6 +5470,16 @@
       "type": "string",
       "x-setting": true
      },
+     "description_editor": {
+      "default": "rich",
+      "description": "How a description opens for editing: as rich text, or as its Markdown source. The editor's own switch sets it.",
+      "enum": [
+       "rich",
+       "markdown"
+      ],
+      "title": "Description Editor",
+      "type": "string"
+     },
      "dismissed": {
       "default": [],
       "description": "The notes you dismissed, by key: each stays hidden wherever it would show.",

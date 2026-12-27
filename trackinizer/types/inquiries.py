@@ -272,8 +272,13 @@ class Inquiry:
     emits the change_log mirror columns and populated-iff CHECKs.
     """
 
-    description: str | None = field(default=None, metadata=ColumnSpec(sql_type="TEXT"))
-    """Optional long-form detail; empty when the title says enough."""
+    description: str | None = field(
+        default=None,
+        metadata=ColumnSpec(sql_type="TEXT", compare_and_set=True),
+    )
+    """Optional long-form detail, as Markdown; empty when the title says enough.
+    An editor that began from the text it read compares and sets
+    (``Store.transition_description``), so it never saves over a newer text."""
 
     labels: tuple[str, ...] | None = field(
         default=None,

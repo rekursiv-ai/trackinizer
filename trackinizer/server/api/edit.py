@@ -38,7 +38,6 @@ from trackinizer.server.api.session_access import (
 )
 from trackinizer.server.auth import AuthIdentity, assert_account_active, require_role
 from trackinizer.types.cost import Cost
-from trackinizer.types.inquiries import Belief, Inquiry
 from trackinizer.wire.bodies import ActorMixin, FieldMutation, FieldOp, FieldSet
 from trackinizer.wire.json_types import (  # noqa: TC001 -- Handler return type resolved by FastAPI at request time.
     MutableJSON,
@@ -289,49 +288,25 @@ async def _run_compare_and_set(
             status_code=400,
             detail=f"expected is not valid for field {route.column!r}",
         )
-    actor = _audit_actor(body, identity)
-    if route.column == "owner":
-        return await store.transition_owner(
-            target_id,
-            expected_from=cast(Inquiry.Actor | None, body.expected),
-            to=cast(Inquiry.Actor | None, body.value),
-            api_key_id=identity.api_key_id,
-            actor=actor,
-            reason=body.reason,
-        )
-    if route.column == "status":
-        return await store.transition_status(
-            target_id,
-            expected_from=cast(Inquiry.Status, body.expected),
-            to=cast(Inquiry.Status, body.value),
-            api_key_id=identity.api_key_id,
-            actor=actor,
-            reason=body.reason,
-        )
-    if route.column == "judgement":
-        return await store.transition_judgement(
-            target_id,
-            expected_from=cast(Belief.Judgement | None, body.expected),
-            to=cast(Belief.Judgement | None, body.value),
-            api_key_id=identity.api_key_id,
-            actor=actor,
-            reason=body.reason,
-        )
-    if route.column == "app":
-        return await store.transition_app(
-            target_id,
-            expected_from=cast(dict[str, object] | None, body.expected),
-            to=cast(dict[str, object] | None, body.value),
-            api_key_id=identity.api_key_id,
-            actor=actor,
-            reason=body.reason,
-        )
+    transition = cast(
+        _TransitionMethod | None,
+        getattr(store, f"transition_{route.column}", None),
+    )
     # ``compare_and_set`` gated entry above, but each CAS column needs its own
-    # named transition method; a new CAS column without a branch here would
-    # silently route to the wrong field. Fail loudly instead.
-    raise HTTPException(
-        status_code=500,
-        detail=f"no compare-and-set transition wired for field {route.column!r}",
+    # ``Store.transition_<column>``; a new CAS column without one must fail
+    # loudly, never fall back to a blind set.
+    if transition is None:
+        raise HTTPException(
+            status_code=500,
+            detail=f"no compare-and-set transition wired for field {route.column!r}",
+        )
+    return await transition(
+        target_id,
+        expected_from=body.expected,
+        to=body.value,
+        api_key_id=identity.api_key_id,
+        actor=_audit_actor(body, identity),
+        reason=body.reason,
     )
 
 
@@ -340,3 +315,4 @@ _register_inquiry_field_routes()
 
 _SetterMethod = Callable[..., Awaitable["uuid.UUID | None"]]
 _ElementMethod = Callable[..., Awaitable["uuid.UUID | None"]]
+_TransitionMethod = Callable[..., Awaitable["uuid.UUID | None"]]

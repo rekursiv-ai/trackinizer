@@ -53,7 +53,8 @@ _Encoder = Callable[[object], object]
 """Transform a normalized Python value into the form ``UPDATE`` accepts.
 
 Used for list columns where the Python value is a tuple but storage
-wants a plain list asyncpg can bind to the array column.
+wants a plain list asyncpg can bind to the array column. It maps ``None``
+to ``None``: the Store hands it an unset value too, which stores as NULL.
 """
 
 _Decoder = Callable[[object], object]
