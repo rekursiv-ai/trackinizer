@@ -298,6 +298,10 @@ class TestCoverageStoreEdits:
             ("set_description", "description", "old", "", None, "Issue"),
             ("set_labels", "labels", ["old"], [], None, "Issue"),
             ("set_judgement", "belief_judgement", "proven", None, None, "Belief"),
+            # A ``min_items`` column never collapses: a value that normalizes to
+            # nothing reaches the database's CHECK as the empty array it is.
+            ("set_issue_kind", "issue_kind", ["bug"], ["  "], [], "Issue"),
+            ("set_issue_kind", "issue_kind", ["bug"], None, None, "Issue"),
         ],
     )
     async def test_null_edit_storage_contracts(
@@ -856,11 +860,17 @@ class TestNoOpAndRefusedEdits:
     @pytest.mark.asyncio
     async def test_a_column_of_another_kind_is_refused(self) -> None:
         conn = make_conn()
-        set_field_row(conn, {"issue_priority": None, "kind": "Belief"})
+        set_field_row(
+            conn,
+            {"issue_priority": None, "issue_kind": None, "kind": "Belief"},
+        )
         store, _engine = make_store(conn)
 
         with pytest.raises(ConflictError, match=r"is a Belief; issue_priority is only"):
             await store.set_priority(new_uuid(), 2, actor="alice")
+        with pytest.raises(ConflictError, match=r"is a Belief; issue_kind is only"):
+            await store.add_issue_kind(new_uuid(), "bug", actor="alice")
+        assert not [s for s in executed_sql(conn) if "UPDATE inquiries" in s]
 
     @pytest.mark.asyncio
     async def test_an_immutable_column_is_refused_at_both_write_paths(self) -> None:
@@ -906,6 +916,16 @@ class TestNoOpAndRefusedEdits:
                 *policy.of("validate"),
             )
         )
+        # Both run on the write's connection, in its transaction: the lock before
+        # the row is read, the validation after the account moved.
+        sent_before_lock, sent_before_validation = policy.sent
+        assert sent_before_lock == ["BEGIN"]
+        assert [s for s in sent_before_validation if "UPDATE inquiries" in s] == [
+            (
+                "UPDATE inquiries SET account = $1, modified = clock_timestamp() "
+                "WHERE id = $2"
+            ),
+        ]
 
     @pytest.mark.asyncio
     async def test_a_blank_claimant_is_refused_before_any_read(self) -> None:

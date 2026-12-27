@@ -47,11 +47,16 @@ async def test_controls_refuse_missing_and_wrong_kind(*, missing: bool) -> None:
     conn = make_conn()
     set_field_row(conn, None if missing else {"kind": "Issue"})
     store, _ = make_store(conn)
+    group = new_uuid()
     async with store.engine.acquire() as held:
-        with pytest.raises(NotFoundError if missing else ConflictError):
+        # Either refusal names the row it is about.
+        with pytest.raises(
+            NotFoundError if missing else ConflictError,
+            match=str(group),
+        ):
             await set_access_group_controls(
                 held,
-                new_uuid(),
+                group,
                 read_group=new_uuid(),
                 write_group=new_uuid(),
                 actor="ada",
@@ -60,19 +65,20 @@ async def test_controls_refuse_missing_and_wrong_kind(*, missing: bool) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("move_write", [False, True])
-async def test_only_moved_controls_are_audited_in_read_write_order(
-    *,
-    move_write: bool,
+@pytest.mark.parametrize("moved", [("read",), ("write",), ("read", "write")])
+async def test_only_moved_controls_are_written_and_audited_in_read_write_order(
+    moved: tuple[str, ...],
 ) -> None:
     conn = make_conn()
-    group, old_reader, old_writer, reader, writer = (new_uuid() for _ in range(5))
+    group, key = new_uuid(), new_uuid()
+    before = {"read": new_uuid(), "write": new_uuid()}
+    after = {side: new_uuid() if side in moved else before[side] for side in before}
     set_field_row(
         conn,
         {
             "kind": "AccessGroup",
-            "accessgroup_read_group": old_reader,
-            "accessgroup_write_group": old_writer,
+            "accessgroup_read_group": before["read"],
+            "accessgroup_write_group": before["write"],
         },
     )
     store, _ = make_store(conn)
@@ -80,27 +86,46 @@ async def test_only_moved_controls_are_audited_in_read_write_order(
         changed = await set_access_group_controls(
             held,
             group,
-            read_group=reader,
-            write_group=writer if move_write else old_writer,
+            read_group=after["read"],
+            write_group=after["write"],
             actor="ada",
+            api_key_id=key,
         )
-    audits = [c for c in conn.execute.call_args_list if "change_log" in str(c.args[0])]
-    assert changed == tuple(c.args[1] for c in audits)
-    assert [c.args[6] for c in audits] == (
-        ["accessgroup_read_group", "accessgroup_write_group"]
-        if move_write
-        else ["accessgroup_read_group"]
+    assert conn.fetchrow.call_args_list[0].args == (
+        (
+            "SELECT kind, accessgroup_read_group, accessgroup_write_group "
+            "FROM inquiries WHERE id = $1 FOR UPDATE"
+        ),
+        group,
     )
-    for audit, before, after in zip(
-        audits,
-        (old_reader, old_writer),
-        (reader, writer),
-        strict=False,
-    ):
+    audits = [c for c in conn.execute.call_args_list if "change_log" in str(c.args[0])]
+    statements = {
+        "read": (
+            "UPDATE inquiries SET accessgroup_read_group = $1, "
+            "modified = clock_timestamp() WHERE id = $2"
+        ),
+        "write": (
+            "UPDATE inquiries SET accessgroup_write_group = $1, "
+            "modified = clock_timestamp() WHERE id = $2"
+        ),
+    }
+    assert [c.args for c in conn.execute.call_args_list if c not in audits] == [
+        (statements[side], after[side], group) for side in moved
+    ]
+    assert changed == tuple(c.args[1] for c in audits)
+    for audit, side in zip(audits, moved, strict=True):
         columns = str(audit.args[0]).split("(", 1)[1].split(")", 1)[0].split(", ")
         logged = dict(zip(columns, audit.args[1:], strict=True))
-        assert logged[f"old_{audit.args[6]}"] == before
-        assert logged[f"new_{audit.args[6]}"] == after
+        audited = {
+            "api_key_id": key,
+            "actor": "ada",
+            "subject_id": group,
+            "subject_kind": "AccessGroup",
+            "kind": f"accessgroup_{side}_group",
+            f"old_accessgroup_{side}_group": before[side],
+            f"new_accessgroup_{side}_group": after[side],
+        }
+        assert {name: logged[name] for name in audited} == audited
 
 
 @pytest.mark.asyncio

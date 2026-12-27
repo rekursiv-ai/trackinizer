@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import uuid
+
 from treekle import from_plain
 
 import pytest
@@ -135,6 +137,53 @@ async def test_an_apps_compare_and_set_refuses_a_stale_expectation(
     assert after_stale == corrected
     assert fresh.status_code == 200, fresh.text
     assert await _row_app(client, experiment_id) == merged
+
+
+async def test_a_descriptions_cas_refuses_a_stale_text_and_replays_its_key(
+    pglite_route_client: _Client,
+) -> None:
+    client, store = pglite_route_client
+    await seed_accounts(store)
+    posted = await client.post("/api/inquiries/issue", json={"title": "plan"})
+    issue_id = from_plain(posted.json(), dict[str, str])["id"]
+    path = f"/api/inquiries/{issue_id}/description"
+    key = str(uuid.uuid4())
+    began = "# Plan\n"
+    first_body = {"value": began, "mode": "cas", "expected": None}
+
+    first = await client.put(path, json=first_body, headers={"Idempotency-Key": key})
+    # The same request again: its ``expected`` is stale now, and it answers its change.
+    replayed = await client.put(path, json=first_body, headers={"Idempotency-Key": key})
+    stale = await client.put(
+        path,
+        json={"value": "theirs", "mode": "cas", "expected": None},
+    )
+    same = await client.put(
+        path,
+        json={"value": began, "mode": "cas", "expected": began},
+    )
+    edited = began + "\nMore.\n"
+    fresh = await client.put(
+        path,
+        json={"value": edited, "mode": "cas", "expected": began},
+    )
+
+    assert first.status_code == 200, first.text
+    assert first.json() == replayed.json() == {"id": issue_id, "change_id": key}
+    assert (stale.status_code, from_plain(stale.json(), dict[str, str])) == (
+        409,
+        {
+            "detail": (
+                "description transition rejected: "
+                "the description changed since it was read"
+            ),
+            "code": "conflict",
+        },
+    )
+    assert same.json() == {"id": issue_id, "change_id": None}
+    assert fresh.status_code == 200, fresh.text
+    one = await client.get(f"/api/inquiries/{issue_id}")
+    assert from_plain(one.json(), dict[str, object])["description"] == edited
 
 
 async def _row_with(

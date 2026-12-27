@@ -130,4 +130,5 @@ explicitly.
 | Listing symptoms only | Explain the invariant or contract being violated |
 | No recurrence guard | Add the test or check that would have caught it |
 | Shell-escaped multi-line issue bodies | Use `trax issue ... description to @path` or `description to -` with a heredoc, not raw shell escaping |
+| Markdown the rich-text editor misreads or rewrites | Follow "Markdown bodies" in `../SKILL.md` |
 | Hiding uncertainty | Put uncertainty under `Question` or `Discussion` |

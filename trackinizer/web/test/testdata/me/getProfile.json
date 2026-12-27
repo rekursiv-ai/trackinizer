@@ -45,6 +45,7 @@
         "console_views": [],
         "create_draft": null,
         "default_host": "",
+        "description_editor": "rich",
         "dismissed": [],
         "display_text_sizes": {},
         "drafts": {},

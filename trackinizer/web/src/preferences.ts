@@ -55,6 +55,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   automerge: false,
   watcher: true,
   hide_closed_pulls: true,
+  description_editor: "rich",
   stars: [],
   views: [],
   console_views: [],

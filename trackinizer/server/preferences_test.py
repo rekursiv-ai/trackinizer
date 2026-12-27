@@ -76,6 +76,7 @@ _DEFAULTS: dict[str, JsonValue] = {
     "automerge": False,
     "watcher": True,
     "hide_closed_pulls": True,
+    "description_editor": "rich",
     "stars": [],
     "views": [],
     "console_views": [],
@@ -503,6 +504,24 @@ def test_automerge_is_off_until_the_user_or_their_agent_turns_it_on() -> None:
     assert Preferences.model_json_schema()["properties"]["automerge"]["x-setting"]
 
 
+@pytest.mark.parametrize("editor", ["rich", "markdown"])
+def test_a_description_opens_in_rich_text_until_the_user_picks_markdown(
+    editor: str,
+) -> None:
+    assert stored_preferences(None).description_editor == "rich"
+    assert (
+        stored_preferences({"description_editor": editor}).description_editor == editor
+    )
+    # The editor's own switch sets it: it is no setting of the document's.
+    assert "description_editor" not in ASSISTANT_KEYS
+
+
+@pytest.mark.parametrize("editor", ["Rich", "wysiwyg", "", None, True])
+def test_any_other_description_editor_is_refused(editor: object) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        Preferences.model_validate({"description_editor": editor})
+
+
 @pytest.mark.asyncio
 async def test_a_write_picks_a_chat_view_and_puts_it_back_dropping_the_retired_keys() -> (
     None
@@ -826,6 +845,7 @@ async def test_a_write_for_a_user_who_is_gone_is_none() -> None:
     [
         ({"colour": "red", "theme": None}, "No such preference: colour"),
         ({"theme": "blue"}, "theme: "),
+        ({"description_editor": "html"}, "description_editor: "),
         ({"chat_side": "right", "highlight_mentions": "yes"}, "highlight_mentions: "),
     ],
 )

@@ -201,8 +201,8 @@ wheels = [
 
 [[package]]
 name = "codedoctor"
-version = "0.1.21.dev1+geebb530ae"
-source = { git = "https://github.com/rekursiv-ai/codedoctor?branch=main#eebb530aebaf90f3f4ef2451a5649b2f3b8a2414" }
+version = "0.1.21.dev2+ge98a580d1"
+source = { git = "https://github.com/rekursiv-ai/codedoctor?branch=main#e98a580d17b3d0a86c692a72c71416ecedd653de" }
 dependencies = [
     { name = "pyyaml" },
     { name = "rignore" },
@@ -1590,8 +1590,8 @@ wheels = [
 
 [[package]]
 name = "priml"
-version = "0.1.12.dev17+gec412130b"
-source = { git = "https://github.com/rekursiv-ai/priml?branch=main#ec412130b188cba8844da655fe3ca6f2e3eaa505" }
+version = "0.1.12.dev22+gcdfecf597"
+source = { git = "https://github.com/rekursiv-ai/priml?branch=main#cdfecf597ff203be4ef250ae840eb90dfb238d63" }
 dependencies = [
     { name = "configgle" },
     { name = "jaxtyping" },

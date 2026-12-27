@@ -47,6 +47,13 @@ def test_a_string_list_column_refuses_a_non_string_item(column: str) -> None:
         _ = RUNTIME_HOOKS[column].normalize(["a", 1])
 
 
+@pytest.mark.parametrize("column", [None, *RUNTIME_HOOKS])
+def test_every_encoder_leaves_an_unset_value_unset(column: str | None) -> None:
+    hooks = NO_HOOKS if column is None else RUNTIME_HOOKS[column]
+
+    assert hooks.encode(None) is None
+
+
 def test_only_subscribers_route_the_audit_to_the_old_subscribers() -> None:
     assert [
         column

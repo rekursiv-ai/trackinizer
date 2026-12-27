@@ -15,6 +15,7 @@ from trackinizer.conftest import (
     queue_field_rows,
     set_field_row,
 )
+from trackinizer.server.setter_dispatch import RUNTIME_HOOKS
 from trackinizer.server.store.change_id_slot import set_client_change_id
 from trackinizer.server.store.edit import _same_json
 from trackinizer.types.cost import Cost
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 type _Operation = Literal[
     "title",
     "description",
+    "description_cas",
     "owner",
     "judgement",
     "app",
@@ -47,6 +49,8 @@ type _Operation = Literal[
     [
         ("title", "title", {"kind": "Issue", "title": "old"}),
         ("description", "description", {"kind": "Issue", "description": "old"}),
+        # The write landed, so the row holds its text and its own guard is stale.
+        ("description_cas", "description", {"kind": "Issue", "description": "new"}),
         ("owner", "owner", {"kind": "Issue", "owner": None}),
         ("judgement", "belief_judgement", {"kind": "Belief", "belief_judgement": None}),
         ("app", "app", {"kind": "Issue", "app": None}),
@@ -143,6 +147,197 @@ async def test_owner_transition_refuses_a_stale_expected_owner() -> None:
         )
     assert not _audits(conn)
     assert not any("UPDATE inquiries" in sql for sql in executed_sql(conn))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored", "expected", "to", "written"),
+    [
+        ("old", "old", "new", "new"),
+        # An unset description is expected as None, or as blank text.
+        (None, None, "new", "new"),
+        (None, " ", "new", "new"),
+        # So is one a create stored blank, whichever way its reader read it.
+        ("", None, "new", "new"),
+        (" \n", " \n", "new", "new"),
+        # Blank text clears it, as a blind set does.
+        ("old", "old", "", None),
+        ("old", "old", None, None),
+    ],
+)
+async def test_description_transition_writes_over_the_text_it_expected_and_audits_it(
+    stored: str | None,
+    expected: str | None,
+    to: str | None,
+    written: str | None,
+) -> None:
+    conn = make_conn()
+    set_field_row(conn, {"description": stored, "kind": "Issue"})
+    store, _ = make_store(conn)
+    target, key = new_uuid(), new_uuid()
+    changed = await store.transition_description(
+        target,
+        expected_from=expected,
+        to=to,
+        api_key_id=key,
+        actor="ada",
+        reason="edit",
+    )
+    assert conn.fetchrow.call_args_list[0].args == (
+        "SELECT description, kind FROM inquiries WHERE id = $1 FOR UPDATE",
+        target,
+    )
+    update = next(
+        c
+        for c in conn.execute.call_args_list
+        if "UPDATE inquiries SET description" in str(c.args[0])
+    )
+    assert update.args[1:] == (written, target)
+    [audit] = _audits(conn)
+    audited = {
+        "id": changed,
+        "api_key_id": key,
+        "actor": "ada",
+        "subject_id": target,
+        "subject_kind": "Issue",
+        "kind": "description",
+        "reason": "edit",
+        "old_description": stored,
+        "new_description": written,
+    }
+    assert {name: audit[name] for name in audited} == audited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [("theirs", "old"), ("theirs", None), (None, "old"), ("old ", "old")],
+)
+async def test_description_transition_refuses_a_stale_expected_text_without_quoting_it(
+    stored: str | None,
+    expected: str | None,
+) -> None:
+    conn = make_conn()
+    set_field_row(conn, {"description": stored, "kind": "Issue"})
+    store, _ = make_store(conn)
+    with pytest.raises(ConflictError) as refused:
+        await store.transition_description(
+            new_uuid(),
+            expected_from=expected,
+            to="mine",
+            actor="ada",
+        )
+    assert str(refused.value) == (
+        "description transition rejected: the description changed since it was read"
+    )
+    assert not _audits(conn)
+    assert not any("UPDATE inquiries" in sql for sql in executed_sql(conn))
+
+
+@pytest.mark.asyncio
+async def test_description_transition_to_the_stored_text_writes_nothing() -> None:
+    conn = make_conn()
+    set_field_row(conn, {"description": "same", "kind": "Issue"})
+    store, _ = make_store(conn)
+    assert (
+        await store.transition_description(
+            new_uuid(),
+            expected_from="same",
+            to="same",
+            actor="ada",
+        )
+        is None
+    )
+    assert not _audits(conn)
+    assert not any("UPDATE inquiries" in sql for sql in executed_sql(conn))
+
+
+@pytest.mark.asyncio
+async def test_a_blind_description_set_overwrites_what_a_null_expectation_refuses() -> (
+    None
+):
+    conn = make_conn()
+    set_field_row(conn, {"description": "theirs", "kind": "Issue"})
+    store, _ = make_store(conn)
+    target = new_uuid()
+    with pytest.raises(ConflictError, match="description transition rejected"):
+        await store.transition_description(
+            target,
+            expected_from=None,
+            to="mine",
+            actor="ada",
+        )
+    assert await store.set_description(target, "mine", actor="ada") is not None
+    [audit] = _audits(conn)
+    assert (audit["old_description"], audit["new_description"]) == ("theirs", "mine")
+
+
+@pytest.mark.asyncio
+async def test_an_edit_given_no_key_or_reason_audits_neither() -> None:
+    conn = make_conn()
+    set_field_row(conn, {"description": "old", "labels": [], "kind": "Issue"})
+    store, _ = make_store(conn)
+    target = new_uuid()
+    await store.transition_description(
+        target,
+        expected_from="old",
+        to="new",
+        actor="ada",
+    )
+    await store._set_field(
+        target,
+        "newer",
+        column="description",
+        api_key_id=None,
+        actor="ada",
+    )
+    async with store.engine.acquire() as held:
+        await store._mutate_list_field_on_conn(
+            held,
+            target,
+            "ready",
+            column="labels",
+            api_key_id=None,
+            actor="ada",
+            include=True,
+        )
+    assert [(audit["api_key_id"], audit["reason"]) for audit in _audits(conn)] == [
+        (None, ""),
+        (None, ""),
+        (None, ""),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_guard_on_a_required_column_compares_the_value_as_stored() -> None:
+    conn = make_conn()
+    # A required column has no unset, so blank text stored in one is a value.
+    set_field_row(conn, {"title": " ", "kind": "Issue"})
+    store, _ = make_store(conn)
+    target = new_uuid()
+    with pytest.raises(ConflictError, match="title transition rejected"):
+        await store._set_field(
+            target,
+            "new",
+            column="title",
+            expected=None,
+            api_key_id=None,
+            actor="ada",
+        )
+    changed = await store._set_field(
+        target,
+        "new",
+        column="title",
+        expected=" ",
+        api_key_id=None,
+        actor="ada",
+    )
+    [audit] = _audits(conn)
+    assert (audit["id"], audit["old_title"], audit["new_title"]) == (
+        changed,
+        " ",
+        "new",
+    )
 
 
 @pytest.mark.asyncio
@@ -249,8 +444,9 @@ async def test_database_check_refusal_is_a_conflict_and_rolls_back_without_audit
     )
     conn.execute.side_effect = _reject_update
     store, _ = make_store(conn)
+    # The app's conflict carries the database's own words for the refusal.
     message = (
-        "check constraint violated"
+        "check constraint violated: refused"
         if operation == "app"
         else r"^This value is not valid for this record\.$"
     )
@@ -261,14 +457,20 @@ async def test_database_check_refusal_is_a_conflict_and_rolls_back_without_audit
 
 
 @pytest.mark.asyncio
-async def test_removing_subscriber_keeps_both_previous_subscribers_in_notification_snapshot() -> (
-    None
-):
+@pytest.mark.parametrize("replaced", [False, True])
+async def test_removing_subscriber_keeps_both_previous_subscribers_in_notification_snapshot(
+    *,
+    replaced: bool,
+) -> None:
     conn = make_conn()
     set_field_row(conn, {"kind": "Issue", "subscribers": ["ada", "bob"]})
     store, _ = make_store(conn)
     target = new_uuid()
-    changed = await store.remove_subscriber(target, "ada", actor="admin")
+    changed = await (
+        store.set_subscribers(target, ["bob"], actor="admin")
+        if replaced
+        else store.remove_subscriber(target, "ada", actor="admin")
+    )
     update = next(
         c
         for c in conn.execute.call_args_list
@@ -293,22 +495,93 @@ async def test_issue_kind_mutation_preserves_the_other_categories(
     conn = make_conn()
     set_field_row(conn, {"kind": "Issue", "issue_kind": ["bug", "task"]})
     store, _ = make_store(conn)
-    target = new_uuid()
-    changed = (
-        await store.add_issue_kind(target, "feature", actor="ada")
-        if include
-        else await store.remove_issue_kind(target, "bug", actor="ada")
+    target, key = new_uuid(), new_uuid()
+    edit = store.add_issue_kind if include else store.remove_issue_kind
+    changed = await edit(
+        target,
+        "feature" if include else "bug",
+        api_key_id=key,
+        actor="ada",
+        reason="triage",
+    )
+    assert conn.fetchrow.call_args_list[0].args == (
+        "SELECT issue_kind, kind FROM inquiries WHERE id = $1 FOR UPDATE",
+        target,
     )
     update = next(
         c
         for c in conn.execute.call_args_list
         if "UPDATE inquiries SET issue_kind" in str(c.args[0])
     )
-    assert update.args[1] == (["bug", "task", "feature"] if include else ["task"])
+    written = ["bug", "task", "feature"] if include else ["task"]
+    assert update.args[1:] == (written, target)
     [audit] = _audits(conn)
-    assert audit["id"] == changed
-    assert audit["old_issue_kind"] == ["bug", "task"]
-    assert audit["new_issue_kind"] == update.args[1]
+    audited = {
+        "id": changed,
+        "api_key_id": key,
+        "actor": "ada",
+        "subject_id": target,
+        "subject_kind": "Issue",
+        "kind": "issue_kind",
+        "reason": "triage",
+        # Only a subscriber edit reaches more than the row's own subscribers.
+        "subscribers_snapshot": list[str](),
+        "old_issue_kind": ["bug", "task"],
+        "new_issue_kind": written,
+    }
+    assert {name: audit[name] for name in audited} == audited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("column", "emptied"),
+    [
+        # Emptied, a nullable list is unset. One with ``min_items`` reaches the
+        # database's CHECK as the empty array it is.
+        ("labels", None),
+        ("issue_kind", list[str]()),
+    ],
+)
+async def test_removing_the_last_item_unsets_only_a_list_that_may_be_empty(
+    column: Literal["labels", "issue_kind"],
+    emptied: list[str] | None,
+) -> None:
+    conn = make_conn()
+    set_field_row(conn, {"kind": "Issue", column: ["bug"]})
+    store, _ = make_store(conn)
+    target = new_uuid()
+    edit = store.remove_label if column == "labels" else store.remove_issue_kind
+    changed = await edit(target, "bug", actor="ada")
+    update = next(
+        c
+        for c in conn.execute.call_args_list
+        if "UPDATE inquiries SET" in str(c.args[0])
+    )
+    assert update.args[1:] == (emptied, target)
+    [audit] = _audits(conn)
+    assert (audit["id"], audit[f"old_{column}"], audit[f"new_{column}"]) == (
+        changed,
+        ["bug"],
+        emptied,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_list_column_without_hooks_edits_its_values_as_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delitem(RUNTIME_HOOKS, "labels")
+    conn = make_conn()
+    set_field_row(conn, {"kind": "Issue", "labels": ["a"]})
+    store, _ = make_store(conn)
+    target = new_uuid()
+    assert await store.add_label(target, "b", actor="ada") is not None
+    update = next(
+        c
+        for c in conn.execute.call_args_list
+        if "UPDATE inquiries SET labels" in str(c.args[0])
+    )
+    assert update.args[1:] == (("a", "b"), target)
 
 
 @pytest.mark.asyncio
@@ -448,6 +721,13 @@ async def _perform(store: Store, target: UUID, *, operation: _Operation) -> UUID
             return await store.set_title(target, "new", actor="ada")
         case "description":
             return await store.set_description(target, "new", actor="ada")
+        case "description_cas":
+            return await store.transition_description(
+                target,
+                expected_from="old",
+                to="new",
+                actor="ada",
+            )
         case "owner":
             return await store.transition_owner(
                 target,

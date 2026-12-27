@@ -33,13 +33,11 @@ from trackinizer.wire.routes import inquiry_field_path, inquiry_field_routes
 
 
 def test_compare_and_set_rejects_unwired_column() -> None:
-    """A CAS route whose column is neither status nor judgement raises.
+    """A CAS route whose column the Store has no transition for raises.
 
-    A silent route to ``transition_judgement`` (a wrong-field write).
-
-        Drift defense: a future ``compare_and_set=True`` column with no named
-        transition branch in ``_run_compare_and_set`` must fail loudly. Clones a
-        real CAS route and renames its column to one with no branch.
+    Drift defense: a future ``compare_and_set=True`` column with no
+    ``Store.transition_<column>`` must fail loudly, never write blind. Clones a
+    real CAS route and renames its column to one with no transition.
     """
     cas_route = next(r for r in inquiry_field_routes() if r.compare_and_set)
     bogus = dataclasses.replace(cas_route, column="confidence")
@@ -55,6 +53,24 @@ def test_compare_and_set_rejects_unwired_column() -> None:
         asyncio.run(_run_compare_and_set(bogus, new_uuid(), body, store, identity))
     assert exc.value.status_code == 500
     assert "compare-and-set" in exc.value.detail
+
+
+def test_every_compare_and_set_column_has_its_store_transition() -> None:
+    """Each CAS column dispatches by name, so each needs ``transition_<column>``."""
+    store, _engine = make_store()
+    unwired = [
+        route.column
+        for route in inquiry_field_routes()
+        if route.compare_and_set and not hasattr(store, f"transition_{route.column}")
+    ]
+    assert unwired == []
+    assert {r.column for r in inquiry_field_routes() if r.compare_and_set} == {
+        "owner",
+        "status",
+        "description",
+        "app",
+        "judgement",
+    }
 
 
 def test_no_polymorphic_results_route_remains() -> None:
@@ -631,6 +647,83 @@ class TestRoutes:
         assert r.status_code == 400, r.text
         assert from_plain(r.json(), dict[str, str])["detail"] == (
             "expected is not valid for field 'title'"
+        )
+
+    def test_description_cas_refuses_a_stale_expectation_as_other_fields_do(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+    ) -> None:
+        client, _store, engine = route_client
+        set_field_row(engine.conn, {"description": "theirs", "kind": "Issue"})
+        r = client.put(
+            f"/api/inquiries/{new_uuid()}/description",
+            json={"value": "mine", "mode": "cas", "expected": "began here"},
+        )
+        assert r.status_code == 409, r.text
+        # The refusal names no text: a description runs to 147,275 characters.
+        assert from_plain(r.json(), dict[str, str]) == {
+            "detail": (
+                "description transition rejected: "
+                "the description changed since it was read"
+            ),
+            "code": "conflict",
+        }
+        assert not any(
+            "UPDATE inquiries SET description" in sql
+            for sql in executed_sql(engine.conn)
+        )
+
+    @pytest.mark.parametrize(
+        ("stored", "body", "changed"),
+        [
+            ("old", {"value": "new", "expected": "old"}, True),
+            (None, {"value": "new", "expected": None}, True),
+            ("old", {"value": None, "expected": "old"}, True),
+            ("same", {"value": "same", "expected": "same"}, False),
+        ],
+        ids=["replace", "set an unset one", "clear", "same text"],
+    )
+    def test_description_cas_writes_over_the_expected_text_and_no_ops_on_the_same(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+        stored: str | None,
+        body: dict[str, str | None],
+        *,
+        changed: bool,
+    ) -> None:
+        client, _store, engine = route_client
+        set_field_row(engine.conn, {"description": stored, "kind": "Issue"})
+        target = new_uuid()
+        r = client.put(
+            f"/api/inquiries/{target}/description",
+            json={**body, "mode": "cas"},
+        )
+        assert r.status_code == 200, r.text
+        answer = from_plain(r.json(), dict[str, str | None])
+        assert answer["id"] == str(target)
+        assert (answer["change_id"] is not None) is changed
+        updates = [
+            c.args[1]
+            for c in engine.conn.execute.call_args_list
+            if "UPDATE inquiries SET description" in str(c.args[0])
+        ]
+        assert updates == ([body["value"]] if changed else [])
+
+    def test_description_cas_tells_a_missing_expected_from_a_null_one(
+        self,
+        route_client: tuple[TestClient, Store, FakeEngine],
+    ) -> None:
+        client, _store, engine = route_client
+        set_field_row(engine.conn, {"description": "theirs", "kind": "Issue"})
+        path = f"/api/inquiries/{new_uuid()}/description"
+        missing = client.put(path, json={"value": "mine", "mode": "cas"})
+        # Null expects an unset description, which this one is not.
+        null = client.put(path, json={"value": "mine", "mode": "cas", "expected": None})
+        blind = client.put(path, json={"value": "mine"})
+        assert (missing.status_code, null.status_code, blind.status_code) == (
+            422,
+            409,
+            200,
         )
 
     @pytest.mark.asyncio
