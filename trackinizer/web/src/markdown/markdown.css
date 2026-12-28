@@ -107,7 +107,7 @@
 .md blockquote {
   padding-left: 12px;
   border-left: 2px solid var(--line-strong);
-  color: var(--muted);
+  color: var(--ink-muted);
 }
 .md table {
   border-collapse: collapse;
