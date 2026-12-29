@@ -2490,18 +2490,27 @@ async def test_a_start_a_person_stopped_that_then_exits_cleanly_is_no_failure(
 
     process = relay.process(_SESSION)
     assert process is not None
-    assert (process.reason, process.failed) == ("exited with code 0", False)
+    assert (process.reason, process.failed) == ("stopped", False)
     assert _warned(caplog) == []
-    assert _detached_said("exited with code 0") in _said(caplog)
 
 
-async def test_a_running_agent_a_person_stopped_that_its_service_ended_is_no_failure(
+@pytest.mark.parametrize(
+    ("exit_code", "said"),
+    [
+        (130, "exited with code 130"),
+        (None, "it ended after its daemon restarted, so its exit code is not known"),
+    ],
+)
+async def test_a_running_agent_a_person_stopped_stays_stopped_however_it_ended(
     caplog: pytest.LogCaptureFixture,
+    exit_code: int | None,
+    said: str,
 ) -> None:
     """The service ends a stopped agent's unit (TERM), and sagent answers it 130.
 
     Measured: Chat said "The agent on remote-agents failed: exited with code 130"
-    after Stop the agent.
+    after Stop the agent; and, of an agent its person stopped, that it ended after its
+    daemon restarted.
     """
     caplog.set_level(logging.INFO, logger=session_relay.__name__)
     relay = SessionRelay()
@@ -2511,8 +2520,7 @@ async def test_a_running_agent_a_person_stopped_that_its_service_ended_is_no_fai
     served = await _attached(relay, viewer, _Socket())
     _ = await relay.stop(_SESSION)
     await served
-    said = "exited with code 130"
-    report = ProcessEnded(process_id=_PROCESS, exit_code=130, reason=said)
+    report = ProcessEnded(process_id=_PROCESS, exit_code=exit_code, reason=said)
 
     # The service's report may come twice, as its retries send it.
     relay.ended(report, host_id=_HOST)
@@ -2520,7 +2528,11 @@ async def test_a_running_agent_a_person_stopped_that_its_service_ended_is_no_fai
 
     process = relay.process(_SESSION)
     assert process is not None
-    assert (process.state, process.reason, process.failed) == ("detached", said, False)
+    assert (process.state, process.reason, process.failed) == (
+        "detached",
+        "stopped",
+        False,
+    )
     assert _warned(caplog) == []
 
 
