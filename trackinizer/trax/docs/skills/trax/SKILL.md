@@ -387,8 +387,37 @@ new Inquiry kinds), read
 `trackinizer/docs/db_schema_migration.md` before
 touching the deployed database.
 
-Inspection: `trax graph --open-only`, `trax issue title re "<terms>"`,
-`trax recent`, `trax cost issue 7 --deep`, `trax issue 7 --changes`.
+## Reading & retrieval
+
+Work progressively instead of dumping the whole graph or stopping at a truncated
+preview:
+
+1. **Find entry points (index):**
+   - `trax search "<terms>"` (`--kind KIND`, `--mode fused|keyword|vector`,
+     `--limit INT`) — hybrid semantic + keyword search. When semantic search is
+     unavailable, the keyword arm uses exact-word `AND` (no stemming); pass a
+     single quoted argument for `OR`, `"phrases"`, or `-term`, e.g.
+     `trax search '"a" OR "b"' --mode keyword`.
+   - `trax title re "<terms>"` — regex filter across every kind (or
+     `trax <kind> title re "<terms>"` for one kind; ops:
+     `is ne re nre lt le gt ge isnull notnull`).
+   - Multi-kind / range listing: `trax belief artifact` or
+     `trax belief 1..5 artifact 1..8`.
+2. **Follow relations (neighborhood):** a bare edge keyword reads linked rows
+   without writing (`trax belief 12 proved_by`, `trax belief 12 favored_by`,
+   `trax belief 12 supersedes`, `trax issue 7 requires`,
+   `trax issue 7 produced`). Adding a ref target writes an edge instead.
+   Check derived graph signals when useful: `trax confidence belief 3` and
+   `trax authority belief 3`.
+3. **Read full text:** default `table` output truncates `description`. Fetch
+   specific rows together (`trax artifact 1 2 3`) or add `--format json` on a
+   filtered/limited query (`--limit INT`) for full untruncated records. When a
+   task builds across prior records, follow linked chains back through earlier
+   evidence rather than stopping at a single recent row.
+
+Other inspection views: `trax graph --open-only`, `trax board`, `trax recent`,
+`trax id <uuid>`, `trax cost issue 7 --deep`, `trax issue 7 --changes`,
+`trax export`.
 
 ## Decomposing a large task
 

@@ -70,7 +70,10 @@ class Help(Command):
             "trax profile url to https://trackinizer.example      set server URL",
         ),
         notes=(
-            f"Commands: recent next blocked graph board cost profile doctor {ENV_WORD}",
+            (
+                "Commands: search recent next blocked graph board cost confidence "
+                f"authority id export profile doctor {ENV_WORD}"
+            ),
             f"Moved out of trax: {' '.join(sorted(MOVED_VERBS))}",
             "Help: trax issue help; trax issue 7 priority help; trax profile url help",
         ),

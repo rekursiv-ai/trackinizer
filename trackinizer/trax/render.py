@@ -787,7 +787,10 @@ def _format_hits(
     hits = from_plain([] if raw_hits is None else raw_hits, list[dict[str, object]])
     lines: list[str] = []
     if body.get("degraded"):
-        lines.append("(semantic search unavailable; showing full-text results only)")
+        lines.append(
+            "(semantic search unavailable; exact-word AND search — "
+            """single quoted query, e.g. '"a" OR "b"' or 'a -b')""",
+        )
     if not hits:
         return ("\n".join([*lines, "(no matches)"])) + "\n"
     for raw in hits:
