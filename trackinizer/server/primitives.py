@@ -27,6 +27,7 @@ from trackinizer.types.edges import (
     PRODUCED_INFERENCE_PRECEDENCE,
     PRODUCED_INFERENCE_SUPPRESSED,
     Edge,
+    kind_group_members,
 )
 from trackinizer.types.errors import ConflictError, NotFoundError, ValidationError
 from trackinizer.types.inquiries import CITATION_VALENCE_DEFAULT, Inquiry, Issue
@@ -321,6 +322,7 @@ async def insert_edge(
 
     """
     to_kind = await lookup_kind(conn, to_id)
+    validate_edge_endpoints(edge_kind, from_kind, to_kind)
     validate_edge_priority(edge_kind, priority)
     valence = validate_edge_valence(edge_kind, valence)
     await _reject_edge_cycle(conn, from_id=from_id, to_id=to_id, edge_kind=edge_kind)
@@ -425,6 +427,42 @@ _EDGE_ANNOTATION_KINDS: dict[str, frozenset[str]] = {
 }
 
 _VALID_EDGE_KINDS = frozenset(EDGE_POLICIES)
+
+
+def validate_edge_endpoints(
+    edge_kind: Edge.Kind,
+    from_kind: Inquiry.InquiryKind,
+    to_kind: Inquiry.InquiryKind,
+) -> None:
+    """Reject endpoint inquiry kinds that ``edge_kind`` does not admit.
+
+    Derives allowed endpoints from :data:`EDGE_POLICIES` via
+    :func:`kind_group_members` (the same single source of truth backing the
+    schema CHECK and ``/api/meta/edges``), so callers get an actionable
+    :class:`ValidationError` (422) instead of an opaque mid-transaction DB
+    CHECK violation (409). Sibling of :func:`validate_edge_priority` and
+    :func:`validate_edge_valence`.
+
+    Args:
+      edge_kind: The edge type (proves, favors, narrows, etc).
+      from_kind: Source (child) inquiry kind.
+      to_kind: Target (parent) inquiry kind.
+
+    Raises:
+      ValidationError: ``from_kind`` or ``to_kind`` is not admitted by
+        ``edge_kind``.
+
+    """
+    _reject_unknown_edge_kind(edge_kind)
+    policy = EDGE_POLICIES[edge_kind]
+    allowed_from = kind_group_members(policy.from_kinds)
+    allowed_to = kind_group_members(policy.to_kinds)
+    if from_kind in allowed_from and to_kind in allowed_to:
+        return
+    raise ValidationError(
+        f"{edge_kind} edges must go from {', '.join(allowed_from)} "
+        f"to {', '.join(allowed_to)}; got {from_kind} -> {to_kind}",
+    )
 
 
 def validate_edge_priority(
