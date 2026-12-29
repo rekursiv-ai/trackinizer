@@ -23,6 +23,7 @@ from trackinizer.server.primitives import (
     insert_inquiry,
     lookup_kind,
     lookup_kinds,
+    validate_edge_endpoints,
     validate_edge_priority,
     validate_edge_valence,
     validate_list_references,
@@ -129,20 +130,20 @@ class TestEdgeSql:
     ) -> None:
         from_id, to_id = new_uuid(), new_uuid()
         conn = make_conn()
-        conn.fetchval.side_effect = ["Issue", False, from_id]
+        conn.fetchval.side_effect = ["Belief", False, from_id]
         await insert_edge(
             cast(Conn, conn),
             from_id=from_id,
-            from_kind="Issue",
+            from_kind="Artifact",
             to_id=to_id,
             edge_kind="proves",
         )
         assert conn.fetchval.await_args_list[2].args == (
             _INSERT_EDGE_SQL,
             from_id,
-            "Issue",
+            "Artifact",
             to_id,
-            "Issue",
+            "Belief",
             "proves",
             None,
             None,
@@ -154,11 +155,11 @@ class TestEdgeSql:
     async def test_insert_edge_stores_the_citation_valence_it_is_given(self) -> None:
         from_id, to_id = new_uuid(), new_uuid()
         conn = make_conn()
-        conn.fetchval.side_effect = ["Issue", False, from_id]
+        conn.fetchval.side_effect = ["Belief", False, from_id]
         await insert_edge(
             cast(Conn, conn),
             from_id=from_id,
-            from_kind="Issue",
+            from_kind="Artifact",
             to_id=to_id,
             edge_kind="proves",
             valence=0.25,
@@ -168,12 +169,12 @@ class TestEdgeSql:
     @pytest.mark.asyncio
     async def test_insert_edge_refuses_a_priority_on_a_structural_edge(self) -> None:
         conn = make_conn()
-        conn.fetchval.return_value = "Issue"
+        conn.fetchval.return_value = "Belief"
         with pytest.raises(ValidationError, match="cannot carry priority"):
             await insert_edge(
                 cast(Conn, conn),
                 from_id=new_uuid(),
-                from_kind="Issue",
+                from_kind="Artifact",
                 to_id=new_uuid(),
                 edge_kind="proves",
                 priority=3,
@@ -652,6 +653,28 @@ class TestPureFunctions:
 
 
 class TestCLIHelpers:
+    def test_edge_endpoints_are_validated_against_edge_policies(self) -> None:
+        validate_edge_endpoints("proves", "Artifact", "Belief")
+        validate_edge_endpoints("favors", "Paper", "Experiment")
+        validate_edge_endpoints("narrows", "Issue", "Issue")
+        validate_edge_endpoints("cites_paper", "Paper", "Paper")
+        validate_edge_endpoints("supersedes", "Belief", "Belief")
+        with pytest.raises(
+            ValidationError,
+            match=r"proves edges must go from .* to Belief, Experiment; got Belief -> Artifact",
+        ):
+            validate_edge_endpoints("proves", "Belief", "Artifact")
+        with pytest.raises(
+            ValidationError, match="narrows edges must go from Issue to Issue"
+        ):
+            validate_edge_endpoints("narrows", "Belief", "Issue")
+        with pytest.raises(
+            ValidationError, match="cites_paper edges must go from Paper to Paper"
+        ):
+            validate_edge_endpoints("cites_paper", "Artifact", "Paper")
+        with pytest.raises(ValidationError, match="edge kind"):
+            validate_edge_endpoints("bogus", "Artifact", "Belief")  # ty: ignore[invalid-argument-type] -- negative test passes an intentionally invalid kind.  # pyright: ignore[reportArgumentType] -- negative test passes an intentionally invalid kind.  # pyrefly: ignore[bad-argument-type] -- negative test passes an intentionally invalid kind.
+
     def test_edge_priority_is_restricted_to_issue_edges(self) -> None:
         validate_edge_priority("narrows", 10)
         validate_edge_priority("requires", 10)
