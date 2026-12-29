@@ -1201,17 +1201,18 @@ _SNAPSHOT_COLUMNS: tuple[str, ...] = tuple(f.name for f in fields(Snapshot))
 
 _CHANGE_FROM: Final = (
     "FROM change_log c "
+    "LEFT JOIN inquiries si ON si.id = c.subject_id "
     "LEFT JOIN api_keys k ON k.id = c.api_key_id "
     "LEFT JOIN users k_user ON k_user.id = k.user_id "
     "LEFT JOIN users actor_user ON actor_user.email = c.actor AND c.api_key_id IS NULL"
 )
-"""``change_log`` as ``c``, joined to whoever made each change."""
+"""``change_log`` as ``c``, joined to its subject's ``seq`` and whoever made each change."""
 
 _CHANGE_PRINCIPAL: Final = "COALESCE(k_user.email, actor_user.email)"
 """The email of the person who made a change: its key's owner, or its actor's."""
 
 _CHANGE_SELECT: Final = vetted_sql(
-    "SELECT c.*, ",
+    "SELECT c.*, si.seq AS subject_seq, ",
     _CHANGE_PRINCIPAL,
     " AS principal ",
     _CHANGE_FROM,
@@ -1754,6 +1755,7 @@ def _change_to_dict(row: asyncpg.Record) -> WebView:
         "api_key_id": (None if api_key_id is None else str(api_key_id)),
         "subject_id": str(_record_uuid(row, "subject_id")),
         "subject_kind": _record_str(row, "subject_kind"),
+        "subject_seq": row.get("subject_seq"),
         "kind": _record_str(row, "kind"),
         "caused_by": str(caused_by) if caused_by else None,
         "reason": row["reason"] or "",
