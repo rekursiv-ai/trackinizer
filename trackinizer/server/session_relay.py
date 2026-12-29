@@ -855,11 +855,11 @@ class SessionRelay:
         """Take a daemon's report that a process it started has exited.
 
         It counts only for the session's current process, reported by the host it was
-        offered to: the daemon's reason replaces any other, and the process is
-        detached if it is not already, as failed when it was still starting, was
-        given up on, or exited with a code other than 0 or none with no person's stop
-        before. The end of its output is kept apart from what any viewer reads
-        (:meth:`output`). Any other report is ignored.
+        offered to: the daemon's reason replaces any other but a person's stop, which
+        says why it ended, and the process is detached if it is not already, as failed
+        when it was still starting, was given up on, or exited with a code other than 0
+        or none with no person's stop before. The end of its output is kept apart from
+        what any viewer reads (:meth:`output`). Any other report is ignored.
 
         Args:
           report: The process and why it ended.
@@ -875,22 +875,20 @@ class SessionRelay:
             ):
                 continue
             live.output = report.output
-            # One detached already keeps when it was, and takes the daemon's reason.
+            stopped = live.stopped == process.process_id
+            # One detached already keeps when it was.
             connection = live.connection
             self._detach(
                 session_id,
                 live,
-                reason=report.reason,
+                reason=process.reason if stopped else report.reason,
                 # Still coming up, its agent never said what it does and no one
                 # stopped it, whatever its code; one given up on stays failed
                 # whatever its late exit says. No code is a daemon that restarted
                 # while it ran, which sees its end and not how. One a person stopped
                 # did not fail, whatever its code: its service ends it with a TERM,
                 # which sagent answers 130.
-                failed=(
-                    report.exit_code not in (0, None)
-                    and live.stopped != process.process_id
-                )
+                failed=(report.exit_code not in (0, None) and not stopped)
                 or live.coming_up == process.process_id
                 or process.failed,
                 exit_code=report.exit_code,
