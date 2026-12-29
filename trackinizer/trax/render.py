@@ -429,10 +429,16 @@ def format_changes(rows: Sequence[Mapping[str, object]]) -> str:
         return "(no changes)\n"
     lines: list[str] = []
     for change in rows:
+        subject_seq = change.get("subject_seq")
+        subject_ref = (
+            str(subject_seq)
+            if subject_seq is not None
+            else str(change.get("subject_id", ""))[:8]
+        )
         lines.append(
             f"{_format_local_time(change.get('created'))}  "
             f"{change.get('kind'):25}  "
-            f"{change.get('subject_kind')}#{str(change.get('subject_id', ''))[:8]}  "
+            f"{change.get('subject_kind')}#{subject_ref}  "
             f"{_format_actor(change)}",
         )
         lines.extend(f"  {line}" for line in _format_change_delta(change))

@@ -829,6 +829,22 @@ class TestDetailFormats:
         assert "actor=alice principal=cli@example.com" in text
         assert "status: active -> complete" in text
 
+    def test_format_changes_prefers_subject_seq(self) -> None:
+        text = render.format_changes(
+            [
+                {
+                    "created": "2026-05-18T12:34:56",
+                    "kind": "created",
+                    "subject_kind": "Experiment",
+                    "subject_id": "3627f93f-0000-4000-8000-000000000000",
+                    "subject_seq": 1,
+                    "actor": "Agent",
+                },
+            ],
+        )
+        assert "Experiment#1  " in text
+        assert "3627f93f" not in text
+
     @pytest.mark.parametrize(
         "created",
         ["2024-03-07T17:23:41Z", "2024-03-07T11:53:41-05:30"],
