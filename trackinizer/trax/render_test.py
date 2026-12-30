@@ -1516,7 +1516,9 @@ def test_session_hit_rendering_all_branches() -> None:
     assert render.format_session_hits({"hits": []}) == "(no matches)\n"
     assert (
         render.format_session_hits({"degraded": True})
-        == "(semantic search unavailable; showing full-text results only)\n(no matches)\n"
+        == "(semantic search unavailable; exact-word AND search — "
+        """single quoted query, e.g. '"a" OR "b"' or 'a -b')\n"""
+        "(no matches)\n"
     )
     assert (
         render.format_session_hits(
@@ -1561,7 +1563,8 @@ def test_inquiry_hits_name_their_row_and_a_note_its_edge() -> None:
     assert render.format_inquiry_hits(
         {"hits": [hit, hit | {"field": "edge:narrows:abc"}], "degraded": True},
     ) == (
-        "(semantic search unavailable; showing full-text results only)\n"
+        "(semantic search unavailable; exact-word AND search — "
+        """single quoted query, e.g. '"a" OR "b"' or 'a -b')\n"""
         "0.5000  both      Issue#7  lock bug\n"
         "  held\n"
         "0.5000  both      Issue#7 edge:narrows:abc  lock bug\n"

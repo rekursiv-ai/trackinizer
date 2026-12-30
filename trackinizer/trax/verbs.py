@@ -1619,7 +1619,7 @@ Legend:
   SEQ     row number, e.g. 7
   KIND    issue|artifact|experiment|paper|belief|codechange|webresult|websearch|agentsession
   VALUE   text, number, URL, '-' for stdin, or '@path' to read a file
-  FORMAT  table|json|ids
+  FORMAT  table (truncated)|json (full records)|ids
   SORT    priority|seq|recent|oldest|valence
   ACTOR   audit identity
 
@@ -2021,7 +2021,16 @@ class Search(Command):
         usage='trax search "QUERY" [OPTIONS]',
         summary="Search inquiries and edge notes, or session transcripts, by meaning "
         "and by keyword.",
-        arguments=(("QUERY", "The search text (quote multi-word queries)."),),
+        arguments=(
+            (
+                "QUERY",
+                (
+                    "The search text as one quoted argument. "
+                    "Keyword arm uses exact-word AND; inside single quotes, "
+                    """supports OR, "phrases", and -term (e.g. '"a" OR "b"')."""
+                ),
+            ),
+        ),
         options=(
             ("--kind KIND", "One kind; --kind agentsession searches transcripts."),
             ("--mode TEXT", "fused|keyword|vector: both arms (default), or one alone."),
@@ -2030,6 +2039,7 @@ class Search(Command):
         ),
         examples=(
             'trax search "retry backoff"',
+            """trax search '"retry" OR "backoff"' --mode keyword""",
             'trax search "lock order" --kind belief --mode vector',
             'trax search "advisory lock deadlock" --kind agentsession',
             'trax search "deploy" --kind agentsession --format json',
