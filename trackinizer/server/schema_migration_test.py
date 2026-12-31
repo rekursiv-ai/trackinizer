@@ -731,10 +731,11 @@ async def test_migration_040_matches_the_baseline_audience_columns(
     assert "open_into" in {c["column_name"] for c in baseline["api_keys"][0]}
     await _make_host_old(conn)
 
-    # ``session_generation`` (078) comes after ``preferences``, so it goes too.
+    # ``session_generation`` (078) and ``consents`` (090) come after ``preferences``,
+    # so they go too.
     await conn.execute(
         "ALTER TABLE users DROP COLUMN hosted_domain, DROP COLUMN google_sub, "
-        "DROP COLUMN preferences, DROP COLUMN session_generation",
+        "DROP COLUMN preferences, DROP COLUMN session_generation, DROP COLUMN consents",
     )
     # ``machine_id`` (060) comes after ``open_into``, so it goes too and comes back.
     await conn.execute(
@@ -745,6 +746,7 @@ async def test_migration_040_matches_the_baseline_audience_columns(
     await conn.execute(load_sql("schema.060"))
     await conn.execute(load_sql("schema.076"))
     await conn.execute(load_sql("schema.078"))
+    await conn.execute(load_sql("schema.090"))
     migrated = {t: await _table_shape(conn, t) for t in ("users", "api_keys")}
     # Replaying it over the existing columns is a no-op, not an error.
     await conn.execute(load_sql("schema.040"))
@@ -1171,12 +1173,15 @@ async def test_migration_044_matches_the_baseline_users_table(
     conn = pglite_rollback_conn
     baseline = await _table_shape(conn, "users")
 
-    # ``session_generation`` (078) comes after ``preferences``, so it goes too.
+    # ``session_generation`` (078) and ``consents`` (090) come after ``preferences``,
+    # so they go too.
     await conn.execute(
-        "ALTER TABLE users DROP COLUMN preferences, DROP COLUMN session_generation",
+        "ALTER TABLE users DROP COLUMN preferences, DROP COLUMN session_generation, "
+        "DROP COLUMN consents",
     )
     await conn.execute(load_sql("schema.044"))
     await conn.execute(load_sql("schema.078"))
+    await conn.execute(load_sql("schema.090"))
     migrated = await _table_shape(conn, "users")
     # Replaying it over the existing column is a no-op, not an error.
     await conn.execute(load_sql("schema.044"))
@@ -1649,7 +1654,9 @@ async def test_migration_078_gives_every_user_the_first_session_generation(
     conn = pglite_rollback_conn
     baseline = await _table_shape(conn, "users")
     user = uuid.uuid4()
-    await conn.execute("ALTER TABLE users DROP COLUMN session_generation")
+    await conn.execute(
+        "ALTER TABLE users DROP COLUMN session_generation, DROP COLUMN consents",
+    )
     await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.078.sql'")
     await conn.execute(
         "INSERT INTO users (id, email, name, role, status) "
@@ -1660,6 +1667,7 @@ async def test_migration_078_gives_every_user_the_first_session_generation(
 
     await conn.execute(load_sql("schema.078"))
     await conn.execute(load_sql("schema.078"))
+    await conn.execute(load_sql("schema.090"))
 
     assert await _table_shape(conn, "users") == baseline
     assert await _catalog_names_aside(conn) == fresh_install
@@ -1667,6 +1675,37 @@ async def test_migration_078_gives_every_user_the_first_session_generation(
         await conn.fetchval("SELECT session_generation FROM users WHERE id = $1", user)
         == 0
     )
+
+
+@pytest.mark.db_pglite
+@pytest.mark.asyncio(loop_scope="session")
+async def test_migration_090_gives_every_user_an_empty_record_of_answers(
+    pglite_rollback_conn: Conn,
+    fresh_install: list[str],
+) -> None:
+    """An 086 database migrated by 090, once or twice, has a fresh install's catalog.
+
+    A user from before it, who may have agreed to older rules, has answered nothing.
+    """
+    conn = pglite_rollback_conn
+    user = uuid.uuid4()
+    await conn.execute("ALTER TABLE users DROP COLUMN consents")
+    await conn.execute("DELETE FROM applied_migrations WHERE name = 'schema.090.sql'")
+    await conn.execute(
+        "INSERT INTO users (id, email, name, role, status) "
+        "VALUES ($1, 'old@example.com', 'o', 'writer', 'active')",
+        user,
+    )
+    assert await _catalog_names_aside(conn) != fresh_install
+
+    await conn.execute(load_sql("schema.090"))
+    await conn.execute(load_sql("schema.090"))
+
+    assert await _catalog_names_aside(conn) == fresh_install
+    answers = await conn.fetchval("SELECT consents FROM users WHERE id = $1", user)
+    assert from_plain(answers, list[object]) == []
+    with pytest.raises(asyncpg.CheckViolationError):
+        await conn.execute("UPDATE users SET consents = '{}' WHERE id = $1", user)
 
 
 @pytest.mark.db_pglite

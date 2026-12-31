@@ -255,6 +255,8 @@ GET  /api/me/profile
 PATCH /api/me/preferences
 PUT  /api/me/visual-canvas
 PUT  /api/me/acknowledge
+PUT  /api/me/training
+GET  /api/policy
 GET  /api/me/tokens
 POST /api/me/tokens
 POST /api/me/tokens/<uuid>/revoke
@@ -899,18 +901,6 @@ canvas of the owner gets a `preferences` frame (the canvas stream is the owner's
 browser alone). A canvas's state carries those UI keys of its owner's
 `preferences`, so the assistant can read what is set, and nothing more.
 
-`PUT /api/me/acknowledge` with `{"rules_version": "<version shown>"}` records that
-the signed-in user agreed to the alpha rules, from an interactive browser session;
-API keys are refused with 403. The rules are Issue#1 and their version is when its
-title or description last changed (its creation until then), so editing the words
-makes every recorded agreement stale and a cascade or cost roll-up under it does not.
-A version that is no longer the current one answers 409: the user read other rules.
-`GET /api/me/profile` returns
-`acknowledged_at` and `acknowledged_rules_version` (null before the user agrees), the
-current `rules_version` and `rules_issue_id`, both null unless Issue#1 exists and is
-locked: rules are in force only then, so a deployment turns the welcome flow on by
-locking its rules Issue. With no rules in force the acknowledge call answers 409.
-
 `PUT /api/admin/inquiries/<uuid>/lock` with `{"locked": true | false}` is admin
 only. While an inquiry is locked, only an admin may set, patch or clear its
 fields, add or remove its edges (an edge write is refused when either end is
@@ -927,9 +917,7 @@ saying who set or cleared the lock and when. Those two kinds are protected histo
 anyone else they are neither listed nor counted, and an `after_id` naming one is a
 404), and no export or subscriber push carries them. They outlive a purge of the
 row. `inquiry_lock_log` held this history until `schema.074.sql` moved it into the
-change log; `schema.075.sql` drops it. Migration `schema.038.sql` locks nothing;
-an admin locks Issue#1 so that no writer rewrites the rules, and unlocks it to
-edit them.
+change log; `schema.075.sql` drops it.
 `GET /api/web/get/<uuid>` carries `locked` beside
 `self`.
 
