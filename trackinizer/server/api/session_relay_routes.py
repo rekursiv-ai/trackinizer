@@ -351,7 +351,9 @@ async def start_process_route(
 
     Args:
       session_id: The session to serve.
-      body: The agent's host, its login's host, and the agent's flags.
+      body: The agent's host, its login's host, and the agent's flags. One that names
+        no host starts it where it last ran, a host of the caller's online now, else
+        on the default remote agent service, as where that start fails.
       request: Request carrying the relay.
       identity: A writer of the session.
 
@@ -385,6 +387,20 @@ async def start_process_route(
         return current
     # Read before this start replaces it: where a failed move starts the agent again.
     prior = relay.spec(session_id)
+    elsewhere = None
+    # An agent's own start may name no host (above), nor go to one its key's ``Hello`` said.
+    if (
+        not body.host
+        and identity.process is None
+        and (
+            last := await _last_run(request, identity, session_id=session_id, spec=body)
+        )
+    ):
+        # Where it last ran takes it if it can; the default service, if it then fails.
+        elsewhere = body.model_copy(
+            update={"host": get_default_remote_agent_service(request)},
+        )
+        body = last
     place = await _start_place(request, identity, spec=body)
     if place.remote:
         await refuse_start(request, identity, session_id=session_id)
@@ -416,6 +432,7 @@ async def start_process_route(
     # in ``chat/kinds.ts``). If this start fails before its ``Hello``, a move that
     # stopped a running agent starts it again where it ran, told why: else no agent
     # serves the session, and the one that asked for the move never hears how it went.
+    back = prior if moved and stopped else elsewhere
     return await _launch(
         request,
         identity,
@@ -430,9 +447,9 @@ async def start_process_route(
             request,
             identity,
             session_id=session_id,
-            spec=prior,
+            spec=back,
         )
-        if moved and stopped and prior is not None
+        if back is not None
         else None,
     )
 
@@ -644,11 +661,12 @@ async def process_socket(websocket: WebSocket, session_id: UUID) -> None:
         )
     current = relay.process(session_id)
     # Where the process runs once the relay takes it: a known process keeps its host.
+    started = current is not None and current.process_id == hello.process_id
+    spec = relay.spec(session_id) if started else None
     place = RunPlace(
-        host=current.host
-        if current is not None and current.process_id == hello.process_id
-        else hello.host,
+        host=current.host if current is not None and started else hello.host,
         cli="sagent",
+        cwd=None if spec is None else spec.cwd,
     )
     await relay.serve_process(
         session_id,
@@ -950,6 +968,44 @@ async def _require_writer(
         session=session,
         mode="input",
     )
+
+
+_LAST_RUN: Final = (
+    "SELECT host.name, liveness.cwd FROM session_liveness AS liveness "
+    "JOIN hosts AS host ON host.name = liveness.host AND host.owner = $2 "
+    "WHERE liveness.session_id = $1 AND host.daemon_instance IS NOT NULL "
+    "AND host.last_heartbeat > now() - make_interval(secs => $3)"
+)
+
+
+# ``session_liveness`` keeps where a session last ran past its process's end and this
+# server's, which the relay's memory does not. A host of another's is none of the
+# caller's, as the service's is not: a start of theirs goes to the default service.
+async def _last_run(
+    request: Request,
+    identity: AuthIdentity,
+    *,
+    session_id: UUID,
+    spec: ProcessSpec,
+) -> ProcessSpec | None:
+    """Return ``spec`` on the caller's online host the session last ran on, in its folder."""
+    async with request_engine(request).acquire() as conn:
+        found = await conn.fetchrow(
+            _LAST_RUN,
+            session_id,
+            identity.email,
+            float(OFFLINE_AFTER_SEC),
+        )
+        if found is None:
+            return None
+        name = from_plain(found["name"], str)
+        facts = {SESSIONS_FACT: True}
+        if await _host_id(conn, name=name, owner=identity.email, facts=facts) is None:
+            return None
+    folder = from_plain(found["cwd"], str, default=None)
+    named = "cwd" in spec.model_fields_set
+    cwd = {} if folder is None or named else {"cwd": folder}
+    return spec.model_copy(update={"host": name, **cwd})
 
 
 async def _start_place(

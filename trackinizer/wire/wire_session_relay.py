@@ -588,8 +588,8 @@ class ProcessSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     host: str = ""
-    """The name of the host the agent runs on; empty for the one the server runs
-    agents on."""
+    """The name of the host the agent runs on; empty for the caller's the session last
+    ran on while it is online, else the one the server runs agents on."""
 
     login_host: str = ""
     """The name of the host whose model login the agent uses, and which sends its
