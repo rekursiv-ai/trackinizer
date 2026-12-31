@@ -2156,7 +2156,7 @@ class TestDevicePage:
     ) -> None:
         page = (Path(web.__file__).parent / "assets" / "device.html").read_text()
         warning = page.index('<p id="r-warning" class="warning" hidden>')
-        assert "no sandbox isolation" in page[warning:].partition("</p>")[0]
+        assert "in sandboxed environments" in page[warning:].partition("</p>")[0]
         assert warning < page.index('id="approve"')
         assert 'el("r-warning").hidden = !view.host;' in page
 
