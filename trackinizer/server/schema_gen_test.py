@@ -282,6 +282,7 @@ class TestSchema:
             "schema.084.sql",
             "schema.085.sql",
             "schema.086.sql",
+            "schema.090.sql",
         ]
 
     def test_the_pin_check_spells_the_wire_shape(self) -> None:

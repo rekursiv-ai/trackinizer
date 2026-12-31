@@ -595,8 +595,7 @@ CREATE TABLE IF NOT EXISTS users (
     visual_canvas_enabled BOOLEAN NOT NULL DEFAULT TRUE,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     last_login  TIMESTAMPTZ,
-    -- The welcome flow's agreement: when, and to which rules version (see
-    -- ``api/auth_routes.py``).
+    -- The welcome flow's last agreement: when, and to which version of the terms.
     acknowledged_at            TIMESTAMPTZ,
     acknowledged_rules_version TEXT,
     -- Google's ``hd`` claim from the last login: the Workspace domain, absent for a
@@ -613,7 +612,12 @@ CREATE TABLE IF NOT EXISTS users (
     preferences JSONB CHECK (jsonb_typeof(preferences) = 'object'),
     -- Each browser session cookie carries this as it was when signed; a logout raises
     -- it, so a cookie signed before is refused (``server/session.py``).
-    session_generation INTEGER NOT NULL DEFAULT 0
+    session_generation INTEGER NOT NULL DEFAULT 0,
+    -- Every answer the user gave to the terms, oldest first and never rewritten: an
+    -- object with ``at``, ``version``, ``text_sha256``, ``training`` (whether models
+    -- may be trained on their content) and ``by`` (``agreement`` or ``settings``).
+    consents JSONB NOT NULL DEFAULT '[]'
+        CHECK (jsonb_typeof(consents) = 'array')
 );
 
 CREATE TABLE IF NOT EXISTS api_keys (
