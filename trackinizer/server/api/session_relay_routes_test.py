@@ -1664,6 +1664,69 @@ async def test_process_control_requires_the_descendants_own_account(
         mint.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_a_start_with_no_host_goes_where_it_last_ran_else_to_the_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, engine = make_store()
+    served = FastAPI()
+    served.include_router(session_relay_routes.router)
+    served.state.store, served.state.engine = store, engine
+    served.state.config = Config()
+    served.state.session_relay = SessionRelay()
+    session = replace(live_session(opened_by_api_key_id=_CALLERS), account="ada@x.y")
+    monkeypatch.setattr(store, "get_inquiry", AsyncMock(return_value=session))
+    engine.conn.fetchrow = AsyncMock(return_value={"account": "ada@x.y"})
+    identity = AuthIdentity(
+        user_id=UUID(int=9),
+        api_key_id=_CALLERS,
+        email="ada@x.y",
+        role="writer",
+    )
+    store.remember_bearer_identity("trax_person", identity)
+    last = ProcessSpec(host="lab", cwd="/work", args=("--name", "n"))
+    place = session_relay_routes._Place(host_id=UUID(int=4), host="lab", remote=False)
+    placed = AsyncMock(return_value=place)
+    launched = AsyncMock(
+        return_value=AgentProcess(
+            session_id=session.id,
+            process_id=UUID(int=5),
+            host="lab",
+            state="starting",
+            since=datetime(2026, 1, 1, tzinfo=UTC),
+        ),
+    )
+    for name, stand_in in (
+        ("get_default_remote_agent_service", Mock(return_value="cloud")),
+        ("_last_run", AsyncMock(return_value=last)),
+        ("_start_place", placed),
+        ("_launch", launched),
+    ):
+        monkeypatch.setattr(session_relay_routes, name, stand_in)
+
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=served),
+        base_url="http://testserver",
+        headers={"Authorization": "Bearer trax_person"},
+    ) as http:
+        answer = await http.put(
+            SESSION_PROCESS_PATH.format(session_id=session.id),
+            json={"args": ["--name", "n"]},
+        )
+
+    assert answer.status_code == 200, answer.text
+    assert placed.await_args is not None
+    assert placed.await_args.kwargs["spec"] == last
+    assert launched.await_args is not None
+    assert launched.await_args.kwargs["spec"] == last
+    fallback = cast("partial[None]", launched.await_args.kwargs["fallback"])
+    assert fallback.func is session_relay_routes._fell_back
+    assert fallback.keywords == {
+        "session_id": session.id,
+        "spec": ProcessSpec(host="cloud", args=("--name", "n")),
+    }
+
+
 _NAMED: Final[JSON] = {
     "content": "hi",
     "extra": {
