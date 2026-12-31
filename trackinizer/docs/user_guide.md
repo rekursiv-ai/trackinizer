@@ -236,10 +236,10 @@ The daemon also serves sagent's tools (the shell and your files) to the server's
 assistant, which runs them on this computer, as you; the server logs each call. With
 its `--no-exec` flag it serves terminals only.
 
-A connected computer has no sandbox isolation: agents can read and write files your
-user account can access and run commands on it without asking you first. Only connect
-computers in controlled environments, such as a virtual machine, a container or a
-computer you can afford to lose. The host's `--sandbox` flag records that the computer
+On a connected computer, agents can read and write files your user account can access
+and run commands without asking you first. It's recommended to connect computers in
+sandboxed environments, such as a virtual machine, a container or a computer you can
+afford to lose. The host's `--sandbox` flag records that the computer
 is disposable; it adds no isolation. The idea is in
 [the session and the computer it works on](#the-session-and-the-computer-it-works-on).
 
