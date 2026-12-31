@@ -66,6 +66,7 @@
   dt { color: var(--muted); font-size: 13px; }
   dd { margin: 0; overflow-wrap: anywhere; font-weight: 500; }
   .code { font-family: var(--mono); letter-spacing: 2px; }
+  .warning { margin-top: 20px; font-size: 13.5px; }
   .actions { margin-top: 24px; display: grid; gap: 10px; }
   button {
     min-height: 48px; padding: 4px 14px; border-radius: 8px; border: 1px solid var(--line-strong);
@@ -101,6 +102,7 @@
       <dt>Host</dt><dd id="r-host"></dd>
       <dt>Role</dt><dd id="r-role"></dd>
     </dl>
+    <p id="r-warning" class="warning" hidden>This computer will have no sandbox isolation. Agents can read and write files your user account can access and run commands on it without asking you first. Only connect computers in controlled environments.</p>
     <div class="actions">
       <button id="approve" class="primary" type="button">Approve</button>
       <button id="deny" type="button">Deny</button>
@@ -163,6 +165,8 @@
     el("r-client").textContent = view.client;
     el("r-hostname").textContent = view.hostname || "not given";
     el("r-host").textContent = view.host ? `${view.host} (becomes your host)` : "none";
+    // A login that connects no computer gives agents nothing here.
+    el("r-warning").hidden = !view.host;
     el("r-role").textContent = view.role;
     say("");
     show("review");
