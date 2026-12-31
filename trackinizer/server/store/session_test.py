@@ -1399,7 +1399,7 @@ async def test_liveness_writes_the_poll_place_or_only_refreshes_a_watched_sessio
         session_id,
         at=at,
         polled=polled,
-        place=RunPlace(host="box", cli="sagent"),
+        place=RunPlace(host="box", cli="sagent", cwd="/work"),
     )
     assert engine.conn.execute.await_args is not None
     sql, *args = engine.conn.execute.await_args.args
@@ -1407,9 +1407,10 @@ async def test_liveness_writes_the_poll_place_or_only_refreshes_a_watched_sessio
         session_id,
         at,
         at - timedelta(minutes=1),
-        *(["box", "sagent"] if polled else []),
+        *(["box", "sagent", "/work"] if polled else []),
     ]
-    assert ("INSERT INTO session_liveness" in str(sql)) == polled
+    begins = "INSERT INTO session_liveness" if polled else "UPDATE session_liveness"
+    assert str(sql).startswith(begins)
 
 
 @pytest.mark.asyncio
@@ -1656,6 +1657,7 @@ async def test_a_poll_without_place_stores_empty_location_fields() -> None:
         session_id,
         at,
         at - timedelta(minutes=1),
+        None,
         None,
         None,
     )

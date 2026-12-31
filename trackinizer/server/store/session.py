@@ -57,10 +57,11 @@ __all__ = ["SPAWN_EDGE_SQL", "PastRun", "RunPlace", "_SessionMixin", "spawned_be
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class RunPlace:
-    """Where a session's agent process runs: its host and its CLI, or ``None``."""
+    """Where a session's agent process runs: its host, its CLI, and the folder its start named, or ``None``."""
 
     host: str | None = None
     cli: str | None = None
+    cwd: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -93,19 +94,23 @@ _SEEN_WRITE_EVERY: Final = timedelta(minutes=1)
 
 # ``$3`` is the newest ``last_seen`` still worth rewriting. A poll starts watching a
 # session; any other sign of life only refreshes a session already watched. A poll also
-# keeps where its agent process runs (``$4``, ``$5``), each kept until a poll names
-# another; an inbound drain names neither. A poll that names another host is written at
-# once, so a process whose session was polled in the last minute without one, and that
-# ends within the minute, still is. The ``run`` and ``cwd`` columns keep what older
-# drains said and take no new value.
+# keeps where its agent process runs (``$4``, ``$5``, ``$6``), each kept until a poll names
+# another, the folder until one names another host too; an inbound drain names none. A
+# poll that names another host or folder is written at once, so a process whose session
+# was polled in the last minute without one, and that ends within the minute, still is.
+# The ``run`` column keeps what older drains said and takes no new value.
 _SEEN_SQL: Final = (
-    "INSERT INTO session_liveness (session_id, last_seen, host, cli) "
-    "VALUES ($1, $2, $4, $5) "
+    "INSERT INTO session_liveness (session_id, last_seen, host, cli, cwd) "
+    "VALUES ($1, $2, $4, $5, $6) "
     "ON CONFLICT (session_id) DO UPDATE SET last_seen = EXCLUDED.last_seen, "
     "host = COALESCE(EXCLUDED.host, session_liveness.host), "
-    "cli = COALESCE(EXCLUDED.cli, session_liveness.cli) "
+    "cli = COALESCE(EXCLUDED.cli, session_liveness.cli), "
+    "cwd = COALESCE(EXCLUDED.cwd, CASE WHEN EXCLUDED.host IS NULL "
+    "OR EXCLUDED.host = session_liveness.host THEN session_liveness.cwd END) "
     "WHERE session_liveness.last_seen < $3 OR (EXCLUDED.host IS NOT NULL "
-    "AND session_liveness.host IS DISTINCT FROM EXCLUDED.host)"
+    "AND session_liveness.host IS DISTINCT FROM EXCLUDED.host) "
+    "OR (EXCLUDED.cwd IS NOT NULL "
+    "AND session_liveness.cwd IS DISTINCT FROM EXCLUDED.cwd)"
 )
 _SEEN_AGAIN_SQL: Final = (
     "UPDATE session_liveness SET last_seen = $2 "
@@ -577,6 +582,7 @@ class _SessionMixin(_SubmitMixin, _EditMixin):
                 at - _SEEN_WRITE_EVERY,
                 where.host,
                 where.cli,
+                where.cwd,
             )
 
     async def past_runs(self, *, host: str, account: str, limit: int) -> list[PastRun]:

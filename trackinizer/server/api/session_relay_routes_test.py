@@ -961,6 +961,85 @@ async def _placed(
         assert engine.done, engine.pending
 
 
+def _last_ran(row: dict[str, object] | None) -> Says:
+    """Answer the lookup of the host of ada's online now that the session last ran on."""
+    return Says(
+        method="fetchrow",
+        sql=session_relay_routes._LAST_RUN,
+        args=(UUID(int=5), "ada@x.y", float(OFFLINE_AFTER_SEC)),
+        answer=row,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("spec", "folder", "started"),
+    [
+        (ProcessSpec(args=("--name", "n")), None, {"args": ("--name", "n")}),
+        (ProcessSpec(), "/work", {"cwd": "/work"}),
+        (ProcessSpec(cwd="/named"), "/work", {"cwd": "/named"}),
+    ],
+    ids=["no folder known", "its last start's", "a folder named"],
+)
+async def test_a_start_with_no_host_goes_to_her_host_it_last_ran_on_in_its_folder(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: ProcessSpec,
+    folder: str | None,
+    started: dict[str, object],
+) -> None:
+    last = await _last_run_for_ada(
+        monkeypatch,
+        spec,
+        _last_ran({"name": "lab", "cwd": folder}),
+        _found("lab", "ada@x.y", _RUNS, _HERS),
+    )
+
+    assert last == ProcessSpec.model_validate({"host": "lab", **started})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "steps",
+    [
+        (_last_ran(None),),
+        (
+            _last_ran({"name": "lab", "cwd": None}),
+            _found("lab", "ada@x.y", _RUNS, None),
+        ),
+    ],
+    ids=["no host of hers online", "one that runs no agents"],
+)
+async def test_a_start_with_no_host_of_hers_to_go_back_to_has_no_last_run(
+    monkeypatch: pytest.MonkeyPatch,
+    steps: tuple[Says, ...],
+) -> None:
+    assert await _last_run_for_ada(monkeypatch, ProcessSpec(), *steps) is None
+
+
+async def _last_run_for_ada(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: ProcessSpec,
+    *steps: Says,
+) -> ProcessSpec | None:
+    """Return where ada's start ``spec`` of a session goes back to, over ``steps``."""
+    engine = ExchangeEngine(*steps)
+    patch_state(monkeypatch, "engine", engine)
+    try:
+        return await session_relay_routes._last_run(
+            cast("Request", SimpleNamespace(app=app)),
+            AuthIdentity(
+                user_id=UUID(int=9),
+                api_key_id=_CALLERS,
+                email="ada@x.y",
+                role="writer",
+            ),
+            session_id=UUID(int=5),
+            spec=spec,
+        )
+    finally:
+        assert engine.done, engine.pending
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("spec", "steps", "remote"),
@@ -1550,6 +1629,7 @@ async def test_process_control_requires_the_descendants_own_account(
         return_value=(_CALLERS, f"key-{UUID(int=8).hex}", "prefix", "writer"),
     )
     monkeypatch.setattr(session_relay_routes, "_start_place", place)
+    monkeypatch.setattr(session_relay_routes, "_last_run", AsyncMock(return_value=None))
     monkeypatch.setattr(session_relay_routes, "create_api_key", mint)
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=served),
