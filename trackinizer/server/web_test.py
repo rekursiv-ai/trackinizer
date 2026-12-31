@@ -2151,6 +2151,15 @@ class TestDevicePage:
         assert 'el("r-hostname").textContent = view.hostname' in page
         assert 'el("r-host").textContent = view.host ?' in page
 
+    def test_the_shipped_page_warns_before_approve_when_a_computer_becomes_a_host(
+        self,
+    ) -> None:
+        page = (Path(web.__file__).parent / "assets" / "device.html").read_text()
+        warning = page.index('<p id="r-warning" class="warning" hidden>')
+        assert "no sandbox isolation" in page[warning:].partition("</p>")[0]
+        assert warning < page.index('id="approve"')
+        assert 'el("r-warning").hidden = !view.host;' in page
+
 
 class TestAppDir:
     def test_signed_out_page_redirects_to_login_with_next(self, tmp_path: Path) -> None:

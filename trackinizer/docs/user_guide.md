@@ -236,26 +236,11 @@ The daemon also serves sagent's tools (the shell and your files) to the server's
 assistant, which runs them on this computer, as you; the server logs each call. With
 its `--no-exec` flag it serves terminals only.
 
-If the computer is one you can afford to lose, such as a disposable cloud box or
-a virtual machine, say so when you connect it, with the host's `--sandbox` flag.
-It prints `sandbox: on`, and from then on every agent run on that computer starts its
-agent without the usual questions:
-
-- codex skips its approvals and its own sandbox;
-- claude runs in its bypassPermissions mode, with its startup warning skipped
-  for that launch only (claude 2.1.306 saves nothing to your settings).
-
-Flags you give the agent yourself, such as `--permission-mode plan` for claude
-or `-s read-only` for codex, are never replaced. A claude `--settings` you
-pass as inline JSON is kept, with the skip added; one you pass as a file
-leaves claude in its auto permission mode for that run. The declaration describes
-the computer, not one host name, and each connect sets it: a daemon
-without `--sandbox` turns it off again.
-
-Use it on a computer built to be thrown away. Do not use it on your own
-laptop, or on anything that holds work or keys you would mind losing: an agent
-with free rein can delete files and run any command you could. Keep that
-computer for yourself, and give agents a sandbox of their own. The idea is in
+A connected computer has no sandbox isolation: agents can read and write files your
+user account can access and run commands on it without asking you first. Only connect
+computers in controlled environments, such as a virtual machine, a container or a
+computer you can afford to lose. The host's `--sandbox` flag records that the computer
+is disposable; it adds no isolation. The idea is in
 [the session and the computer it works on](#the-session-and-the-computer-it-works-on).
 
 The shell is your login shell, started in your home directory with a fresh
