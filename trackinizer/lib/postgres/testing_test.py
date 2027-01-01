@@ -8,7 +8,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
 from typing import TYPE_CHECKING, Protocol, Self, cast, override, runtime_checkable
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import os
 import subprocess
@@ -17,13 +17,15 @@ import sys
 import asyncpg
 import pytest
 
-from trackinizer.lib.postgres import PGliteEngine, testing
+from trackinizer.lib.postgres import PGliteEngine, substrate, testing
 from trackinizer.lib.userdirs import cache_dir
 
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 
+
+pytest_plugins = ("pytester",)
 
 _BOTH = ("pg_config", "pg_ctl")
 
@@ -43,7 +45,10 @@ class _EngineFixture(Protocol):
 
 @runtime_checkable
 class _CacheFixture(Protocol):
-    _fixture_function: Callable[[Path], AsyncGenerator[testing._EngineCache, None]]
+    _fixture_function: Callable[
+        [Path, pytest.Config],
+        AsyncGenerator[testing._EngineCache, None],
+    ]
 
 
 class _ServerFixture(Protocol):
@@ -454,14 +459,95 @@ def test_postgres_database_skips_without_libpq(
 
 
 @pytest.mark.asyncio
-async def test_pglite_engine_cache_fixture_closes_cache(tmp_path: Path) -> None:
+async def test_pglite_engine_cache_fixture_closes_cache(
+    tmp_path: Path,
+    pytestconfig: pytest.Config,
+) -> None:
     fixture = testing.pglite_engine_cache
     assert isinstance(fixture, _CacheFixture)
-    generator = fixture._fixture_function(tmp_path)
+    generator = fixture._fixture_function(tmp_path, pytestconfig)
     cache = await anext(generator)
 
     await generator.aclose()
     assert cache._cache == cache_dir() / "rekursiv-ai" / "pglite"
+
+
+@pytest.mark.parametrize(
+    ("options", "installs"),
+    [((), 1), (("-k", "plain"), 0), (("--collect-only",), 0)],
+    ids=["engine", "engine-deselected", "collect-only"],
+)
+def test_node_modules_install_before_any_test_and_only_for_an_engine(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    options: tuple[str, ...],
+    installs: int,
+) -> None:
+    """An install inside a test counts against that test's timeout.
+
+    A stalled ``npm ci`` timed out the first engine fixture of a CI shard, and that
+    session fixture's error then failed every later test using it.
+    """
+    # Pytest names the running test here; while the inner run collects, it is this one.
+    this_test = os.environ["PYTEST_CURRENT_TEST"]
+    running = list[str]()
+
+    def install(root: Path) -> None:
+        del root
+        running.append(os.environ["PYTEST_CURRENT_TEST"])
+
+    result = _run_probe(pytester, monkeypatch, *options, install=install)
+
+    assert result.ret == pytest.ExitCode.OK
+    assert running == [this_test] * installs
+
+
+def test_a_failed_install_runs_once_and_fails_only_the_tests_using_an_engine(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install = MagicMock(side_effect=subprocess.TimeoutExpired(["npm", "ci"], 300))
+
+    result = _run_probe(pytester, monkeypatch, install=install)
+
+    result.assert_outcomes(passed=1, errors=2)
+    result.stdout.fnmatch_lines(["*TimeoutExpired: *npm*timed out after 300 seconds"])
+    install.assert_called_once()
+
+
+def _run_probe(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    *options: str,
+    install: Callable[[Path], None],
+) -> pytest.RunResult:
+    """Run two tests on an engine that never boots Node, and one without an engine."""
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.setattr(substrate, "_run_npm_ci", install)
+    monkeypatch.setattr(PGliteEngine, "_start_once", AsyncMock())
+    pytester.makepyfile(
+        probe_test="""
+        import pytest
+
+        @pytest.mark.asyncio(loop_scope="session")
+        @pytest.mark.parametrize("n", [1, 2])
+        async def test_engine(pglite_engine, n):
+            pass
+
+        def test_plain():
+            pass
+        """,
+    )
+    return pytester.runpytest_inprocess(
+        "-p",
+        "pytest_asyncio.plugin",
+        "-p",
+        "trackinizer.lib.postgres.testing",
+        "-p",
+        "no:cacheprovider",
+        *options,
+    )
 
 
 def _started(name: str) -> Path:

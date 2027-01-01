@@ -8,7 +8,8 @@ empty schema however it was emptied.
 
 These fixtures boot ONE engine per test session (per xdist worker) and hand each
 test a clean schema instead. The repo-root ``conftest.py`` names this module in
-``pytest_plugins``, so every test sees them with no per-package wiring.
+``pytest_plugins``, so every test sees them with no per-package wiring. PGlite's node
+modules are installed before the first test runs, so no test's timeout covers it.
 
 A package needing an extension defines ``pglite_extensions`` in its own
 conftest::
@@ -30,7 +31,7 @@ common case where the engine is incidental scaffolding.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 import contextlib
 import os
@@ -43,13 +44,54 @@ import pytest
 import pytest_asyncio
 
 from trackinizer.lib.postgres import PGliteEngine
+from trackinizer.lib.postgres.substrate import ensure_shared_node_modules
 from trackinizer.lib.userdirs import cache_dir
 
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Generator
+    from collections.abc import AsyncGenerator, Generator, Sequence
 
     from trackinizer.lib.postgres import DatabaseEngine
+
+
+_INSTALL_FAILURE: Final = pytest.StashKey[OSError | subprocess.SubprocessError | None]()
+"""Why this session could not install PGlite's node modules; None once it has."""
+
+
+# This hook, not ``pytest_collection_finish``: an xdist worker under ``lazy_collect``
+# never fires that one. It fires this one for each file, before it reports its
+# collection, and the controller starts no test until every worker has reported.
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(
+    config: pytest.Config,
+    items: Sequence[pytest.Item],
+) -> None:
+    """Install PGlite's node modules once, before any test, if one uses an engine.
+
+    Inside a test the install counts against its timeout, and a stalled download
+    takes minutes. A failure is kept for ``pglite_engine_cache`` to raise, so a host
+    without npm still runs every other test.
+
+    Args:
+      config: This process's config, which keeps the outcome.
+      items: The collected tests, after deselection.
+
+    """
+    if (
+        _INSTALL_FAILURE in config.stash
+        or cast(bool, config.getoption("collectonly"))
+        or not any(
+            isinstance(item, pytest.Function)
+            and "pglite_engine_cache" in item.fixturenames
+            for item in items
+        )
+    ):
+        return
+    config.stash[_INSTALL_FAILURE] = None
+    try:
+        ensure_shared_node_modules(cache_dir() / "rekursiv-ai" / "pglite")
+    except (OSError, subprocess.SubprocessError) as exc:
+        config.stash[_INSTALL_FAILURE] = exc
 
 
 @pytest.fixture(scope="session")
@@ -217,7 +259,10 @@ async def reset_schema(engine: DatabaseEngine) -> None:
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def pglite_engine_cache(pglite_workdir: Path) -> AsyncGenerator[_EngineCache]:
+async def pglite_engine_cache(
+    pglite_workdir: Path,
+    pytestconfig: pytest.Config,
+) -> AsyncGenerator[_EngineCache]:
     """Session-lived cache of one started engine per extension set.
 
     Consumed by :func:`pglite_engine`, which is what a test should ask for.
@@ -228,11 +273,15 @@ async def pglite_engine_cache(pglite_workdir: Path) -> AsyncGenerator[_EngineCac
 
     Args:
       pglite_workdir: Session temp directory for database files.
+      pytestconfig: Holds why the node modules could not be installed, if so.
 
     Yields:
       cache: Call ``get(extensions)`` for a started engine.
 
     """
+    failure = pytestconfig.stash.get(_INSTALL_FAILURE, None)
+    if failure is not None:
+        raise failure
     cache = _EngineCache(pglite_workdir, cache=cache_dir() / "rekursiv-ai" / "pglite")
     try:
         yield cache

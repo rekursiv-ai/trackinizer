@@ -158,7 +158,7 @@ def _boot_without_node(
     scratch.mkdir(exist_ok=True)
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     monkeypatch.setattr(substrate, "PGliteManager", make_manager)
-    monkeypatch.setattr(substrate, "_ensure_shared_node_modules", MagicMock())
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", MagicMock())
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
     monkeypatch.setattr(substrate, "_acquire_boot_slot", MagicMock())
     monkeypatch.setattr(substrate, "_release_boot_slot", MagicMock())
@@ -380,7 +380,7 @@ async def test_pglite_acquire_restarts_manager_when_node_died(tmp_path: Path) ->
         )
         monkeypatch.setattr(substrate, "_stop_node", stop)
         monkeypatch.setattr(
-            "trackinizer.lib.postgres.substrate._ensure_shared_node_modules",
+            "trackinizer.lib.postgres.substrate.ensure_shared_node_modules",
             MagicMock(),
         )
         monkeypatch.setattr(asyncpg, "connect", AsyncMock(return_value=fresh_conn))
@@ -509,8 +509,8 @@ def test_shared_node_modules_installs_once_then_reuses(
     calls = MagicMock()
     monkeypatch.setattr("trackinizer.lib.postgres.substrate.subprocess.run", calls)
 
-    first = substrate._ensure_shared_node_modules(cache)
-    second = substrate._ensure_shared_node_modules(cache)
+    first = substrate.ensure_shared_node_modules(cache)
+    second = substrate.ensure_shared_node_modules(cache)
 
     assert first == second
     assert (first.parent / ".ready").exists()
@@ -530,12 +530,12 @@ def test_warm_cache_preserves_superseded_keys_that_may_still_be_live(
     """
     cache = _cache_under(tmp_path)
     monkeypatch.setattr(subprocess, "run", MagicMock())
-    current = substrate._ensure_shared_node_modules(cache)  # Warms current key.
+    current = substrate.ensure_shared_node_modules(cache)  # Warms current key.
     stale = current.parent.parent / "deadbeef00000000"
     stale.mkdir()
     (stale / ".ready").touch()
 
-    substrate._ensure_shared_node_modules(cache)  # Warm return path.
+    substrate.ensure_shared_node_modules(cache)  # Warm return path.
 
     assert stale.exists()
     assert current.parent.exists()
@@ -735,10 +735,10 @@ async def test_node_modules_warmed_before_boot_slot(
 ) -> None:
     """The one-time npm install runs OUTSIDE the held boot slot.
 
-    The install (``_ensure_shared_node_modules``) can take far longer than
+    The install (``ensure_shared_node_modules``) can take far longer than
     ``_BOOT_SLOT_STALE_SECONDS``; if it ran while a slot was held, a sibling
     would reclaim the live holder and the semaphore would over-admit. Pin the
-    ordering: ``_ensure_shared_node_modules`` must be called before any slot is
+    ordering: ``ensure_shared_node_modules`` must be called before any slot is
     acquired.
     """
     order: list[str] = []
@@ -753,7 +753,7 @@ async def test_node_modules_warmed_before_boot_slot(
         order.append("slot")
         return slot
 
-    monkeypatch.setattr(substrate, "_ensure_shared_node_modules", install)
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", install)
     monkeypatch.setattr(substrate, "_acquire_boot_slot", acquire)
     monkeypatch.setattr(substrate, "_release_boot_slot", MagicMock())
 
@@ -785,7 +785,7 @@ async def test_start_retries_past_transient_boot_runtimeerror(
     retry must include ``RuntimeError`` so a transient trap self-heals on the
     next attempt. First attempt raises, second succeeds.
     """
-    monkeypatch.setattr(substrate, "_ensure_shared_node_modules", MagicMock())
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", MagicMock())
     slot = substrate._BootSlot(path=tmp_path / "slot", token="t")  # noqa: S106 -- Test credentials are fixed fixtures and never real secrets.
     monkeypatch.setattr(substrate, "_acquire_boot_slot", MagicMock(return_value=slot))
     monkeypatch.setattr(substrate, "_release_boot_slot", MagicMock())
@@ -819,7 +819,7 @@ async def test_start_surfaces_deterministic_boot_failure(
     the 5 attempts; the loop exhausts and re-raises rather than hanging or
     swallowing the error.
     """
-    monkeypatch.setattr(substrate, "_ensure_shared_node_modules", MagicMock())
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", MagicMock())
     slot = substrate._BootSlot(path=tmp_path / "slot", token="t")  # noqa: S106 -- Test credentials are fixed fixtures and never real secrets.
     monkeypatch.setattr(substrate, "_acquire_boot_slot", MagicMock(return_value=slot))
     monkeypatch.setattr(substrate, "_release_boot_slot", MagicMock())
@@ -905,7 +905,7 @@ async def test_link_shared_node_modules_symlinks_to_shared_cache(
     shared.mkdir()
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=shared),
     )
     workdir = tmp_path / "wd"
@@ -924,7 +924,7 @@ def test_link_shared_node_modules_leaves_existing_tree(
 ) -> None:
     """A pre-existing ``node_modules`` is never replaced by the shared link."""
     ensure = MagicMock()
-    monkeypatch.setattr(substrate, "_ensure_shared_node_modules", ensure)
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", ensure)
     workdir = tmp_path / "wd"
     (workdir / "node_modules").mkdir(parents=True)
 
@@ -1465,7 +1465,7 @@ def test_install_wait_retries_until_ready(
         ready.touch()
 
     monkeypatch.setattr(substrate, "_real_sleep", make_ready)
-    assert substrate._ensure_shared_node_modules(cache) == ready.parent / "node_modules"
+    assert substrate.ensure_shared_node_modules(cache) == ready.parent / "node_modules"
     assert sleeps == [0.2]
 
 
@@ -1513,7 +1513,7 @@ async def test_pglite_start_uses_owned_child_readiness_without_vendor_polling(
     monkeypatch.setattr(PGliteManager, "start", vendor_start)
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=tmp_path),
     )
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
@@ -1577,7 +1577,7 @@ async def test_only_a_new_database_opens_from_this_hosts_template(
     monkeypatch.setattr(subprocess, "Popen", MagicMock(return_value=process))
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=tmp_path),
     )
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
@@ -1670,7 +1670,7 @@ async def test_pglite_start_rejects_eof_or_death_without_live_readiness(
     )
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=tmp_path),
     )
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
@@ -1713,7 +1713,7 @@ async def test_pglite_start_bounds_a_silent_child_without_opening_a_connection(
     )
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=tmp_path),
     )
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
@@ -1846,7 +1846,7 @@ async def test_failed_pglite_start_reaps_each_child_and_releases_every_boot_slot
     monkeypatch.setattr(subprocess, "Popen", MagicMock(side_effect=processes))
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=tmp_path),
     )
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
@@ -1879,11 +1879,8 @@ def test_node_launch_preserves_environment_and_applies_configured_options(
     process = MagicMock(stdout=output, poll=MagicMock(return_value=None))
     spawn = MagicMock(return_value=process)
     monkeypatch.setattr(subprocess, "Popen", spawn)
-    monkeypatch.setattr(
-        substrate,
-        "_ensure_shared_node_modules",
-        MagicMock(return_value=tmp_path),
-    )
+    install = MagicMock(return_value=tmp_path)
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", install)
     config = PGliteConfig(
         work_dir=tmp_path,
         node_options=node_options,
@@ -1907,6 +1904,7 @@ def test_node_launch_preserves_environment_and_applies_configured_options(
     configured_options = node_options or ""
     if configured_options:
         expected_env["NODE_OPTIONS"] = configured_options
+    install.assert_called_once_with(tmp_path)
     assert spawn.call_args.kwargs["env"] == expected_env
     assert manager.process is process
     output.close()
@@ -1922,7 +1920,7 @@ async def test_pglite_missing_node_releases_slots_without_signalling_other_proce
     monkeypatch.setattr(subprocess, "Popen", spawn)
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=tmp_path),
     )
     monkeypatch.setattr(substrate, "_link_shared_node_modules", MagicMock())
@@ -2334,7 +2332,7 @@ def test_an_install_a_crash_left_unfinished_is_installed_again(
 
     monkeypatch.setattr(substrate, "_run_npm_ci", install)
 
-    assert substrate._ensure_shared_node_modules(cache) == root / "node_modules"
+    assert substrate.ensure_shared_node_modules(cache) == root / "node_modules"
     assert claimed == [root / ".lock"]
     assert (root / ".ready").exists()
 
@@ -2346,7 +2344,7 @@ def test_a_workdir_that_cannot_hold_a_link_finds_the_install_by_node_path(
     shared = tmp_path / "shared"
     monkeypatch.setattr(
         substrate,
-        "_ensure_shared_node_modules",
+        "ensure_shared_node_modules",
         MagicMock(return_value=shared),
     )
     monkeypatch.setattr(Path, "symlink_to", MagicMock(side_effect=OSError("no links")))
@@ -2404,7 +2402,7 @@ async def test_a_start_makes_its_workdirs_missing_ancestors(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(substrate, "_ensure_shared_node_modules", MagicMock())
+    monkeypatch.setattr(substrate, "ensure_shared_node_modules", MagicMock())
     slot = substrate._BootSlot(path=tmp_path / "slot", token="t")  # noqa: S106 -- Test credentials are fixed fixtures and never real secrets.
     monkeypatch.setattr(substrate, "_acquire_boot_slot", MagicMock(return_value=slot))
     monkeypatch.setattr(substrate, "_release_boot_slot", MagicMock())
