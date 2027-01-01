@@ -25,6 +25,9 @@ ownership from prose; apply these boundaries.
    Field cheat-sheet: Issue takes `title/description/status/priority/owner`;
    Paper takes `source` (not url); `note`/`valence` are EDGE metadata, not
    row fields -- there is no bare `note` verb on a row.
+   Lists and tabs cut a title after its first words: lead with what tells the
+   row from its siblings, and put its category in a label, not a prefix.
+   `Tile cache misses on resize`, not `Bug report: tile cache misses`.
 3. Use trax for task/inquiry tracking, not git operations.
 4. Take ownership of substantial multi-agent work before editing. Prefer
    `trax next owner to Agent --as Agent`, which selects and claims in one

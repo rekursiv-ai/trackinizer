@@ -638,7 +638,12 @@ _FIELDS: tuple[Field, ...] = (
         shape="scalar",
         help="authenticated active user the row is attributed to",
     ),
-    Field(cli_name="title", payload_key="title", shape="scalar", help="short title"),
+    Field(
+        cli_name="title",
+        payload_key="title",
+        shape="scalar",
+        help="short title, first what tells the row from its siblings",
+    ),
     Field(
         cli_name="description",
         payload_key="description",
