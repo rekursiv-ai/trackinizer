@@ -1590,8 +1590,8 @@ wheels = [
 
 [[package]]
 name = "priml"
-version = "0.1.12.dev32+gffa5980d4"
-source = { git = "https://github.com/rekursiv-ai/priml?branch=main#ffa5980d4a7b60ab240a99d286804fcc5e345696" }
+version = "0.1.12.dev35+g79839abf8"
+source = { git = "https://github.com/rekursiv-ai/priml?branch=main#79839abf8d9e7ecfb605a9f2083a03d85facd282" }
 dependencies = [
     { name = "configgle" },
     { name = "jaxtyping" },

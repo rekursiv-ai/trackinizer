@@ -273,7 +273,7 @@ class PGliteEngine:
         # live holder and the semaphore would over-admit. Hoisting it out keeps
         # the slot wrapping only the bounded Node boot. Idempotent and
         # cross-process safe, so this is a fast no-op once the cache is warm.
-        await asyncio.to_thread(_ensure_shared_node_modules, self._cache)
+        await asyncio.to_thread(ensure_shared_node_modules, self._cache)
         # A few attempts absorb a cluster of independent WASM traps without
         # masking a deterministic failure (which recurs on every attempt).
         for attempt in range(_BOOT_ATTEMPTS):
@@ -750,19 +750,16 @@ def pglite_version() -> str:
 # Superseded keys are intentionally not pruned here. Existing Node children can still
 # resolve modules through an older tree, and this cache has no reader leases that would
 # make automatic deletion safe.
-# PGlite initializes a new database on its first boot: ~1.3 s of the 1.6 s a cold
-# engine takes, against 0.35 s to load one already made. The first boot on a host
-# dumps its database before anything connects, and every later new one (in memory, or
-# a data directory not yet made) loads that dump. Keyed as the node modules are, so a
-# PGlite bump makes a new one, and by extension set, which the boot loads.
-def _template(cache: Path, extensions: Sequence[str]) -> Path:
-    """Return where ``cache`` keeps the database PGlite makes for ``extensions``."""
-    slot = "-".join(sorted(extensions)) or "bare"
-    return cache / "templates" / f"{pglite_version()}-{slot}.tar"
+def ensure_shared_node_modules(cache: Path) -> Path:
+    """Install the PGlite npm deps once into ``cache``; return that dir.
 
+    Args:
+      cache: PGlite cache root, shared by every process that installs into it.
 
-def _ensure_shared_node_modules(cache: Path) -> Path:
-    """Install the PGlite npm deps once into ``cache``; return that dir."""
+    Returns:
+      node_modules: The installed tree.
+
+    """
     root = cache / "node-modules" / pglite_version()
     node_modules = root / "node_modules"
     ready = root / ".ready"
@@ -829,7 +826,7 @@ def _link_shared_node_modules(work_dir: Path, cache: Path) -> None:
     target = work_dir / "node_modules"
     if target.exists() or target.is_symlink():
         return
-    shared = _ensure_shared_node_modules(cache)
+    shared = ensure_shared_node_modules(cache)
     # NODE_PATH still resolves the shared install if symlinks are unavailable.
     with suppress(OSError):
         target.symlink_to(
@@ -1221,7 +1218,7 @@ def _start_node(
 ) -> None:
     """Start our Node child and await its readiness event, not a polling interval."""
     env = os.environ.copy()
-    env["NODE_PATH"] = str(_ensure_shared_node_modules(cache))
+    env["NODE_PATH"] = str(ensure_shared_node_modules(cache))
     node_options = config.node_options or ""
     if node_options:
         env["NODE_OPTIONS"] = node_options
@@ -1309,3 +1306,14 @@ class _Codecs(Protocol):
 
 class _ReadableStdout(Protocol):
     def readline(self) -> str: ...
+
+
+# PGlite initializes a new database on its first boot: ~1.3 s of the 1.6 s a cold
+# engine takes, against 0.35 s to load one already made. The first boot on a host
+# dumps its database before anything connects, and every later new one (in memory, or
+# a data directory not yet made) loads that dump. Keyed as the node modules are, so a
+# PGlite bump makes a new one, and by extension set, which the boot loads.
+def _template(cache: Path, extensions: Sequence[str]) -> Path:
+    """Return where ``cache`` keeps the database PGlite makes for ``extensions``."""
+    slot = "-".join(sorted(extensions)) or "bare"
+    return cache / "templates" / f"{pglite_version()}-{slot}.tar"
